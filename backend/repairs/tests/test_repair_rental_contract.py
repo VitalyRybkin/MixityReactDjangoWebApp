@@ -11,7 +11,7 @@ from order.tests.factories import (
     CustomerFactory,
     RentalContractFactory,
 )
-from repairs.models.repair_request_models import RepairRequest
+from repairs.models.repair_request import RepairRequest
 from repairs.serializers.repair_request_serializers import (
     RepairRequestReadSerializer,
     RepairRequestWriteSerializer,

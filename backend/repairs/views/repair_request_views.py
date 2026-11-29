@@ -16,7 +16,7 @@ from core.openapi.base_views import (
     BaseListCreateAPIView,
     BaseRetrieveUpdateDestroyAPIView,
 )
-from repairs.models.repair_request_models import (
+from repairs.models.repair_request import (
     RepairPart,
     RepairRequest,
     RepairService,

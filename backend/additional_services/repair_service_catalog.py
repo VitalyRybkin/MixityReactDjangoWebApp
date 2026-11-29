@@ -9,7 +9,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from repairs.models.repair_request_models import RepairService
+from repairs.models.repair_request import RepairService
 
 from .catalog_validation import catalog_name_exists
 

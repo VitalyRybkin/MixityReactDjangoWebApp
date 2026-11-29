@@ -6,7 +6,7 @@ from core.tests.permission_matrix_test_case import BasePermissionMatrixTestCase
 from order.models import ConstructionObject, RentalContract
 from order.tests.factories import ConstructionObjectFactory
 from repairs.models import RepairCompany
-from repairs.models.repair_request_models import RepairRequest
+from repairs.models.repair_request import RepairRequest
 
 ROLE_MATRIX: Final[dict[str, dict[str, bool]]] = {
     "Admins": {

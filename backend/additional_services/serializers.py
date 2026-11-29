@@ -10,7 +10,7 @@ from logistic.models import Carrier
 from order.models import ConstructionObject
 from order.models.rental_contract import RentalContract
 from repairs.models import RepairCompany
-from repairs.models.repair_request_models import RepairService
+from repairs.models.repair_request import RepairService
 
 from .models import AdditionalServiceItem, AdditionalServiceRequest, TransportService
 from .totals import (

@@ -17,7 +17,7 @@ from additional_services.serializers import AdditionalServiceItemWriteSerializer
 from order.models import RentalContract
 from order.tests.factories import ConstructionObjectFactory
 from repairs.models import RepairCompany
-from repairs.models.repair_request_models import RepairService
+from repairs.models.repair_request import RepairService
 from repairs.views.repair_request_views import RepairServicesListAPIView
 
 

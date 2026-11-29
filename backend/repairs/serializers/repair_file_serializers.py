@@ -10,7 +10,7 @@ from core.validators.files import (
     validate_file_size,
     validate_pdf,
 )
-from repairs.models.repair_request_models import ClosingFile, RepairRequest, RequestFile
+from repairs.models.repair_request import ClosingFile, RepairRequest, RequestFile
 
 
 def process_repair_file(

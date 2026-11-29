@@ -1,5 +1,5 @@
-from .repair_company_models import RepairCompany
-from .repair_request_models import (
+from .repair_company import RepairCompany
+from .repair_request import (
     ClosingFile,
     RepairPart,
     RepairRequest,

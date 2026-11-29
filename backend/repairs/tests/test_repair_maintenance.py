@@ -11,7 +11,7 @@ from order.tests.factories import (
     RentalContractFactory,
 )
 from repairs.models import RepairCompany
-from repairs.models.repair_request_models import (
+from repairs.models.repair_request import (
     RepairRequest,
     RepairService,
     RepairSpecification,

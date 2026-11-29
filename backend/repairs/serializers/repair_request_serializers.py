@@ -5,7 +5,7 @@ from order.models import ConstructionObject
 from order.models.rental_contract import RentalContract
 from order.serializers.customer_serializers import BaseCustomerObjectsSerializer
 from repairs.models import RepairCompany
-from repairs.models.repair_request_models import (
+from repairs.models.repair_request import (
     RepairRequest,
 )
 from repairs.serializers.repair_file_serializers import (

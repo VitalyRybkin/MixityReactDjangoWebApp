@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from repairs.models.repair_request_models import RepairRequest
+    from repairs.models.repair_request import RepairRequest
 
 
 def is_legacy_linked_workshop(
