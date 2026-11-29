@@ -135,7 +135,12 @@ describe('additional services form and filter helpers', () => {
             description: '',
             items: [{ id: 19, ...row({ category: 'specialist' }) }],
         }
-        const next = { ...toForm(original), providerType: 'carrier', providerId: '3', items: [row()] }
+        const next = {
+            ...toForm(original),
+            providerType: 'carrier',
+            providerId: '3',
+            items: [row({ transport_service: '77' })],
+        }
         const patch = toPayload(next, original)
         expect(patch.carrier).toBe(3)
         expect(patch.repair_company).toBeNull()

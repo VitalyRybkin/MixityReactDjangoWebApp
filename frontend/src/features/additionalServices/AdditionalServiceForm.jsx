@@ -128,6 +128,7 @@ function AlignedSelectField({
                 id={id}
                 labelId={`${id}-label`}
                 label={label}
+                variant="outlined"
                 value={selected}
                 onChange={(event) => onChange(event.target.value)}
                 sx={{ height: '100%' }}
