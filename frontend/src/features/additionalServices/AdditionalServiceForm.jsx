@@ -206,7 +206,7 @@ export default function AdditionalServiceForm() {
         ? initialState !== null && snapshot !== initialState
         : snapshot !== initialNewForm.current
 
-    const { confirmOpen, handleNavigate, handleConfirm, handleCancel } = useUnsavedGuard(isDirty && !saving)
+    const { confirmOpen, handleConfirm, handleCancel } = useUnsavedGuard(isDirty && !saving)
 
     const set = (name, value) => setForm((previous) => ({
         ...previous,
@@ -291,7 +291,7 @@ export default function AdditionalServiceForm() {
                                 {saving ? 'Сохранение...' : 'Сохранить'}
                             </Button>
                         )}
-                        <Button variant="outlined" onClick={() => handleNavigate(LIST_PATH)} disabled={saving}>
+                        <Button type="button" variant="outlined" onClick={() => navigate(LIST_PATH)} disabled={saving}>
                             Отмена
                         </Button>
                     </Stack>
