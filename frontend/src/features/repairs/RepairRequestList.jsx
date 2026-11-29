@@ -131,9 +131,17 @@ export default function RepairRequestListPage() {
         }
     }, [page, pageCount, repairRequests, requestsError])
 
+    // Ignore changes from controls that have already dispatched an event
+    // while an export is starting, before React has painted the disabled state.
+    const handleFilterChange = (field, value) => {
+        if (exportInProgress.current) return
+        handleDraftFilterChange(field, value)
+    }
+
     const handleCustomerChange = (value) => {
-        handleDraftFilterChange('customerId', value)
-        handleDraftFilterChange('objectId', '')
+        if (exportInProgress.current) return
+        handleFilterChange('customerId', value)
+        handleFilterChange('objectId', '')
     }
 
     const toSelectOptions = (options) =>
@@ -143,25 +151,28 @@ export default function RepairRequestListPage() {
         }))
 
     const handleRepairCompanyChange = (value) => {
-        handleDraftFilterChange('repairCompanyId', value)
+        handleFilterChange('repairCompanyId', value)
     }
 
     const handleApplyFilters = () => {
+        if (exportInProgress.current) return
         setPage(1)
         applyFilters()
     }
 
     const handleResetFilters = () => {
+        if (exportInProgress.current) return
         setPage(1)
         resetFilters()
     }
     const handleDeleteClick = (event, request) => {
         event.stopPropagation()
+        if (exportInProgress.current) return
         setDeleteTarget(request)
     }
 
     const handleConfirmDelete = async () => {
-        if (!deleteTarget || deleteRepairRequest.isPending) {
+        if (!deleteTarget || deleteRepairRequest.isPending || exportInProgress.current) {
             return
         }
 
@@ -189,11 +200,13 @@ export default function RepairRequestListPage() {
     }
 
     const handleCancelDelete = () => {
+        if (exportInProgress.current) return
         setDeleteTarget(null)
     }
 
     const handlePrintClaim = (event, request) => {
         event.stopPropagation()
+        if (exportInProgress.current) return
 
         console.log('Print claim:', request.id)
     }
@@ -243,7 +256,9 @@ export default function RepairRequestListPage() {
 
     return (
         <Box sx={sx.page}>
-            <AppBreadcrumbs dynamicLabels={entity ? { id: entity.name } : {}} />
+            <Box sx={{ pointerEvents: isExporting ? 'none' : 'auto' }} aria-disabled={isExporting}>
+                <AppBreadcrumbs dynamicLabels={entity ? { id: entity.name } : {}} />
+            </Box>
 
             <PageHeader
                 title="Ремонт"
@@ -252,18 +267,19 @@ export default function RepairRequestListPage() {
                         <DownloadAction
                             title="Экспорт в Excel"
                             onClick={handleExport}
-                            disabled={isExporting}
-                            loading={isExporting}
+                            disabled={loadingRepairRequests || isExporting}
+                            loading={loadingRepairRequests || isExporting}
                         />
                         <AddAction
-                            onClick={() =>
+                            onClick={() => {
+                                if (exportInProgress.current) return
                                 navigate('/repair/requests/create', {
                                     state: {
                                         from: location.pathname,
                                     },
                                 })
-                            }
-                            disabled={loadingRepairRequests}
+                            }}
+                            disabled={loadingRepairRequests || isExporting}
                             loading={loadingRepairRequests}
                         />
                     </>
@@ -273,11 +289,20 @@ export default function RepairRequestListPage() {
             <Divider />
             <FilterSummary
                 dateStr={dateStr}
-                leading={<ExpandAction open={filtersOpen} onClick={() => setFiltersOpen((prev) => !prev)} />}
+                leading={
+                    <ExpandAction
+                        open={filtersOpen}
+                        disabled={isExporting}
+                        onClick={() => {
+                            if (exportInProgress.current) return
+                            setFiltersOpen((prev) => !prev)
+                        }}
+                    />
+                }
                 trailing={
                     <ResetAction
                         onClick={handleResetFilters}
-                        disabled={loadingRepairRequests || deleteRepairRequest.isPending}
+                        disabled={loadingRepairRequests || deleteRepairRequest.isPending || isExporting}
                         loading={loadingRepairRequests}
                     />
                 }
@@ -305,13 +330,17 @@ export default function RepairRequestListPage() {
                 ]}
             />
 
-            <Collapse in={filtersOpen}>
+            <Collapse
+                in={filtersOpen}
+                sx={{ pointerEvents: isExporting ? 'none' : 'auto', opacity: isExporting ? 0.6 : 1 }}
+            >
                 <AppSelectField
                     id="repair-customer"
                     label="Ремонтирующая компания"
                     value={draftFilters.repairCompanyId}
                     options={repairCompanies}
                     onChange={handleRepairCompanyChange}
+                    disabled={isExporting}
                     searchable
                     fullWidth
                     sx={{ width: '420px', mt: 1 }}
@@ -320,7 +349,8 @@ export default function RepairRequestListPage() {
                 <Box sx={sx.filters}>
                     <DateRangeFields
                         filters={draftFilters}
-                        onChange={handleDraftFilterChange}
+                        onChange={handleFilterChange}
+                        disabled={isExporting}
                         fromId="repair-date-from"
                         toId="repair-date-to"
                     />
@@ -332,6 +362,7 @@ export default function RepairRequestListPage() {
                             value={draftFilters.customerId}
                             options={customers}
                             onChange={handleCustomerChange}
+                            disabled={isExporting}
                             searchable
                             fullWidth
                         />
@@ -341,8 +372,8 @@ export default function RepairRequestListPage() {
                             label="Объект"
                             value={draftFilters.objectId}
                             options={customerObjects}
-                            onChange={(value) => handleDraftFilterChange('objectId', value)}
-                            disabled={!draftFilters.customerId}
+                            onChange={(value) => handleFilterChange('objectId', value)}
+                            disabled={!draftFilters.customerId || isExporting}
                             searchable
                             fullWidth
                         />
@@ -354,7 +385,8 @@ export default function RepairRequestListPage() {
                             label="Статус"
                             value={draftFilters.status}
                             options={toSelectOptions(statusOptions)}
-                            onChange={(value) => handleDraftFilterChange('status', value)}
+                            onChange={(value) => handleFilterChange('status', value)}
+                            disabled={isExporting}
                             fullWidth
                         />
 
@@ -363,7 +395,8 @@ export default function RepairRequestListPage() {
                             label="Место"
                             value={draftFilters.location}
                             options={toSelectOptions(locationOptions)}
-                            onChange={(value) => handleDraftFilterChange('location', value)}
+                            onChange={(value) => handleFilterChange('location', value)}
+                            disabled={isExporting}
                             fullWidth
                         />
                     </Box>
@@ -373,7 +406,7 @@ export default function RepairRequestListPage() {
                     <ApplyAction
                         onClick={handleApplyFilters}
                         sx={sx.applyButton}
-                        disabled={loadingRepairRequests || deleteRepairRequest.isPending}
+                        disabled={loadingRepairRequests || deleteRepairRequest.isPending || isExporting}
                         loading={loadingRepairRequests || deleteRepairRequest.isPending}
                     />
                 </Box>
@@ -382,7 +415,14 @@ export default function RepairRequestListPage() {
             <Divider sx={sx.tableDivider} />
 
             {requestsError && !(page > 1 && isRepairRequestsPageOutOfRange(requestsError)) && (
-                <ErrorState error={requestsError} onRetry={refetchRequests} loading={loadingRepairRequests} />
+                <ErrorState
+                    error={requestsError}
+                    onRetry={() => {
+                        if (exportInProgress.current) return
+                        refetchRequests()
+                    }}
+                    loading={loadingRepairRequests || isExporting}
+                />
             )}
 
             <TableContainer>
@@ -404,9 +444,12 @@ export default function RepairRequestListPage() {
                         {rows.map((request) => (
                             <TableRow
                                 key={request.id}
-                                hover
-                                onClick={() => navigate(`/repair/requests/${request.id}`)}
-                                sx={{ cursor: 'pointer' }}
+                                hover={!isExporting}
+                                onClick={() => {
+                                    if (exportInProgress.current) return
+                                    navigate(`/repair/requests/${request.id}`)
+                                }}
+                                sx={{ cursor: isExporting ? 'default' : 'pointer' }}
                             >
                                 <TableCell>{request.id}</TableCell>
 
@@ -434,11 +477,12 @@ export default function RepairRequestListPage() {
                                         }}
                                     >
                                         <PrintAction
-                                            disabled={!request.has_rebillable_items}
+                                            disabled={isExporting || !request.has_rebillable_items}
                                             onClick={(event) => handlePrintClaim(event, request)}
                                         />
 
                                         <DeleteAction
+                                            disabled={isExporting}
                                             loading={deleteRepairRequest.isPending && deleteTarget?.id === request.id}
                                             onClick={(event) => handleDeleteClick(event, request)}
                                         />
@@ -460,8 +504,11 @@ export default function RepairRequestListPage() {
                 <Pagination
                     page={page}
                     count={pageCount}
-                    onChange={(_, value) => setPage(value)}
-                    disabled={loadingRepairRequests || deleteRepairRequest.isPending}
+                    onChange={(_, value) => {
+                        if (exportInProgress.current) return
+                        setPage(value)
+                    }}
+                    disabled={loadingRepairRequests || deleteRepairRequest.isPending || isExporting}
                 />
             </Box>
 
@@ -473,7 +520,7 @@ export default function RepairRequestListPage() {
                 cancelText="Отмена"
                 onClose={handleCancelDelete}
                 onConfirm={handleConfirmDelete}
-                loading={deleteRepairRequest.isPending}
+                loading={deleteRepairRequest.isPending || isExporting}
             />
 
             <AppSnackbar
