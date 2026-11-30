@@ -355,12 +355,58 @@ class AdditionalServiceWriteSerializer(serializers.ModelSerializer):
 
 
 class AdditionalServiceExportSerializer(serializers.ModelSerializer):
+    customer = serializers.CharField(
+        source="construction_object.customer.name",
+        read_only=True,
+        allow_null=True,
+        default=None,
+    )
+    carrier = serializers.CharField(
+        source="carrier.name",
+        read_only=True,
+        allow_null=True,
+        default=None,
+    )
+    repair_company = serializers.CharField(
+        source="repair_company.name",
+        read_only=True,
+    )
+    construction_object = serializers.CharField(
+        source="construction_object.name",
+        read_only=True,
+        allow_null=True,
+        default=None,
+    )
+    construction_object_address = serializers.CharField(
+        source="construction_object.address",
+        read_only=True,
+        allow_null=True,
+        default=None,
+    )
+    additional_service_sum = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        read_only=True,
+    )
+    additional_service_rebill_sum = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        read_only=True,
+    )
+
     class Meta:
         model = AdditionalServiceRequest
         fields = (
             "id",
-            "created_at",
-            "created_by",
+            "service_date",
+            "closing_date",
+            "direction",
             "status",
-            "items",
+            "customer",
+            "carrier",
+            "repair_company",
+            "construction_object",
+            "construction_object_address",
+            "additional_service_sum",
+            "additional_service_rebill_sum",
         )

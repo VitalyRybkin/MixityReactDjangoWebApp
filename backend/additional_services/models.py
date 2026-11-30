@@ -187,7 +187,6 @@ class AdditionalServiceItem(models.Model):
         validators=[MinValueValidator(Decimal("0.00"))],
         verbose_name="Наши расходы за единицу",
     )
-    # A line total can combine seven quantity digits and ten unit-cost digits.
     rebill_amount = models.DecimalField(
         max_digits=19,
         decimal_places=2,

@@ -1,8 +1,10 @@
 """Authenticated, permission-checked CRUD and filters for additional services."""
 
+from decimal import Decimal
 from typing import Any
 
-from django.db.models import QuerySet
+from django.db.models import DecimalField, F, OuterRef, QuerySet, Subquery, Sum
+from django.db.models.functions import Coalesce
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter
 from rest_framework import generics, status
@@ -24,7 +26,7 @@ from core.openapi.base_views import (
 )
 
 from .filters import filter_additional_services
-from .models import AdditionalServiceRequest
+from .models import AdditionalServiceItem, AdditionalServiceRequest
 from .permissions import AdditionalServicesExportPermission
 from .serializers import (
     AdditionalServiceExportSerializer,
@@ -237,23 +239,62 @@ class AdditionalServiceExportView(BaseListAPIView):
     ]
 
     def get_queryset(self) -> QuerySet:
-        # items_subquery = (
-        #     AdditionalServiceItem.objects.filter(
-        #         additional_service_request_id=OuterRef("pk")
-        #     )
-        #     .values("additional_service_request_id")
-        #     .annotate(total_cost=Sum(F("quantity") * F("cost_per_unit")))
-        #     .values("total_cost")
-        # )
+        base_items_qs = AdditionalServiceItem.objects.filter(
+            request_id=OuterRef("pk")
+        ).values("request_id")
+
+        cost_subquery = base_items_qs.annotate(
+            total=Sum(F("quantity") * F("cost_per_unit"))
+        ).values("total")
+
+        rebill_subquery = base_items_qs.annotate(total=Sum("rebill_amount")).values(
+            "total"
+        )
+
+        decimal_field = DecimalField(max_digits=12, decimal_places=2)
 
         queryset = AdditionalServiceRequest._default_manager.select_related(
             "construction_object",
             "construction_object__customer",
-            "rental_contract",
             "carrier",
             "repair_company",
-        ).prefetch_related(
-            "items",
+        ).annotate(
+            additional_service_sum=Coalesce(
+                Subquery(cost_subquery),
+                Decimal("0.00"),
+                output_field=decimal_field,
+            ),
+            additional_service_rebill_sum=Coalesce(
+                Subquery(rebill_subquery),
+                Decimal("0.00"),
+                output_field=decimal_field,
+            ),
         )
 
-        return queryset.prefetch_related("items")
+        params = self.request.query_params
+
+        if date_from := params.get("date_from"):
+            queryset = queryset.filter(service_date__gte=date_from)
+
+        if date_to := params.get("date_to"):
+            queryset = queryset.filter(service_date__lte=date_to)
+
+        if service_status := params.get("status"):
+            queryset = queryset.filter(status=service_status)
+
+        if customer_id := params.get("customer_id"):
+            queryset = queryset.filter(construction_object__customer_id=customer_id)
+
+        if object_id := params.get("object_id"):
+            queryset = queryset.filter(construction_object_id=int(object_id))
+
+        if repair_company_id := params.get("repair_company_id"):
+            queryset = queryset.filter(repair_company_id=int(repair_company_id))
+
+        if carrier_id := params.get("carrier_id"):
+            queryset = queryset.filter(carrier_id=int(carrier_id))
+
+        if direction := params.get("direction"):
+            queryset = queryset.filter(direction=direction)
+
+        return queryset.order_by("-id")
