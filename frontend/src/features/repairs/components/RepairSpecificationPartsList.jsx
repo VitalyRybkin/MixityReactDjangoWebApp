@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 
 import { Autocomplete, Box, Checkbox, Divider, FormControlLabel, Stack, TextField, Typography } from '@mui/material'
 
+import PriceField from '../../../components/ui/PriceField.jsx'
 import AddAction from '../../../components/ui/buttons/AddAction.jsx'
 import DeleteAction from '../../../components/ui/buttons/DeleteAction.jsx'
 import ReferenceItemCreateDialog from '../../../components/ui/dialogs/ReferenceItemCreateDialog.jsx'
@@ -92,25 +93,18 @@ export default function RepairSpecificationPartsList({
                                 sx={sx.quantityField}
                             />
 
-                            <TextField
+                            <PriceField
                                 size="small"
                                 label="Цена"
-                                type="number"
                                 required
                                 value={row.price_per_item}
-                                onChange={(e) =>
+                                onChange={(value) =>
                                     onChange(row.id, {
-                                        price_per_item: e.target.value,
+                                        price_per_item: value,
                                     })
                                 }
                                 error={Boolean(rowErrors.price_per_item)}
                                 helperText={rowErrors.price_per_item || ''}
-                                slotProps={{
-                                    htmlInput: {
-                                        min: 0,
-                                        step: '0.01',
-                                    },
-                                }}
                                 sx={sx.priceField}
                             />
 

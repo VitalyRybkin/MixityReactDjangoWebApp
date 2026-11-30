@@ -49,7 +49,7 @@ describe('transport catalog references in Additional Services', () => {
 
     it('requires selection from the transport catalog for new rows', () => {
         const form = toForm({ ...saved, items: [] })
-        const row = { ...emptyItem('transport'), name: 'Текст без справочника' }
+        const row = { ...emptyItem('transport'), name: 'Текст без справочника', quantity: '1.000', cost_per_unit: '0.00' }
         expect(validateForm({ ...form, items: [row] }).join(' '))
             .toContain('выберите транспортную услугу из справочника')
         expect(validateForm({ ...form, items: [{

@@ -177,7 +177,7 @@ function ProtectedRoute({ children }) {
 
     if (temporaryError && isAuthorized === null) {
         return (
-            <Box sx={{ p: 3, maxWidth: 520, mx: 'auto', mt: 8 }}>
+            <Box sx={{ p: 3, maxWidth: 520, mx: 'auto', mt: 8, flexDirection: 'column', alignItems: 'center' }}>
                 <Alert severity="warning">
                     {temporaryError === 'network'
                         ? 'Нет связи с сервером. Проверьте подключение и попробуйте снова.'

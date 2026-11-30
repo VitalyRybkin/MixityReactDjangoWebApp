@@ -13,6 +13,7 @@ import {
     Typography,
 } from '@mui/material'
 
+import PriceField from '../../../components/ui/PriceField.jsx'
 import AddAction from '../../../components/ui/buttons/AddAction.jsx'
 import DeleteAction from '../../../components/ui/buttons/DeleteAction.jsx'
 import ReferenceItemCreateDialog from '../../../components/ui/dialogs/ReferenceItemCreateDialog.jsx'
@@ -156,6 +157,7 @@ export default function AdditionalServiceItems({ items, providerType, onChange, 
                                                     label="Услуга"
                                                     placeholder="Начните вводить название"
                                                     required
+                                                    sx={{ '& .MuiFormLabel-asterisk': { display: 'none' } }}
                                                 />
                                             )}
                                         />
@@ -185,29 +187,25 @@ export default function AdditionalServiceItems({ items, providerType, onChange, 
                                             fullWidth
                                         />
 
-                                        <TextField
-                                            label="Наши расходы/ед."
-                                            type="number"
+                                        <PriceField
+                                            label="Цена"
                                             size="small"
                                             value={row.cost_per_unit}
-                                            onChange={(event) =>
-                                                onChange(row.localId, { cost_per_unit: event.target.value })
+                                            onChange={(value) =>
+                                                onChange(row.localId, { cost_per_unit: value })
                                             }
-                                            slotProps={{ htmlInput: { min: '0', step: '0.01' } }}
                                             disabled={disabled}
                                             required
                                             fullWidth
                                         />
 
-                                        <TextField
+                                        <PriceField
                                             label="К перевыставлению, ₽"
-                                            type="number"
                                             size="small"
                                             value={row.rebill_amount}
-                                            onChange={(event) =>
-                                                onChange(row.localId, { rebill_amount: event.target.value })
+                                            onChange={(value) =>
+                                                onChange(row.localId, { rebill_amount: value })
                                             }
-                                            slotProps={{ htmlInput: { min: '0', step: '0.01' } }}
                                             disabled={disabled || !row.is_rebillable}
                                             required={row.is_rebillable}
                                             fullWidth
