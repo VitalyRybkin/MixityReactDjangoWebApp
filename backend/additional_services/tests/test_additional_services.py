@@ -72,7 +72,7 @@ class TestAdditionalServicesAPI(
         name: str = "Работа манипулятора",
         quantity: str = "2.000",
         cost: str = "1000.00",
-        price: str = "1500.00",
+        amount: str = "1500.00",
         rebill: bool = True,
     ) -> dict[str, str | bool]:
         """Build a specification row in the API’s expected format."""
@@ -81,7 +81,7 @@ class TestAdditionalServicesAPI(
             name=name,
             quantity=quantity,
             cost_per_unit=cost,
-            price_per_unit=price,
+            rebill_amount=amount,
             is_rebillable=rebill,
         )
 
@@ -116,8 +116,10 @@ class TestAdditionalServicesAPI(
         self.assertEqual(response.data["service_type"], "site_work_carrier")
         self.assertEqual(response.data["composition"], "transport_only")
         self.assertEqual(response.data["totals"]["cost"], "2000.00")
-        self.assertEqual(response.data["totals"]["charge"], "3000.00")
-        self.assertEqual(response.data["totals"]["margin"], "1000.00")
+        self.assertEqual(response.data["totals"]["charge"], "1500.00")
+        self.assertEqual(response.data["totals"]["margin"], "-500.00")
+        self.assertEqual(response.data["items"][0]["rebill_amount"], "1500.00")
+        self.assertNotIn("price_per_unit", response.data["items"][0])
         self.assertEqual(response.data["customer"], self.obj.customer_id)
         self._logger_success(
             "Carrier transport request created",
@@ -168,18 +170,48 @@ class TestAdditionalServicesAPI(
             repair_company=self.company.pk,
             items=[
                 self.item(),
+                self.item("specialist", "Диагностика", "2.005", "100.00", "300.25"),
                 self.item(
                     "specialist", "Монтаж", "1.000", "2000.00", "3500.00", rebill=False
                 ),
+                self.item(quantity="3.000", cost="25.12", amount="88.88", rebill=False),
             ],
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         self.assertEqual(response.data["composition"], "both")
         totals = response.data["totals"]
-        self.assertEqual(totals["cost"], "4000.00")
-        self.assertEqual(totals["charge"], "3000.00")
-        self.assertEqual(totals["by_category"]["specialist"]["charge"], "0.00")
-        self.assertEqual(totals["margin"], "-1000.00")
+        self.assertEqual(totals["cost"], "4275.86")
+        self.assertEqual(totals["charge"], "1800.25")
+        self.assertEqual(totals["margin"], "-2475.61")
+        self.assertEqual(
+            totals["by_category"],
+            {
+                "transport": {
+                    "cost": "2075.36",
+                    "charge": "1500.00",
+                    "margin": "-575.36",
+                    "count": 2,
+                },
+                "specialist": {
+                    "cost": "2200.50",
+                    "charge": "300.25",
+                    "margin": "-1900.25",
+                    "count": 2,
+                },
+            },
+        )
+        self.assertEqual(
+            [row["rebill_amount"] for row in response.data["items"]],
+            ["1500.00", "300.25", "0.00", "0.00"],
+        )
+        self.assertEqual(
+            list(
+                AdditionalServiceItem.objects.filter(
+                    request_id=response.data["id"], is_rebillable=False
+                ).values_list("rebill_amount", flat=True)
+            ),
+            [Decimal("0.00"), Decimal("0.00")],
+        )
         self._logger_success(
             "Both categories included in totals", "Only rebillable work charged"
         )
@@ -249,6 +281,43 @@ class TestAdditionalServicesAPI(
             "HTTP 400 for empty items and zero quantity",
         )
 
+    def test_rebill_amount_requires_a_nonnegative_value_in_cents(self) -> None:
+        for category in ("transport", "specialist"):
+            for amount in (None, "-0.01", "1.001", "invalid"):
+                with self.subTest(category=category, amount=amount):
+                    item = self.item(category)
+                    if amount is None:
+                        del item["rebill_amount"]
+                    else:
+                        item["rebill_amount"] = amount
+                    response = self.create(
+                        carrier=None, repair_company=self.company.pk, items=[item]
+                    )
+                    self.assertEqual(
+                        response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+                    )
+                    self.assertIn("rebill_amount", response.data["errors"]["items"][0])
+        self.assertFalse(AdditionalServiceRequest.objects.exists())
+
+    def test_rebill_amount_accepts_zero_when_enabled_and_omission_when_disabled(
+        self,
+    ) -> None:
+        enabled = self.item(amount="0.00")
+        disabled = self.item("specialist", rebill=False)
+        del disabled["rebill_amount"]
+        response = self.create(
+            carrier=None,
+            repair_company=self.company.pk,
+            items=[enabled, disabled],
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(
+            [row["rebill_amount"] for row in response.data["items"]], ["0.00", "0.00"]
+        )
+        self.assertEqual(
+            [row["is_rebillable"] for row in response.data["items"]], [True, False]
+        )
+
     def test_update_specification_replaces_all_items(self) -> None:
         """Replace all saved rows when a new specification is supplied."""
         record = self.create()
@@ -270,6 +339,7 @@ class TestAdditionalServicesAPI(
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertEqual(response.data["totals"]["cost"], "3000.00")
         self.assertEqual(response.data["totals"]["charge"], "0.00")
+        self.assertEqual(response.data["items"][0]["rebill_amount"], "0.00")
         self.assertEqual(AdditionalServiceItem.objects.filter(request_id=pk).count(), 1)
         self._logger_success(
             "Specification replaced", "HTTP 200, replacement row and totals verified"

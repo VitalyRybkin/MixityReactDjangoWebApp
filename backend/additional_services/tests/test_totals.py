@@ -18,22 +18,22 @@ class TestAdditionalServiceTotals(SimpleTestCase, TestLoggerMixin):
         rows = [
             AdditionalServiceItem(
                 category="transport",
-                quantity=Decimal("0.333"),
+                quantity=Decimal("0.335"),
                 cost_per_unit=Decimal("1.00"),
-                price_per_unit=Decimal("2.00"),
+                rebill_amount=Decimal("2.00"),
                 is_rebillable=True,
             ),
             AdditionalServiceItem(
                 category="transport",
-                quantity=Decimal("0.333"),
+                quantity=Decimal("0.335"),
                 cost_per_unit=Decimal("1.00"),
-                price_per_unit=Decimal("2.00"),
+                rebill_amount=Decimal("2.00"),
                 is_rebillable=True,
             ),
         ]
         totals = calculate_totals(rows)
-        self.assertEqual(totals["cost"], Decimal("0.66"))
-        self.assertEqual(totals["charge"], Decimal("1.34"))
+        self.assertEqual(totals["cost"], Decimal("0.68"))
+        self.assertEqual(totals["charge"], Decimal("4.00"))
         self._logger_success(
             "Amounts rounded before summing",
             f'Cost {totals["cost"]}, charge {totals["charge"]}',

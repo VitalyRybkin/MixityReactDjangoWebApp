@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from django.db.models import QuerySet, OuterRef, Sum, F
+from django.db.models import QuerySet
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter
 from rest_framework import generics, status
@@ -14,19 +14,22 @@ from rest_framework.response import Response
 from core.openapi import (
     ERRORS_DETAIL_WRITE,
     ERRORS_FILTERED_DETAIL,
-    ERRORS_WRITE, ERRORS_READ,
+    ERRORS_READ,
+    ERRORS_WRITE,
 )
 from core.openapi.base_views import (
+    BaseListAPIView,
     BaseListCreateAPIView,
-    BaseRetrieveUpdateDestroyAPIView, BaseListAPIView,
+    BaseRetrieveUpdateDestroyAPIView,
 )
 
 from .filters import filter_additional_services
-from .models import AdditionalServiceRequest, AdditionalServiceItem
+from .models import AdditionalServiceRequest
 from .permissions import AdditionalServicesExportPermission
 from .serializers import (
+    AdditionalServiceExportSerializer,
     AdditionalServiceReadSerializer,
-    AdditionalServiceWriteSerializer, AdditionalServiceExportSerializer,
+    AdditionalServiceWriteSerializer,
 )
 
 
@@ -215,6 +218,7 @@ def _read_instance(pk: int) -> AdditionalServiceRequest:
         .get(pk=pk)
     )
 
+
 class AdditionalServiceExportView(BaseListAPIView):
     """Export additional service requests."""
 
@@ -232,16 +236,15 @@ class AdditionalServiceExportView(BaseListAPIView):
         AdditionalServicesExportPermission,
     ]
 
-    def get_queryset(self):
-        items_subquery = (
-            AdditionalServiceItem.objects.filter(
-            additional_service_request_id=OuterRef("pk")
-            )
-            .values("additional_service_request_id")
-            .annotate(total_cost=Sum(F("quantity")*F("cost_per_unit")))
-            .values("total_cost")
-        )
-
+    def get_queryset(self) -> QuerySet:
+        # items_subquery = (
+        #     AdditionalServiceItem.objects.filter(
+        #         additional_service_request_id=OuterRef("pk")
+        #     )
+        #     .values("additional_service_request_id")
+        #     .annotate(total_cost=Sum(F("quantity") * F("cost_per_unit")))
+        #     .values("total_cost")
+        # )
 
         queryset = AdditionalServiceRequest._default_manager.select_related(
             "construction_object",

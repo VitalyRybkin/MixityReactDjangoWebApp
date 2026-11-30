@@ -136,7 +136,7 @@ class TestTransportServiceCatalog(TestLoggerMixin, APITestCase):
             "name": "Подмена",
             "quantity": "1.000",
             "cost_per_unit": "100.00",
-            "price_per_unit": "120.00",
+            "rebill_amount": "120.00",
             "is_rebillable": True,
         }
         serializer = AdditionalServiceItemWriteSerializer(data=payload)
@@ -192,7 +192,7 @@ class TestTransportServiceCatalog(TestLoggerMixin, APITestCase):
                         "transport_service": transport.pk,
                         "quantity": "1.000",
                         "cost_per_unit": "100.00",
-                        "price_per_unit": "150.00",
+                        "rebill_amount": "150.00",
                         "is_rebillable": True,
                     }
                 ],
@@ -218,7 +218,7 @@ class TestTransportServiceCatalog(TestLoggerMixin, APITestCase):
                         "transport_service": transport.pk,
                         "quantity": "1.000",
                         "cost_per_unit": "100.00",
-                        "price_per_unit": "150.00",
+                        "rebill_amount": "150.00",
                         "is_rebillable": True,
                     }
                 ],

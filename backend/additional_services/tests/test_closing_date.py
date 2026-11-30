@@ -57,7 +57,7 @@ class TestAdditionalServiceClosingDate(TestLoggerMixin, APITestCase):
                     "name": "Работа манипулятора",
                     "quantity": "1.000",
                     "cost_per_unit": "1000.00",
-                    "price_per_unit": "1200.00",
+                    "rebill_amount": "1200.00",
                     "is_rebillable": True,
                 }
             ],

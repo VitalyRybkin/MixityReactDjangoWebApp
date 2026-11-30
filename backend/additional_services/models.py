@@ -187,11 +187,17 @@ class AdditionalServiceItem(models.Model):
         validators=[MinValueValidator(Decimal("0.00"))],
         verbose_name="Наши расходы за единицу",
     )
-    price_per_unit = models.DecimalField(
-        max_digits=12,
+    # A line total can combine seven quantity digits and ten unit-cost digits.
+    rebill_amount = models.DecimalField(
+        max_digits=19,
         decimal_places=2,
+        default=Decimal("0.00"),
         validators=[MinValueValidator(Decimal("0.00"))],
-        verbose_name="Цена за единицу для заказчика",
+        verbose_name="К перевыставлению, ₽",
+        help_text=(
+            "Неотрицательная сумма за всю позицию. "
+            "Обязательна для перевыставляемой позиции, иначе равна нулю."
+        ),
     )
     is_rebillable = models.BooleanField(
         default=False, verbose_name="Выставить заказчику"
@@ -212,8 +218,8 @@ class AdditionalServiceItem(models.Model):
                 name="additional_item_nonnegative_cost",
             ),
             models.CheckConstraint(
-                condition=Q(price_per_unit__gte=0),
-                name="additional_item_nonnegative_price",
+                condition=Q(rebill_amount__gte=0),
+                name="additional_item_nonnegative_rebill",
             ),
         ]
 

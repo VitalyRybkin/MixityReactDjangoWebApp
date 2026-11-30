@@ -14,6 +14,7 @@ from repairs.models.repair_request import RepairService
 
 from .models import AdditionalServiceItem, AdditionalServiceRequest, TransportService
 from .totals import (
+    ZERO,
     FormattedFinancialTotals,
     calculate_totals,
     composition,
@@ -34,10 +35,11 @@ class AdditionalServiceItemReadSerializer(serializers.ModelSerializer):
             "transport_service",
             "quantity",
             "cost_per_unit",
-            "price_per_unit",
+            "rebill_amount",
             "is_rebillable",
             "sort_order",
         )
+        read_only_fields = ("rebill_amount",)
 
 
 class AdditionalServiceItemWriteSerializer(serializers.ModelSerializer):
@@ -70,12 +72,19 @@ class AdditionalServiceItemWriteSerializer(serializers.ModelSerializer):
             "transport_service",
             "quantity",
             "cost_per_unit",
-            "price_per_unit",
+            "rebill_amount",
             "is_rebillable",
         )
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         attrs = super().validate(attrs)
+        if not attrs.get("is_rebillable", False):
+            attrs["rebill_amount"] = ZERO
+        elif "rebill_amount" not in attrs:
+            raise serializers.ValidationError(
+                {"rebill_amount": "Укажите сумму к перевыставлению."}
+            )
+
         category = attrs.get("category")
         specialist_service = attrs.get("service")
         transport_service = attrs.get("transport_service")
@@ -343,6 +352,7 @@ class AdditionalServiceWriteSerializer(serializers.ModelSerializer):
                 ]
             )
         return instance
+
 
 class AdditionalServiceExportSerializer(serializers.ModelSerializer):
     class Meta:

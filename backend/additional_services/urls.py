@@ -6,7 +6,8 @@ from .routes import AdditionalServicesRoutes
 from .transport_service_catalog import TransportServiceListCreateAPIView
 from .views import (
     AdditionalServiceDetailAPIView,
-    AdditionalServiceListCreateAPIView, AdditionalServiceExportView,
+    AdditionalServiceExportView,
+    AdditionalServiceListCreateAPIView,
 )
 
 app_name = "additional_services"
@@ -41,5 +42,5 @@ urlpatterns = [
         AdditionalServicesRoutes.EXPORT.path,
         AdditionalServiceExportView.as_view(),
         name=AdditionalServicesRoutes.EXPORT.name,
-    )
+    ),
 ]

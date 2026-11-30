@@ -77,3 +77,15 @@ class OpenApiSchemaTests(TestLoggerMixin, SimpleTestCase):
             "Document bulk download documents json input and binary zip output",
             "Request and response media types documented",
         )
+
+    def test_additional_service_items_document_the_line_rebill_amount(self) -> None:
+        schemas = self.document["components"]["schemas"]
+        for name in ("AdditionalServiceItemRead", "AdditionalServiceItemWriteRequest"):
+            with self.subTest(component=name):
+                properties = schemas[name]["properties"]
+                self.assertNotIn("price_per_unit", properties)
+                self.assertEqual(
+                    properties["rebill_amount"]["title"], "К перевыставлению, ₽"
+                )
+                self.assertEqual(properties["rebill_amount"]["type"], "string")
+                self.assertEqual(properties["rebill_amount"]["format"], "decimal")

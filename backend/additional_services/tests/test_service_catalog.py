@@ -98,7 +98,7 @@ class TestAdditionalRepairServiceCatalog(APITestCase):
             "name": "Замена узла",
             "quantity": "1.000",
             "cost_per_unit": "100.00",
-            "price_per_unit": "120.00",
+            "rebill_amount": "120.00",
             "is_rebillable": False,
         }
         serializer = AdditionalServiceItemWriteSerializer(data=payload)
@@ -122,7 +122,7 @@ class TestAdditionalRepairServiceCatalog(APITestCase):
                 "name": "Кран",
                 "quantity": "1.000",
                 "cost_per_unit": "100.00",
-                "price_per_unit": "120.00",
+                "rebill_amount": "120.00",
                 "is_rebillable": False,
             }
         )
@@ -136,7 +136,7 @@ class TestAdditionalRepairServiceCatalog(APITestCase):
                 "name": "Историческая услуга",
                 "quantity": "1.000",
                 "cost_per_unit": "100.00",
-                "price_per_unit": "120.00",
+                "rebill_amount": "120.00",
                 "is_rebillable": False,
             }
         )
@@ -173,7 +173,7 @@ class TestAdditionalRepairServiceCatalog(APITestCase):
                         "service": service.pk,
                         "quantity": "1.000",
                         "cost_per_unit": "100.00",
-                        "price_per_unit": "150.00",
+                        "rebill_amount": "150.00",
                         "is_rebillable": True,
                     }
                 ],

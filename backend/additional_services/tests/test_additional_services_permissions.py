@@ -72,7 +72,7 @@ class TestAdditionalServicePermissionMatrix(TestLoggerMixin, APITestCase):
                     "name": "Работа манипулятора",
                     "quantity": "1.000",
                     "cost_per_unit": "1000.00",
-                    "price_per_unit": "1500.00",
+                    "rebill_amount": "1500.00",
                     "is_rebillable": True,
                 }
             ],
@@ -94,7 +94,7 @@ class TestAdditionalServicePermissionMatrix(TestLoggerMixin, APITestCase):
             name="Манипулятор",
             quantity="1.000",
             cost_per_unit="1000.00",
-            price_per_unit="1500.00",
+            rebill_amount="1500.00",
             is_rebillable=True,
         )
         return obj
@@ -168,7 +168,7 @@ class TestAdditionalServicePermissionMatrix(TestLoggerMixin, APITestCase):
                                 "items": [
                                     {
                                         **self._payload()["items"][0],
-                                        "price_per_unit": "2000.00",
+                                        "rebill_amount": "2000.00",
                                     }
                                 ]
                             },

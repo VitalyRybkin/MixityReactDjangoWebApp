@@ -71,9 +71,8 @@ def calculate_totals(items: Iterable["AdditionalServiceItem"]) -> FinancialTotal
         for category in CATEGORIES
     }
     for item in items:
-        quantity = item.quantity
-        cost = money(quantity * item.cost_per_unit)
-        charge = money(quantity * item.price_per_unit) if item.is_rebillable else ZERO
+        cost = money(item.quantity * item.cost_per_unit)
+        charge = item.rebill_amount if item.is_rebillable else ZERO
         row = rows[item.category]
         row["cost"] += cost
         row["charge"] += charge
