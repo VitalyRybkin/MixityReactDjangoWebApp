@@ -5,7 +5,7 @@ from io import StringIO
 from typing import Final
 
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Group, User
+from django.contrib.auth.models import Group, Permission, User
 from django.core.management import call_command
 from django.urls import reverse
 from rest_framework import status
@@ -191,3 +191,33 @@ class TestAdditionalServicePermissionMatrix(TestLoggerMixin, APITestCase):
                 self._logger_success(role, "CRUD, status and finance verified")
             finally:
                 self.client.force_authenticate(user=None)
+
+    def test_export_permissions(self) -> None:
+        self._logger_header("EXPORT: ROLE PERMISSIONS")
+        url = reverse(f"additional_services:{AdditionalServicesRoutes.EXPORT.name}")
+        self.assertEqual(self.client.get(url).status_code, status.HTTP_401_UNAUTHORIZED)
+
+        for role in ROLE_MATRIX:
+            with self.subTest(role=role):
+                user = self._user(role)
+                self.assertTrue(
+                    user.has_perm("additional_services.export_additionalservicerequest")
+                )
+                self.client.force_authenticate(user=user)
+                self.assertEqual(self.client.get(url).status_code, status.HTTP_200_OK)
+
+        user = get_user_model().objects.create_user(
+            username="additional_services_no_export"
+        )
+        user.user_permissions.add(
+            Permission.objects.get(
+                content_type__app_label="additional_services",
+                codename="view_additionalservicerequest",
+            )
+        )
+        self.client.force_authenticate(user=user)
+        self.assertEqual(self.client.get(url).status_code, status.HTTP_403_FORBIDDEN)
+        self._logger_success(
+            "Export permissions verified",
+            "All four roles allowed, view-only and anonymous access denied",
+        )

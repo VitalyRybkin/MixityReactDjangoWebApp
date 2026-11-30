@@ -13,9 +13,10 @@ from rest_framework import status
 from rest_framework.test import APISimpleTestCase
 
 from additional_services.routes import AdditionalServicesRoutes
+from core.tests.utils import TestLoggerMixin
 
 
-class TestAdditionalServiceRebillAmountMigration(APISimpleTestCase):
+class TestAdditionalServiceRebillAmountMigration(TestLoggerMixin, APISimpleTestCase):
     databases = {DEFAULT_DB_ALIAS}
 
     def setUp(self) -> None:
@@ -39,6 +40,7 @@ class TestAdditionalServiceRebillAmountMigration(APISimpleTestCase):
     def test_preserves_historical_totals_and_names_when_editing_migrated_items(
         self,
     ) -> None:
+        self._logger_header("REBILL MIGRATION: HISTORICAL TOTALS AND NAMES")
         executor = MigrationExecutor(self.migration_connection)
         old_targets = [
             node
@@ -161,3 +163,7 @@ class TestAdditionalServiceRebillAmountMigration(APISimpleTestCase):
         self.assertEqual(edited.data["items"][1]["service"], specialist_service.pk)
         self.assertEqual(edited.data["totals"]["cost"], "142.00")
         self.assertEqual(edited.data["totals"]["charge"], "15000000002.04")
+        self._logger_success(
+            "Migrated specification verified",
+            "Editing preserves charges and historical item names",
+        )
