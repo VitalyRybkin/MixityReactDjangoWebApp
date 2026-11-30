@@ -21,7 +21,7 @@ const savedRequest = {
         name: 'Транспортная услуга',
         quantity: '1.000',
         cost_per_unit: '100.00',
-        price_per_unit: '0.00',
+        rebill_amount: '0.00',
     }],
 }
 

@@ -18,7 +18,7 @@ import DeleteAction from '../../../components/ui/buttons/DeleteAction.jsx'
 import ReferenceItemCreateDialog from '../../../components/ui/dialogs/ReferenceItemCreateDialog.jsx'
 import { useAuth } from '../../../pages/auth/context/useAuth.js'
 import { repairRequestFormSx as sx } from '../../repairs/RepairRequestForm.styles.js'
-import { formatCents, previewTotals } from '../utils/additionalServices.logic.js'
+import { formatCents, previewTotals, rebillChanges } from '../utils/additionalServices.logic.js'
 import {
     useAdditionalRepairServices,
     useCreateAdditionalRepairService,
@@ -200,16 +200,16 @@ export default function AdditionalServiceItems({ items, providerType, onChange, 
                                         />
 
                                         <TextField
-                                            label="Заказчику/ед."
+                                            label="К перевыставлению, ₽"
                                             type="number"
                                             size="small"
-                                            value={row.price_per_unit}
+                                            value={row.rebill_amount}
                                             onChange={(event) =>
-                                                onChange(row.localId, { price_per_unit: event.target.value })
+                                                onChange(row.localId, { rebill_amount: event.target.value })
                                             }
                                             slotProps={{ htmlInput: { min: '0', step: '0.01' } }}
-                                            disabled={disabled}
-                                            required
+                                            disabled={disabled || !row.is_rebillable}
+                                            required={row.is_rebillable}
                                             fullWidth
                                         />
 
@@ -219,9 +219,7 @@ export default function AdditionalServiceItems({ items, providerType, onChange, 
                                                     checked={Boolean(row.is_rebillable)}
                                                     disabled={disabled}
                                                     onChange={(event) =>
-                                                        onChange(row.localId, {
-                                                            is_rebillable: event.target.checked,
-                                                        })
+                                                        onChange(row.localId, rebillChanges(row, event.target.checked))
                                                     }
                                                 />
                                             }

@@ -21,7 +21,7 @@ const original = {
         name: 'Манипулятор',
         quantity: '1.000',
         cost_per_unit: '100.00',
-        price_per_unit: '150.00',
+        rebill_amount: '150.00',
         is_rebillable: true,
     }],
 }

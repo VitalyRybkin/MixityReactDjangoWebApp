@@ -11,7 +11,7 @@ const saved = {
     items: [{
         id: 33, category: 'transport', transport_service: 51,
         service: null, name: 'Манипулятор', quantity: '1.000',
-        cost_per_unit: '200.00', price_per_unit: '300.00', is_rebillable: true,
+        cost_per_unit: '200.00', rebill_amount: '300.00', is_rebillable: true,
     }],
 }
 

@@ -53,7 +53,7 @@ export const toForm = (request) => ({
         transport_service: String(relationId(row.transport_service) || ''),
         quantity: String(row.quantity),
         cost_per_unit: String(row.cost_per_unit),
-        price_per_unit: String(row.price_per_unit),
+        rebill_amount: row.is_rebillable ? String(row.rebill_amount) : '0.00',
         is_rebillable: Boolean(row.is_rebillable),
     })),
 })
@@ -85,14 +85,27 @@ export const validateForm = (form) => {
         if (!/^\d{1,7}(?:[.,]\d{1,3})?$/.test(item.quantity) || Number(item.quantity.replace(',', '.')) <= 0) {
             errors.push(`Позиция ${index + 1}: количество должно быть положительным (до 3 знаков).`)
         }
-        for (const field of ['cost_per_unit', 'price_per_unit']) {
-            if (!/^\d{1,10}(?:[.,]\d{1,2})?$/.test(item[field])) {
-                errors.push(`Позиция ${index + 1}: цена должна быть неотрицательной (до 2 знаков).`)
-            }
+        if (!/^\d{1,10}(?:[.,]\d{1,2})?$/.test(item.cost_per_unit)) {
+            errors.push(`Позиция ${index + 1}: цена должна быть неотрицательной (до 2 знаков).`)
+        }
+        if (item.is_rebillable && !/^\d{1,17}(?:[.,]\d{1,2})?$/.test(item.rebill_amount)) {
+            errors.push(`Позиция ${index + 1}: сумма к перевыставлению должна быть неотрицательной (до 2 знаков).`)
         }
     })
     return errors
 }
+
+const itemPayload = ({ category, name, service, transport_service, quantity, cost_per_unit, rebill_amount, is_rebillable }) => ({
+    category,
+    name: name.trim(),
+    ...(category === 'specialist' && positiveId(service) ? { service: positiveId(service) } : {}),
+    ...(category === 'transport' && positiveId(transport_service)
+        ? { transport_service: positiveId(transport_service) } : {}),
+    quantity: quantity.replace(',', '.'),
+    cost_per_unit: cost_per_unit.replace(',', '.'),
+    rebill_amount: is_rebillable ? rebill_amount.replace(',', '.') : '0.00',
+    is_rebillable,
+})
 
 export const toPayload = (form, original = null) => {
     const providerId = positiveId(form.providerId)
@@ -108,17 +121,7 @@ export const toPayload = (form, original = null) => {
         carrier: form.providerType === 'carrier' ? providerId : null,
         repair_company: form.providerType === 'repair_company' ? providerId : null,
         description: form.description,
-        items: form.items.map(({ category, name, service, transport_service, quantity, cost_per_unit, price_per_unit, is_rebillable }) => ({
-            category,
-            name: name.trim(),
-            ...(category === 'specialist' && positiveId(service) ? { service: positiveId(service) } : {}),
-            ...(category === 'transport' && positiveId(transport_service)
-                ? { transport_service: positiveId(transport_service) } : {}),
-            quantity: quantity.replace(',', '.'),
-            cost_per_unit: cost_per_unit.replace(',', '.'),
-            price_per_unit: price_per_unit.replace(',', '.'),
-            is_rebillable,
-        })),
+        items: form.items.map(itemPayload),
     }
     // An unchanged specification must not be deleted and reinserted by a status-only PATCH.
     if (original) {
@@ -126,13 +129,7 @@ export const toPayload = (form, original = null) => {
             && payload.closing_date === (original.closing_date || null)) {
             delete payload.closing_date
         }
-        const existingItems = toForm(original).items.map(({ category, name, service, transport_service, quantity, cost_per_unit, price_per_unit, is_rebillable }) => ({
-            category, name: name.trim(),
-            ...(category === 'specialist' && positiveId(service) ? { service: positiveId(service) } : {}),
-            ...(category === 'transport' && positiveId(transport_service)
-                ? { transport_service: positiveId(transport_service) } : {}),
-            quantity, cost_per_unit, price_per_unit, is_rebillable,
-        }))
+        const existingItems = toForm(original).items.map(itemPayload)
         if (JSON.stringify(payload.items) === JSON.stringify(existingItems)) delete payload.items
 
         // Archived links must survive an unchanged PATCH. The existing object/contract is
@@ -153,8 +150,6 @@ export const toPayload = (form, original = null) => {
     return payload
 }
 
-// Backend rounds each quantity * unit price to cents with Decimal. Replicate it here
-// with integer arithmetic: quantity has 3 dp, unit price 2 dp, half up per row.
 const parseFixed = (value, places) => {
     const raw = String(value ?? '').replace(',', '.')
     if (!/^\d+(?:\.\d+)?$/.test(raw)) return 0n
@@ -163,10 +158,19 @@ const parseFixed = (value, places) => {
     return BigInt(whole) * (10n ** BigInt(places)) + BigInt(part.padEnd(places, '0') || '0')
 }
 
-export const amountInCents = (row, field) => {
+// Match the backend's half-up rounding of each line's internal expenses.
+export const costInCents = (row) => {
     const qtyMilli = parseFixed(row.quantity, 3)
-    const priceCents = parseFixed(row[field], 2)
-    return (qtyMilli * priceCents + 500n) / 1000n
+    const unitCostCents = parseFixed(row.cost_per_unit, 2)
+    return (qtyMilli * unitCostCents + 500n) / 1000n
+}
+
+export const rebillChanges = (row, isRebillable) => {
+    const cents = isRebillable ? costInCents(row) : 0n
+    return {
+        is_rebillable: isRebillable,
+        rebill_amount: `${cents / 100n}.${String(cents % 100n).padStart(2, '0')}`,
+    }
 }
 
 export const previewTotals = (items) => {
@@ -174,8 +178,8 @@ export const previewTotals = (items) => {
     const categories = { transport: zero(), specialist: zero() }
     for (const row of items) {
         if (!categories[row.category]) continue
-        categories[row.category].cost += amountInCents(row, 'cost_per_unit')
-        if (row.is_rebillable) categories[row.category].charge += amountInCents(row, 'price_per_unit')
+        categories[row.category].cost += costInCents(row)
+        if (row.is_rebillable) categories[row.category].charge += parseFixed(row.rebill_amount, 2)
     }
     const overall = zero()
     for (const entry of Object.values(categories)) {

@@ -62,7 +62,7 @@ export const emptyItem = (category) => ({
     transport_service: '',
     quantity: '1.000',
     cost_per_unit: '0.00',
-    price_per_unit: '0.00',
+    rebill_amount: '0.00',
     is_rebillable: false,
 })
 

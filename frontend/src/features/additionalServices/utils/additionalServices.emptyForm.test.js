@@ -16,6 +16,8 @@ describe('additional services initial specification', () => {
         expect(specialist.category).toBe('specialist')
         expect(transport.service).toBe('')
         expect(specialist.service).toBe('')
+        expect(transport).toMatchObject({ is_rebillable: false, rebill_amount: '0.00' })
+        expect(specialist).toMatchObject({ is_rebillable: false, rebill_amount: '0.00' })
     })
 
     it('still requires at least one item on submission', () => {
