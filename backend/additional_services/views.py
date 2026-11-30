@@ -1,10 +1,8 @@
 """Authenticated, permission-checked CRUD and filters for additional services."""
 
-from decimal import Decimal
 from typing import Any
 
-from django.db.models import DecimalField, F, OuterRef, QuerySet, Subquery, Sum
-from django.db.models.functions import Coalesce
+from django.db.models import QuerySet
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter
 from rest_framework import generics, status
@@ -16,7 +14,7 @@ from rest_framework.response import Response
 from core.openapi import (
     ERRORS_DETAIL_WRITE,
     ERRORS_FILTERED_DETAIL,
-    ERRORS_READ,
+    ERRORS_FILTERED_READ,
     ERRORS_WRITE,
 )
 from core.openapi.base_views import (
@@ -26,7 +24,7 @@ from core.openapi.base_views import (
 )
 
 from .filters import filter_additional_services
-from .models import AdditionalServiceItem, AdditionalServiceRequest
+from .models import AdditionalServiceRequest
 from .permissions import AdditionalServicesExportPermission
 from .serializers import (
     AdditionalServiceExportSerializer,
@@ -65,17 +63,19 @@ COMMON_PARAMETERS = [
         description="delivery, return, site_work; comma-separated or repeated",
     ),
     OpenApiParameter(
-        "provider_type", OpenApiTypes.STR, description="carrier, repair_company"
+        "provider_type",
+        OpenApiTypes.STR,
+        description="carrier, repair_company; comma-separated or repeated",
     ),
     OpenApiParameter(
         "service_type",
         OpenApiTypes.STR,
-        description="Exact pair, e.g. site_work_repair_company",
+        description="Exact pairs, e.g. site_work_repair_company; comma-separated or repeated",
     ),
     OpenApiParameter(
         "composition",
         OpenApiTypes.STR,
-        description="transport_only, specialist_only, both",
+        description="transport_only, specialist_only, both; comma-separated or repeated",
     ),
     OpenApiParameter(
         "item_category", OpenApiTypes.STR, description="transport or specialist"
@@ -221,80 +221,23 @@ def _read_instance(pk: int) -> AdditionalServiceRequest:
     )
 
 
-class AdditionalServiceExportView(BaseListAPIView):
-    """Export additional service requests."""
+class AdditionalServiceExportView(FilteredAdditionalServicesView, BaseListAPIView):
+    """Export all matching additional service requests."""
 
     resource_name = "additional_service_requests"
     schema_tags = SCHEMA_TAGS
-    read_serializer_class = AdditionalServiceExportSerializer
-
-    serializer_class = AdditionalServiceExportSerializer
     schema_parameters = COMMON_PARAMETERS
+    schema_read_errors = ERRORS_FILTERED_READ
+    read_serializer_class = AdditionalServiceExportSerializer
+    serializer_class = read_serializer_class
+    pagination_class = None
 
-    errors_read = ERRORS_READ
+    permission_classes = (IsAuthenticated, AdditionalServicesExportPermission)
 
-    permission_classes = [
-        IsAuthenticated,
-        AdditionalServicesExportPermission,
-    ]
+    def get_error_serializer(self) -> AdditionalServiceReadSerializer:
+        """Use the list endpoint's field labels for filter validation errors."""
+        return AdditionalServiceReadSerializer(context=self.get_serializer_context())
 
-    def get_queryset(self) -> QuerySet:
-        base_items_qs = AdditionalServiceItem.objects.filter(
-            request_id=OuterRef("pk")
-        ).values("request_id")
-
-        cost_subquery = base_items_qs.annotate(
-            total=Sum(F("quantity") * F("cost_per_unit"))
-        ).values("total")
-
-        rebill_subquery = base_items_qs.annotate(total=Sum("rebill_amount")).values(
-            "total"
-        )
-
-        decimal_field = DecimalField(max_digits=12, decimal_places=2)
-
-        queryset = AdditionalServiceRequest._default_manager.select_related(
-            "construction_object",
-            "construction_object__customer",
-            "carrier",
-            "repair_company",
-        ).annotate(
-            additional_service_sum=Coalesce(
-                Subquery(cost_subquery),
-                Decimal("0.00"),
-                output_field=decimal_field,
-            ),
-            additional_service_rebill_sum=Coalesce(
-                Subquery(rebill_subquery),
-                Decimal("0.00"),
-                output_field=decimal_field,
-            ),
-        )
-
-        params = self.request.query_params
-
-        if date_from := params.get("date_from"):
-            queryset = queryset.filter(service_date__gte=date_from)
-
-        if date_to := params.get("date_to"):
-            queryset = queryset.filter(service_date__lte=date_to)
-
-        if service_status := params.get("status"):
-            queryset = queryset.filter(status=service_status)
-
-        if customer_id := params.get("customer_id"):
-            queryset = queryset.filter(construction_object__customer_id=customer_id)
-
-        if object_id := params.get("object_id"):
-            queryset = queryset.filter(construction_object_id=int(object_id))
-
-        if repair_company_id := params.get("repair_company_id"):
-            queryset = queryset.filter(repair_company_id=int(repair_company_id))
-
-        if carrier_id := params.get("carrier_id"):
-            queryset = queryset.filter(carrier_id=int(carrier_id))
-
-        if direction := params.get("direction"):
-            queryset = queryset.filter(direction=direction)
-
-        return queryset.order_by("-id")
+    def get_queryset(self) -> QuerySet[AdditionalServiceRequest]:
+        """Retain the export's descending ID order."""
+        return super().get_queryset().order_by("-id")

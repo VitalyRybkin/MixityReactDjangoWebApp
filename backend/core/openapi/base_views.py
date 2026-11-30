@@ -185,6 +185,7 @@ class BaseCreateAPIView(generics.CreateAPIView):
 class BaseListAPIView(generics.ListAPIView):
     resource_name: ClassVar[str] = ""
     schema_tags: ClassVar[list[str]] = []
+    schema_read_errors: ClassVar[dict[int, Any]] = ERRORS_DETAIL
     schema_parameters: ClassVar[Sequence[OpenApiParameter]] = ()
 
     read_serializer_class: ClassVar[Type[serializers.BaseSerializer]] = serializers.Serializer
@@ -195,7 +196,7 @@ class BaseListAPIView(generics.ListAPIView):
             resource=cls.resource_name,
             tags=cls.schema_tags,
             read_serializer=cls.read_serializer_class,
-            errors_read=ERRORS_DETAIL,
+            errors_read=cls.schema_read_errors,
             parameters=list(cls.schema_parameters),
         )(cls)
 

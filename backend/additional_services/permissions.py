@@ -8,5 +8,7 @@ class AdditionalServicesExportPermission(BasePermission):
         return bool(
             request.user
             and request.user.is_authenticated
-            and request.user.has_perm("additional_services.export_addtionalservices")
+            and request.user.has_perm(
+                "additional_services.export_additionalservicerequest"
+            )
         )

@@ -370,6 +370,8 @@ class AdditionalServiceExportSerializer(serializers.ModelSerializer):
     repair_company = serializers.CharField(
         source="repair_company.name",
         read_only=True,
+        allow_null=True,
+        default=None,
     )
     construction_object = serializers.CharField(
         source="construction_object.name",
@@ -383,16 +385,18 @@ class AdditionalServiceExportSerializer(serializers.ModelSerializer):
         allow_null=True,
         default=None,
     )
-    additional_service_sum = serializers.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        read_only=True,
+    additional_service_sum = serializers.RegexField(r"^-?\d+\.\d{2}$", read_only=True)
+    additional_service_rebill_sum = serializers.RegexField(
+        r"^-?\d+\.\d{2}$", read_only=True
     )
-    additional_service_rebill_sum = serializers.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        read_only=True,
-    )
+
+    def to_representation(self, instance: AdditionalServiceRequest) -> dict[str, Any]:
+        """Serialize the same monetary totals as the request detail endpoint."""
+        data = super().to_representation(instance)
+        totals = formatted_totals(calculate_totals(instance.items.all()))
+        data["additional_service_sum"] = totals["cost"]
+        data["additional_service_rebill_sum"] = totals["charge"]
+        return data
 
     class Meta:
         model = AdditionalServiceRequest

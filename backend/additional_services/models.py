@@ -76,6 +76,9 @@ class AdditionalServiceRequest(models.Model):
 
     class Meta:
         ordering = ["-service_date", "-id"]
+        permissions = [
+            ("export_additionalservicerequest", "Can export additional services")
+        ]
         verbose_name = "Заявка на дополнительную услугу"
         verbose_name_plural = "Заявки на дополнительные услуги"
         indexes = [

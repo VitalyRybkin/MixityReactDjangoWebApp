@@ -43,6 +43,7 @@ ADDITIONAL_SERVICE_ACTIONS = {
 # Temporary development policy: all operational groups can read, create,
 # update and export requests. Keep existing delete rules unchanged.
 WORKING_REQUEST_PERMISSIONS = {
+    "additional_services": ("export_additionalservicerequest",),
     "order": (
         "view_order",
         "add_order",
