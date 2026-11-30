@@ -9,3 +9,4 @@ class AdditionalServicesRoutes:
         "transport-services/", "additional_services_transport_services"
     )
     DETAIL = ApiRoute("<int:pk>/", "additional_services_detail")
+    EXPORT = ApiRoute("export/", "additional_services_export")

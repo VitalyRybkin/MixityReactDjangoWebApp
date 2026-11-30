@@ -343,3 +343,14 @@ class AdditionalServiceWriteSerializer(serializers.ModelSerializer):
                 ]
             )
         return instance
+
+class AdditionalServiceExportSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = AdditionalServiceRequest
+        fields = (
+            "id",
+            "created_at",
+            "created_by",
+            "status",
+            "items",
+        )

@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from django.db.models import QuerySet
+from django.db.models import QuerySet, OuterRef, Sum, F
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter
 from rest_framework import generics, status
@@ -14,18 +14,19 @@ from rest_framework.response import Response
 from core.openapi import (
     ERRORS_DETAIL_WRITE,
     ERRORS_FILTERED_DETAIL,
-    ERRORS_WRITE,
+    ERRORS_WRITE, ERRORS_READ,
 )
 from core.openapi.base_views import (
     BaseListCreateAPIView,
-    BaseRetrieveUpdateDestroyAPIView,
+    BaseRetrieveUpdateDestroyAPIView, BaseListAPIView,
 )
 
 from .filters import filter_additional_services
-from .models import AdditionalServiceRequest
+from .models import AdditionalServiceRequest, AdditionalServiceItem
+from .permissions import AdditionalServicesExportPermission
 from .serializers import (
     AdditionalServiceReadSerializer,
-    AdditionalServiceWriteSerializer,
+    AdditionalServiceWriteSerializer, AdditionalServiceExportSerializer,
 )
 
 
@@ -213,3 +214,43 @@ def _read_instance(pk: int) -> AdditionalServiceRequest:
         .prefetch_related("items")
         .get(pk=pk)
     )
+
+class AdditionalServiceExportView(BaseListAPIView):
+    """Export additional service requests."""
+
+    resource_name = "additional_service_requests"
+    schema_tags = SCHEMA_TAGS
+    read_serializer_class = AdditionalServiceExportSerializer
+
+    serializer_class = AdditionalServiceExportSerializer
+    schema_parameters = COMMON_PARAMETERS
+
+    errors_read = ERRORS_READ
+
+    permission_classes = [
+        IsAuthenticated,
+        AdditionalServicesExportPermission,
+    ]
+
+    def get_queryset(self):
+        items_subquery = (
+            AdditionalServiceItem.objects.filter(
+            additional_service_request_id=OuterRef("pk")
+            )
+            .values("additional_service_request_id")
+            .annotate(total_cost=Sum(F("quantity")*F("cost_per_unit")))
+            .values("total_cost")
+        )
+
+
+        queryset = AdditionalServiceRequest._default_manager.select_related(
+            "construction_object",
+            "construction_object__customer",
+            "rental_contract",
+            "carrier",
+            "repair_company",
+        ).prefetch_related(
+            "items",
+        )
+
+        return queryset.prefetch_related("items")
