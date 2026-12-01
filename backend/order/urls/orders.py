@@ -1,7 +1,7 @@
 from django.urls import path
 
 from order.routes import OrderRoutes
-from order.views.orders import (
+from order.views.order_views import (
     OrderListCreateAPIView,
     OrderResourcesAPIView,
     OrderRetrieveUpdateDestroyAPIView,

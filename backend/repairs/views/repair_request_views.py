@@ -149,7 +149,7 @@ class RepairRequestListAPIView(RepairRequestQuerySetMixin, BaseListCreateAPIView
     query_parameters = RepairRequestQuerySetMixin.filter_parameters
     queryset = RepairRequest._default_manager.all()
 
-    errors_read = ERRORS_DETAIL
+    schema_read_errors = ERRORS_DETAIL
     errors_write = ERRORS_DETAIL_WRITE
 
     def get_serializer_class(self) -> Any:

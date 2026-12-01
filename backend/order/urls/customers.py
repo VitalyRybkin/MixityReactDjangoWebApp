@@ -5,7 +5,7 @@ from order.routes import (
     CustomerRoutes,
     RentalContractsRoutes,
 )
-from order.views.customers import (
+from order.views.customer_views import (
     CustomerContactListAPIView,
     CustomerContractsListCreateAPIView,
     CustomerContractsRetrieveUpdateDestroyAPIView,

@@ -1,7 +1,7 @@
 from django.urls import path
 
 from order.routes import ClientRoutes
-from order.views.clients import (
+from order.views.client_views import (
     ClientContactListAPIView,
     ClientListCreateAPIView,
     ClientRetrieveUpdateDestroyAPIView,
