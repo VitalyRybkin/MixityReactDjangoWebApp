@@ -1,6 +1,7 @@
 import { useCallback } from 'react'
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+
 import {
     createAdditionalService,
     deleteAdditionalService,
@@ -8,9 +9,9 @@ import {
     getAdditionalService,
     getAdditionalServiceProviders,
     getAdditionalServices,
-    makeExportParams,
     updateAdditionalService,
 } from './additionalServices.api.js'
+import { makeFilterParams } from './additionalServices.logic.js'
 
 const all = ['additionalServices']
 export const additionalServiceKeys = {
@@ -18,26 +19,33 @@ export const additionalServiceKeys = {
     list: (filters, page) => [...all, 'list', filters, page],
     detail: (id) => [...all, 'detail', String(id)],
     providers: (providerType) => [...all, 'providers', providerType],
-    services_export: (filters) => [...all, 'services_export', makeExportParams(filters)],
+    services_export: (filters) => {
+        const params = makeFilterParams(filters)
+        const keyParams = Object.fromEntries(Object.entries(params).map(([key, value]) => [key, String(value)]))
+        return [...all, 'services_export', keyParams]
+    },
 }
 
-export const useAdditionalServices = (filters, page) => useQuery({
-    queryKey: additionalServiceKeys.list(filters, page),
-    queryFn: () => getAdditionalServices(filters, page),
-})
+export const useAdditionalServices = (filters, page) =>
+    useQuery({
+        queryKey: additionalServiceKeys.list(filters, page),
+        queryFn: () => getAdditionalServices(filters, page),
+    })
 
-export const useAdditionalService = (id) => useQuery({
-    queryKey: additionalServiceKeys.detail(id),
-    queryFn: () => getAdditionalService(id),
-    enabled: Boolean(id),
-})
+export const useAdditionalService = (id) =>
+    useQuery({
+        queryKey: additionalServiceKeys.detail(id),
+        queryFn: () => getAdditionalService(id),
+        enabled: Boolean(id),
+    })
 
-export const useAdditionalServiceProviders = (providerType) => useQuery({
-    queryKey: additionalServiceKeys.providers(providerType),
-    queryFn: () => getAdditionalServiceProviders(providerType),
-    staleTime: 5 * 60 * 1000,
-    enabled: Boolean(providerType),
-})
+export const useAdditionalServiceProviders = (providerType) =>
+    useQuery({
+        queryKey: additionalServiceKeys.providers(providerType),
+        queryFn: () => getAdditionalServiceProviders(providerType),
+        staleTime: 5 * 60 * 1000,
+        enabled: Boolean(providerType),
+    })
 
 const useWriteMutation = (mutationFn) => {
     const client = useQueryClient()

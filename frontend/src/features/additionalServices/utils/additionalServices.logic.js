@@ -9,30 +9,46 @@ export const relationId = (value) => {
     return positiveId(value)
 }
 
-export const makeParams = (filters = {}, page = 1) => {
-    const params = { page, page_size: 10 }
-    const arrayFilters = {
-        direction: filters.directions,
-        provider_type: filters.providers,
-        service_type: filters.types,
-        composition: filters.compositions,
-    }
-    Object.entries(arrayFilters).forEach(([key, values]) => {
-        if (Array.isArray(values) && values.length > 0) params[key] = values.join(',')
-    })
-    const simple = {
-        date_from: filters.dateFrom,
-        date_to: filters.dateTo,
-        status: filters.status,
-        customer_id: filters.customerId,
-        object_id: filters.objectId,
-        item_name: filters.itemName?.trim(),
-    }
-    Object.entries(simple).forEach(([key, value]) => {
-        if (value !== '' && value !== undefined && value !== null) params[key] = value
-    })
-    return params
+const serializeSelections = (value) => {
+    const selections = Array.isArray(value) ? value : [value]
+    const parts = selections
+        .flatMap((selection) => String(selection ?? '').split(','))
+        .map((selection) => selection.trim())
+        .filter(Boolean)
+
+    return [...new Set(parts)].sort().join(',')
 }
+
+export const makeFilterParams = (filters = {}) => {
+    const params = {
+        date_from: filters.dateFrom ?? filters.date_from,
+        date_to: filters.dateTo ?? filters.date_to,
+        status: filters.status,
+        customer_id: filters.customerId ?? filters.customer_id,
+        object_id: filters.objectId ?? filters.constructionObjectId ?? filters.object_id,
+        rental_contract_id: filters.rentalContractId ?? filters.rental_contract_id,
+        carrier_id: filters.carrierId ?? filters.carrier_id,
+        repair_company_id: filters.repairCompanyId ?? filters.repair_company_id,
+        direction: serializeSelections(filters.directions ?? filters.direction),
+        provider_type: serializeSelections(filters.providers ?? filters.providerType ?? filters.provider_type),
+        service_type: serializeSelections(filters.types ?? filters.serviceType ?? filters.service_type),
+        composition: serializeSelections(filters.compositions ?? filters.composition),
+        item_category: filters.itemCategory ?? filters.item_category,
+        item_name: filters.itemName ?? filters.item_name,
+    }
+
+    return Object.fromEntries(
+        Object.entries(params)
+            .map(([key, value]) => [key, typeof value === 'string' ? value.trim() : value])
+            .filter(([, value]) => value != null && value !== ''),
+    )
+}
+
+export const makeParams = (filters, page = 1) => ({
+    page,
+    page_size: 10,
+    ...makeFilterParams(filters),
+})
 
 export const toForm = (request) => ({
     service_date: request.service_date || '',

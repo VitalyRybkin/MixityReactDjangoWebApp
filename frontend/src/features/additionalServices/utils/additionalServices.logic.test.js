@@ -52,7 +52,7 @@ describe('additional services form and filter helpers', () => {
             direction: 'delivery,site_work',
             provider_type: 'carrier',
             service_type: 'site_work_carrier',
-            composition: 'transport_only,both',
+            composition: 'both,transport_only',
             item_name: 'манипулятор',
         })
     })
