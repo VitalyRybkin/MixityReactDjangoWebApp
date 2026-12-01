@@ -1,10 +1,14 @@
+import { useCallback } from 'react'
+
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
     createAdditionalService,
     deleteAdditionalService,
+    fetchExportAdditionalServices,
     getAdditionalService,
     getAdditionalServiceProviders,
     getAdditionalServices,
+    makeExportParams,
     updateAdditionalService,
 } from './additionalServices.api.js'
 
@@ -14,6 +18,7 @@ export const additionalServiceKeys = {
     list: (filters, page) => [...all, 'list', filters, page],
     detail: (id) => [...all, 'detail', String(id)],
     providers: (providerType) => [...all, 'providers', providerType],
+    services_export: (filters) => [...all, 'services_export', makeExportParams(filters)],
 }
 
 export const useAdditionalServices = (filters, page) => useQuery({
@@ -45,3 +50,17 @@ const useWriteMutation = (mutationFn) => {
 export const useCreateAdditionalService = () => useWriteMutation(createAdditionalService)
 export const useUpdateAdditionalService = () => useWriteMutation(updateAdditionalService)
 export const useDeleteAdditionalService = () => useWriteMutation(deleteAdditionalService)
+
+export function useExportAdditionalServices({ filters: defaultFilters } = {}) {
+    const queryClient = useQueryClient()
+
+    return useCallback(
+        (filters = defaultFilters) =>
+            queryClient.fetchQuery({
+                queryKey: additionalServiceKeys.services_export(filters),
+                queryFn: () => fetchExportAdditionalServices(filters),
+                staleTime: 0,
+            }),
+        [queryClient, defaultFilters],
+    )
+}
