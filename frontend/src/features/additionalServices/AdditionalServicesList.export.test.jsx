@@ -1,0 +1,221 @@
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { MemoryRouter, useLocation } from 'react-router-dom'
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import api from '../../api.js'
+import { AuthContext } from '../../pages/auth/context/useAuth.js'
+
+import AdditionalServicesList from './AdditionalServicesList.jsx'
+import { additionalServicePaths } from './utils/additionalServices.api.js'
+import { exportAdditionalServicesToExcel } from './utils/exportAdditionalServices.js'
+
+vi.mock('../../api.js', () => ({ default: { get: vi.fn() } }))
+vi.mock('../../components/AppBreadcrumbs.jsx', () => ({ default: () => null }))
+vi.mock('../customers/utils/customers.queries.js', () => ({
+    useGetCustomers: () => ({ data: [] }),
+    useGetCustomerObjects: () => ({ data: [] }),
+}))
+vi.mock('./utils/exportAdditionalServices.js', () => ({ exportAdditionalServicesToExcel: vi.fn() }))
+
+const storageKey = 'additional_services_filters'
+const listPath = '/additional-services'
+const viewPermission = 'additional_services.view_additionalservicerequest'
+const exportPermission = 'additional_services.export_additionalservicerequest'
+const addPermission = 'additional_services.add_additionalservicerequest'
+const deletePermission = 'additional_services.delete_additionalservicerequest'
+const listRow = { id: 11, service_date: '2026-11-16', direction: 'delivery', status: 'open' }
+const exportedRows = [{ ...listRow, additional_service_sum: '12.30' }, { id: 12 }]
+
+let client
+let container
+let root
+let fetchExport
+
+function CurrentPath() {
+    return <output>{useLocation().pathname}</output>
+}
+
+const button = (label) => {
+    const labeled = container.querySelector(`[aria-label="${label}"]`)
+    return labeled?.matches('button') ? labeled : labeled?.querySelector('button') ?? null
+}
+const filterButton = () => [...container.querySelectorAll('button')]
+    .find((element) => element.textContent.trim() === 'Фильтры')
+const selectedPage = () => container.querySelector('[aria-current="page"]')?.textContent
+const downloadButton = () => button('Экспорт в Excel')
+const itemNameInput = () => {
+    const label = [...container.querySelectorAll('label')]
+        .find((element) => element.textContent === 'Наименование услуги')
+    return label && document.getElementById(label.htmlFor)
+}
+const waitForRender = (assertion) => vi.waitFor(async () => {
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)))
+    assertion()
+})
+const alert = () => document.querySelector('[role="alert"]')
+const click = (element) => act(async () => element.click())
+const deferred = () => {
+    let resolve
+    const promise = new Promise((resolvePromise) => {
+        resolve = resolvePromise
+    })
+    return { promise, resolve }
+}
+
+const renderList = async (...permissions) => {
+    await act(async () => root.render(
+        <QueryClientProvider client={client}>
+            <MemoryRouter initialEntries={[listPath]}>
+                <AuthContext.Provider value={{ hasPermission: (permission) => permissions.includes(permission) }}>
+                    <AdditionalServicesList />
+                    <CurrentPath />
+                </AuthContext.Provider>
+            </MemoryRouter>
+        </QueryClientProvider>,
+    ))
+    await waitForRender(() => expect(container.querySelector('tbody td')?.textContent).toBe('11'))
+}
+
+beforeEach(() => {
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    fetchExport = vi.fn().mockResolvedValue({ data: exportedRows })
+    vi.mocked(exportAdditionalServicesToExcel).mockReset()
+    vi.mocked(api.get).mockReset().mockImplementation(async (url, config) => {
+        if (url === additionalServicePaths.list) return { data: { count: 11, results: [listRow] } }
+        if (url === additionalServicePaths.export) return fetchExport(config.params)
+        throw new Error(`Unexpected GET ${url}`)
+    })
+})
+
+afterEach(async () => {
+    await act(async () => root.unmount())
+    client.clear()
+    container.remove()
+    localStorage.removeItem(storageKey)
+})
+
+describe('Additional Services list export', () => {
+    it('requires export permission independently of Add and Delete', async () => {
+        await renderList(viewPermission, addPermission, deletePermission)
+
+        expect(downloadButton()).toBeNull()
+        expect(button('Добавить')).not.toBeNull()
+        expect(button('Удалить')).not.toBeNull()
+        expect(fetchExport).not.toHaveBeenCalled()
+
+        await renderList(viewPermission, exportPermission)
+        expect(downloadButton()).not.toBeNull()
+        expect(button('Добавить')).toBeNull()
+        expect(button('Удалить')).toBeNull()
+        expect(fetchExport).not.toHaveBeenCalled()
+    })
+
+    it('exports once using applied filters from any page and blocks conflicting actions until saving finishes', async () => {
+        const savedFilters = {
+            dateFrom: '2026-11-01',
+            dateTo: '2026-11-30',
+            status: 'open',
+            customerId: 7,
+            objectId: 3,
+            directions: ['delivery', 'return'],
+            providers: ['carrier'],
+            itemName: 'доставка',
+            types: ['site_work_repair_company'],
+            compositions: ['both'],
+        }
+        localStorage.setItem(storageKey, JSON.stringify(savedFilters))
+        await renderList(viewPermission, exportPermission, addPermission, deletePermission)
+        await click(button('Go to page 2'))
+        await waitForRender(() => {
+            expect(selectedPage()).toBe('2')
+            expect(button('Go to page 1').disabled).toBe(false)
+        })
+
+        await click(filterButton())
+        await act(async () => {
+            const input = itemNameInput()
+            const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+            setValue.call(input, 'монтаж')
+            input.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+        expect(itemNameInput().value).toBe('монтаж')
+
+        const request = deferred()
+        const save = deferred()
+        fetchExport.mockReturnValueOnce(request.promise)
+        vi.mocked(exportAdditionalServicesToExcel).mockReturnValueOnce(save.promise)
+        await act(async () => {
+            const download = downloadButton()
+            download.click()
+            download.click()
+        })
+
+        expect(fetchExport).toHaveBeenCalledExactlyOnceWith({
+            date_from: '2026-11-01',
+            date_to: '2026-11-30',
+            status: 'open',
+            customer_id: 7,
+            object_id: 3,
+            direction: 'delivery,return',
+            provider_type: 'carrier',
+            item_name: 'доставка',
+        })
+        expect(container.querySelector('[role="progressbar"]')).not.toBeNull()
+        expect(filterButton().disabled).toBe(true)
+        for (const label of ['Добавить', 'Удалить', 'Сбросить', 'Go to page 1']) {
+            const control = button(label)
+            expect(control?.disabled, label).toBe(true)
+            await click(control)
+        }
+        expect(button('Применить').closest('[inert]')).not.toBeNull()
+        await click(button('Применить'))
+        await click(container.querySelector('tbody tr'))
+        expect(container.querySelector('output').textContent).toBe(listPath)
+        expect(selectedPage()).toBe('2')
+        expect(JSON.parse(localStorage.getItem(storageKey))).toEqual(savedFilters)
+
+        await act(async () => request.resolve({ data: exportedRows }))
+        expect(exportAdditionalServicesToExcel).toHaveBeenCalledExactlyOnceWith(
+            exportedRows,
+            { ...savedFilters, types: [], compositions: [] },
+        )
+        expect(button('Go to page 1').disabled).toBe(true)
+
+        await act(async () => save.resolve())
+        await waitForRender(() => {
+            expect(alert()?.textContent).toContain('Экспортировано заявок: 2')
+            expect(button('Go to page 1').disabled).toBe(false)
+            expect(filterButton().disabled).toBe(false)
+        })
+        await click(container.querySelector('tbody tr'))
+        expect(container.querySelector('output').textContent).toBe(`${listPath}/11`)
+    })
+
+    it.each([
+        ['no rows', () => fetchExport.mockResolvedValueOnce({ data: [] }), 'Нет заявок для экспорта.'],
+        ['an export failure', () => fetchExport.mockRejectedValueOnce({
+            response: { status: 403, data: { detail: 'Недостаточно прав.' } },
+        }), 'Недостаточно прав.'],
+    ])('reports %s and allows another export', async (_label, arrange, message) => {
+        await renderList(viewPermission, exportPermission)
+        arrange()
+
+        await click(downloadButton())
+        await waitForRender(() => {
+            expect(alert()?.textContent).toContain(message)
+            expect(container.querySelector('[role="progressbar"]')).toBeNull()
+        })
+        expect(exportAdditionalServicesToExcel).not.toHaveBeenCalled()
+
+        await click(downloadButton())
+        await waitForRender(() => expect(alert()?.textContent).toContain('Экспортировано заявок: 2'))
+        expect(fetchExport).toHaveBeenCalledTimes(2)
+        expect(exportAdditionalServicesToExcel).toHaveBeenCalledTimes(1)
+    })
+})

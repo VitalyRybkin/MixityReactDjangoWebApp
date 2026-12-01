@@ -31,28 +31,27 @@ import ErrorState from '../../components/ui/ErrorState.jsx'
 import AddAction from '../../components/ui/buttons/AddAction.jsx'
 import ApplyAction from '../../components/ui/buttons/ApplyAction.jsx'
 import DeleteAction from '../../components/ui/buttons/DeleteAction.jsx'
+import DownloadAction from '../../components/ui/buttons/DownloadAction.jsx'
 import ExpandAction from '../../components/ui/buttons/ExpandAction.jsx'
 import ResetAction from '../../components/ui/buttons/ResetAction.jsx'
 import AppSnackbar from '../../components/ui/feedback/AppSnackbar.jsx'
 import ConfirmDialog from '../../components/ui/feedback/ConfirmDialog.jsx'
+import { useExcelExport } from '../../hooks/useExcelExport.js'
 import { useFilters } from '../../hooks/useFilters.js'
 import { useAuth } from '../../pages/auth/context/useAuth.js'
-import { formatFilteringDate } from '../../pages/utils/exportOrders.js'
 import { filteriSummarySx as sx } from '../../styles/filterSummary.styles.js'
 import { formatDateYear } from '../../utils/DateTimeFormatting.js'
 import { firstError } from '../../utils/apiError.js'
+import { formatFilteringDate } from '../../utils/excelExport.js'
 import { useGetCustomerObjects, useGetCustomers } from '../customers/utils/customers.queries.js'
 
-import {
-    DIRECTIONS,
-    INITIAL_FILTERS,
-    PROVIDERS,
-    STATUSES,
-} from './utils/additionalServices.constants.js'
+import { DIRECTIONS, INITIAL_FILTERS, PROVIDERS, STATUSES } from './utils/additionalServices.constants.js'
 import {
     useAdditionalServices,
     useDeleteAdditionalService,
+    useExportAdditionalServices,
 } from './utils/additionalServices.queries.js'
+import { exportAdditionalServicesToExcel } from './utils/exportAdditionalServices.js'
 
 const PAGE_SIZE = 10
 const STORAGE_KEY = 'additional_services_filters'
@@ -63,8 +62,7 @@ const headerCellSx = {
     backgroundColor: 'rgba(255, 255, 255, 0.08)',
 }
 
-const toOptions = (record) =>
-    Object.entries(record).map(([value, label]) => ({ value, label }))
+const toOptions = (record) => Object.entries(record).map(([value, label]) => ({ value, label }))
 
 const selectedLabels = (selected, labels) => {
     if (!Array.isArray(selected) || selected.length === 0) return '-'
@@ -92,9 +90,7 @@ function MultiFilter({ id, label, value = [], choices, onChange }) {
                     const next = event.target.value
                     onChange(typeof next === 'string' ? next.split(',') : next)
                 }}
-                renderValue={(selected) =>
-                    selected.length ? `${label}: ${selected.length}` : 'Все'
-                }
+                renderValue={(selected) => (selected.length ? `${label}: ${selected.length}` : 'Все')}
             >
                 {choices.map((choice) => (
                     <MenuItem key={choice.value} value={choice.value}>
@@ -114,6 +110,7 @@ export default function AdditionalServicesList() {
 
     const canAdd = hasPermission('additional_services.add_additionalservicerequest')
     const canDelete = hasPermission('additional_services.delete_additionalservicerequest')
+    const canExport = hasPermission('additional_services.export_additionalservicerequest')
 
     const [page, setPage] = useState(1)
     const [filtersOpen, setFiltersOpen] = useState(false)
@@ -124,13 +121,12 @@ export default function AdditionalServicesList() {
         severity: 'success',
     })
 
-    const {
-        filters,
-        draftFilters,
-        applyFilters,
-        resetFilters,
-        handleDraftFilterChange,
-    } = useFilters(INITIAL_FILTERS, STORAGE_KEY)
+    const { filters, draftFilters, applyFilters, resetFilters, handleDraftFilterChange } = useFilters(
+        INITIAL_FILTERS,
+        STORAGE_KEY,
+    )
+
+    const fetchExport = useExportAdditionalServices()
 
     const { data: customers = [] } = useGetCustomers()
     const { data: customerObjects = [] } = useGetCustomerObjects(draftFilters.customerId)
@@ -160,7 +156,22 @@ export default function AdditionalServicesList() {
         setSnackbar({ open: true, message, severity })
     }
 
+    const { runExport, isExporting, isExportInProgress } = useExcelExport({
+        fetchRows: fetchExport,
+        writeFile: exportAdditionalServicesToExcel,
+        onEmpty: () => showSnackbar('Нет заявок для экспорта.', 'info'),
+        onSuccess: (exportRows) => showSnackbar(`Экспортировано заявок: ${exportRows.length}`),
+        onError: (error) =>
+            showSnackbar(error?.response ? firstError(error) : 'Не удалось экспортировать заявки.', 'error'),
+    })
+
+    const handleExport = () => {
+        if (isBusy || deleteTarget) return
+        return runExport(effectiveFilters)
+    }
+
     const updateDraft = (field, value) => {
+        if (isExportInProgress()) return
         handleDraftFilterChange(field, value)
         if (field === 'customerId') {
             handleDraftFilterChange('objectId', '')
@@ -168,24 +179,21 @@ export default function AdditionalServicesList() {
     }
 
     const handleApplyFilters = () => {
-        if (deletion.isPending) return
+        if (deletion.isPending || isExportInProgress()) return
         setPage(1)
         applyFilters()
     }
 
     const handleResetFilters = () => {
-        if (deletion.isPending) return
+        if (deletion.isPending || isExportInProgress()) return
         setPage(1)
         resetFilters()
     }
 
     const handleConfirmDelete = async () => {
-        if (!deleteTarget || deletion.isPending) return
+        if (!deleteTarget || deletion.isPending || isExportInProgress()) return
 
-        const nextPage = Math.min(
-            page,
-            Math.max(1, Math.ceil((totalCount - 1) / PAGE_SIZE)),
-        )
+        const nextPage = Math.min(page, Math.max(1, Math.ceil((totalCount - 1) / PAGE_SIZE)))
 
         try {
             await deletion.mutateAsync(deleteTarget.id)
@@ -208,16 +216,15 @@ export default function AdditionalServicesList() {
         }
     }
 
-    const fromDate = filters.dateFrom
-        ? formatFilteringDate(filters.dateFrom, false)
-        : ''
-    const toDate = filters.dateTo
-        ? formatFilteringDate(filters.dateTo, true)
-        : ''
+    const fromDate = filters.dateFrom ? formatFilteringDate(filters.dateFrom, false) : ''
+    const toDate = filters.dateTo ? formatFilteringDate(filters.dateTo, true) : ''
 
-    const dateStr = fromDate && toDate
-        ? (filters.dateFrom === filters.dateTo ? toDate : `${fromDate}–${toDate}`)
-        : (fromDate || toDate || 'Все даты')
+    const dateStr =
+        fromDate && toDate
+            ? filters.dateFrom === filters.dateTo
+                ? toDate
+                : `${fromDate}–${toDate}`
+            : fromDate || toDate || 'Все даты'
 
     const summaryItems = [
         {
@@ -241,34 +248,49 @@ export default function AdditionalServicesList() {
             value: selectedLabels(filters.directions, DIRECTIONS),
         },
         ...(filters.providers?.length
-            ? [{
-                key: 'providers',
-                label: 'Исполнитель',
-                value: selectedLabels(filters.providers, PROVIDERS),
-            }]
+            ? [
+                  {
+                      key: 'providers',
+                      label: 'Исполнитель',
+                      value: selectedLabels(filters.providers, PROVIDERS),
+                  },
+              ]
             : []),
-        ...(filters.itemName
-            ? [{ key: 'itemName', label: 'Наименование услуги', value: filters.itemName }]
-            : []),
+        ...(filters.itemName ? [{ key: 'itemName', label: 'Наименование услуги', value: filters.itemName }] : []),
     ]
 
     return (
         <Box sx={sx.page}>
-            <AppBreadcrumbs />
+            <Box inert={isExporting}>
+                <AppBreadcrumbs />
+            </Box>
 
             <PageHeader
                 title="Дополнительные услуги"
                 actions={
-                    canAdd && (
-                        <AddAction
-                            onClick={() =>
-                                navigate('/additional-services/create', {
-                                    state: { from: location.pathname },
-                                })
-                            }
-                            disabled={isBusy}
-                            loading={listing.isLoading}
-                        />
+                    (canAdd || canExport) && (
+                        <>
+                            {canExport && (
+                                <DownloadAction
+                                    title="Экспорт в Excel"
+                                    onClick={handleExport}
+                                    disabled={isBusy || isExporting || Boolean(deleteTarget)}
+                                    loading={isExporting || listing.isLoading}
+                                />
+                            )}
+                            {canAdd && (
+                                <AddAction
+                                    onClick={() => {
+                                        if (isExportInProgress()) return
+                                        navigate('/additional-services/create', {
+                                            state: { from: location.pathname },
+                                        })
+                                    }}
+                                    disabled={isBusy || isExporting}
+                                    loading={listing.isLoading}
+                                />
+                            )}
+                        </>
                     )
                 }
             />
@@ -280,30 +302,26 @@ export default function AdditionalServicesList() {
                 leading={
                     <ExpandAction
                         open={filtersOpen}
-                        onClick={() => setFiltersOpen((previous) => !previous)}
+                        disabled={isExporting}
+                        onClick={() => {
+                            if (isExportInProgress()) return
+                            setFiltersOpen((previous) => !previous)
+                        }}
                     />
                 }
                 trailing={
-                    <ResetAction
-                        onClick={handleResetFilters}
-                        disabled={isBusy}
-                        loading={isBusy}
-                    />
+                    <ResetAction onClick={handleResetFilters} disabled={isBusy || isExporting} loading={isBusy} />
                 }
                 items={summaryItems}
             />
 
-            <Collapse in={filtersOpen}>
+            <Collapse in={filtersOpen} inert={isExporting}>
                 <Box sx={sx.filters}>
                     <DateRangeFields
                         filters={draftFilters}
-                        onChange={handleDraftFilterChange}
+                        onChange={updateDraft}
                         fromId="as-date-from"
                         toId="as-date-to"
-                        fromValue={draftFilters.dateFrom}
-                        toValue={draftFilters.dateTo}
-                        onFromChange={(value) => handleDraftFilterChange('dateFrom', value)}
-                        onToChange={(value) => handleDraftFilterChange('dateTo', value)}
                     />
 
                     <Box sx={sx.filterColumn}>
@@ -371,12 +389,7 @@ export default function AdditionalServicesList() {
                 </Box>
 
                 <Box sx={sx.actions}>
-                    <ApplyAction
-                        onClick={handleApplyFilters}
-                        sx={sx.applyButton}
-                        disabled={isBusy}
-                        loading={isBusy}
-                    />
+                    <ApplyAction onClick={handleApplyFilters} sx={sx.applyButton} disabled={isBusy} loading={isBusy} />
                 </Box>
             </Collapse>
 
@@ -385,8 +398,11 @@ export default function AdditionalServicesList() {
             {listing.error && !(page > 1 && isPageOutOfRange(listing.error)) && (
                 <ErrorState
                     error={listing.error}
-                    onRetry={listing.refetch}
-                    loading={listing.isFetching}
+                    onRetry={() => {
+                        if (isExportInProgress()) return
+                        return listing.refetch()
+                    }}
+                    loading={listing.isFetching || isExporting}
                 />
             )}
 
@@ -401,7 +417,9 @@ export default function AdditionalServicesList() {
                             <TableCell sx={headerCellSx}>Объект</TableCell>
                             <TableCell sx={headerCellSx}>Исполнитель</TableCell>
                             <TableCell sx={headerCellSx}>Статус</TableCell>
-                            <TableCell sx={headerCellSx} align="right">Действия</TableCell>
+                            <TableCell sx={headerCellSx} align="right">
+                                Действия
+                            </TableCell>
                         </TableRow>
                     </TableHead>
 
@@ -409,9 +427,12 @@ export default function AdditionalServicesList() {
                         {rows.map((request) => (
                             <TableRow
                                 key={request.id}
-                                hover
-                                onClick={() => navigate(`/additional-services/${request.id}`)}
-                                sx={{ cursor: 'pointer' }}
+                                hover={!isExporting}
+                                onClick={() => {
+                                    if (isExportInProgress()) return
+                                    navigate(`/additional-services/${request.id}`)
+                                }}
+                                sx={{ cursor: isExporting ? 'default' : 'pointer' }}
                             >
                                 <TableCell>{request.id}</TableCell>
                                 <TableCell>{formatDateYear(request.service_date)}</TableCell>
@@ -422,14 +443,16 @@ export default function AdditionalServicesList() {
                                 <TableCell>
                                     <Tooltip title={request.object_name || 'Название объекта не указано'}>
                                         <span>
-                                            {request.object_name
-                                                || (request.construction_object ? `№ ${request.construction_object}` : '—')}
+                                            {request.object_name ||
+                                                (request.construction_object
+                                                    ? `№ ${request.construction_object}`
+                                                    : '—')}
                                         </span>
                                     </Tooltip>
                                 </TableCell>
                                 <TableCell>
                                     {request.provider_name ||
-                                        (request.carrier ?? request.repair_company
+                                        ((request.carrier ?? request.repair_company)
                                             ? `${PROVIDERS[request.provider_type] || 'Исполнитель'} №${request.carrier ?? request.repair_company}`
                                             : '—')}
                                 </TableCell>
@@ -438,9 +461,11 @@ export default function AdditionalServicesList() {
                                     {canDelete && (
                                         <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 2 }}>
                                             <DeleteAction
+                                                disabled={isExporting}
                                                 loading={deletion.isPending && deleteTarget?.id === request.id}
                                                 onClick={(event) => {
                                                     event.stopPropagation()
+                                                    if (isExportInProgress()) return
                                                     setDeleteTarget(request)
                                                 }}
                                             />
@@ -463,19 +488,18 @@ export default function AdditionalServicesList() {
                 <Pagination
                     page={page}
                     count={pageCount}
-                    onChange={(_, value) => setPage(value)}
-                    disabled={listing.isFetching || deletion.isPending}
+                    onChange={(_, value) => {
+                        if (isExportInProgress()) return
+                        setPage(value)
+                    }}
+                    disabled={listing.isFetching || deletion.isPending || isExporting}
                 />
             </Box>
 
             <ConfirmDialog
                 open={Boolean(deleteTarget)}
                 title="Удалить заявку?"
-                text={
-                    deleteTarget
-                        ? `Заявка №${deleteTarget.id} будет удалена без возможности восстановления.`
-                        : ''
-                }
+                text={deleteTarget ? `Заявка №${deleteTarget.id} будет удалена без возможности восстановления.` : ''}
                 confirmText="Удалить"
                 cancelText="Отмена"
                 onClose={() => setDeleteTarget(null)}
@@ -487,9 +511,7 @@ export default function AdditionalServicesList() {
                 open={snackbar.open}
                 message={snackbar.message}
                 severity={snackbar.severity}
-                onClose={() =>
-                    setSnackbar((previous) => ({ ...previous, open: false }))
-                }
+                onClose={() => setSnackbar((previous) => ({ ...previous, open: false }))}
             />
         </Box>
     )
