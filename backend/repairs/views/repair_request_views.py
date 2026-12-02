@@ -16,7 +16,7 @@ from core.openapi.base_views import (
     BaseListCreateAPIView,
     BaseRetrieveUpdateDestroyAPIView,
 )
-from repairs.models.repair_request_models import (
+from repairs.models.repair_request import (
     RepairPart,
     RepairRequest,
     RepairService,
@@ -73,6 +73,7 @@ class RepairRequestQuerySetMixin:
             "repair_company",
             "construction_object",
             "construction_object__customer",
+            "rental_contract",
         ).annotate(
             request_sum=Coalesce(
                 Subquery(specs_subquery),
@@ -112,10 +113,10 @@ class RepairRequestQuerySetMixin:
             queryset = queryset.filter(construction_object__customer_id=customer_id)
 
         if object_id := params.get("object_id"):
-            queryset = queryset.filter(construction_object_id=object_id)
+            queryset = queryset.filter(construction_object_id=int(object_id))
 
         if repair_company_id := params.get("repair_company_id"):
-            queryset = queryset.filter(repair_company_id=repair_company_id)
+            queryset = queryset.filter(repair_company_id=int(repair_company_id))
 
         return queryset.order_by(self.ordering)
 
@@ -148,7 +149,7 @@ class RepairRequestListAPIView(RepairRequestQuerySetMixin, BaseListCreateAPIView
     query_parameters = RepairRequestQuerySetMixin.filter_parameters
     queryset = RepairRequest._default_manager.all()
 
-    errors_read = ERRORS_DETAIL
+    schema_read_errors = ERRORS_DETAIL
     errors_write = ERRORS_DETAIL_WRITE
 
     def get_serializer_class(self) -> Any:
@@ -189,8 +190,11 @@ class RepairRequestRetrieveUpdateDestroyAPIView(
 
     queryset = RepairRequest._default_manager.select_related(
         "construction_object",
+        "construction_object__customer",
+        "rental_contract",
         "created_by",
         "repair_company",
+        "agreement_claimant",
     ).prefetch_related(
         "closing_files",
         "request_files",
@@ -252,7 +256,7 @@ class RepairServicesListAPIView(BaseListCreateAPIView):
     resource_name = "RepairServices"
     schema_tags = ["Repair Specification"]
 
-    queryset = RepairService._default_manager.all()
+    queryset = RepairService._default_manager.filter(is_additional=False)
     read_serializer_class = ServiceItemSerializer
     write_serializer_class = ServiceItemSerializer
 

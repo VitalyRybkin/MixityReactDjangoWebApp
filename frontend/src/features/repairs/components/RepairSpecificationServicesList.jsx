@@ -1,23 +1,25 @@
-import {useMemo, useState} from 'react'
+import { useMemo, useState } from 'react'
 
-import {Autocomplete, Box, Checkbox, Divider, FormControlLabel, Stack, TextField, Typography} from '@mui/material'
+import { Autocomplete, Box, Checkbox, Divider, FormControlLabel, Stack, TextField, Typography } from '@mui/material'
 
+import PriceField from '../../../components/ui/PriceField.jsx'
+import AddAction from '../../../components/ui/buttons/AddAction.jsx'
 import DeleteAction from '../../../components/ui/buttons/DeleteAction.jsx'
-
-import { repairSpecificationListSx as sx } from './RepairSpecificationList.styles.js'
-import AddAction from "../../../components/ui/buttons/AddAction.jsx";
-import RepairSpecificationItemCreateDialog from './RepairSpecificationItemCreateDialog.jsx'
+import ReferenceItemCreateDialog from '../../../components/ui/dialogs/ReferenceItemCreateDialog.jsx'
 import { useCreateRepairService } from '../utils/repair.services.queries.js'
 
+import { repairSpecificationListSx as sx } from './RepairSpecificationList.styles.js'
+
 export default function RepairSpecificationServicesList({
-                                                            rows,
-                                                            serviceErrors = {},
-                                                            servicesList,
-                                                            onChange,
-                                                            onRemove,
-                                                            totalServicesPrice,
-                                                            totalServicesPriceRebillable,
-                                                        }) {
+    rows,
+    disableRebillable = false,
+    serviceErrors = {},
+    servicesList,
+    onChange,
+    onRemove,
+    totalServicesPrice,
+    totalServicesPriceRebillable,
+}) {
     const selectedServiceIds = useMemo(() => rows.map((row) => row.serviceId).filter(Boolean), [rows])
     const [createForRowId, setCreateForRowId] = useState(null)
     const createService = useCreateRepairService()
@@ -26,7 +28,7 @@ export default function RepairSpecificationServicesList({
         <Stack spacing={1}>
             {rows.length === 0 && (
                 <Typography color="text.secondary" sx={sx.emptyText}>
-                    Добавьте услугу.
+                    Добавьте позицию.
                 </Typography>
             )}
 
@@ -65,10 +67,7 @@ export default function RepairSpecificationServicesList({
                                 sx={sx.itemField}
                             />
 
-                            <AddAction
-                                title="Добавить услугу"
-                                onClick={() => setCreateForRowId(row.id)}
-                            />
+                            <AddAction title="Добавить услугу" onClick={() => setCreateForRowId(row.id)} />
 
                             <TextField
                                 size="small"
@@ -92,25 +91,18 @@ export default function RepairSpecificationServicesList({
                                 sx={sx.quantityField}
                             />
 
-                            <TextField
+                            <PriceField
                                 size="small"
                                 label="Цена"
-                                type="number"
                                 required
                                 value={row.price_per_item}
-                                onChange={(e) =>
+                                onChange={(value) =>
                                     onChange(row.id, {
-                                        price_per_item: e.target.value,
+                                        price_per_item: value,
                                     })
                                 }
                                 error={Boolean(rowErrors.price_per_item)}
                                 helperText={rowErrors.price_per_item || ''}
-                                slotProps={{
-                                    htmlInput: {
-                                        min: 0,
-                                        step: '0.01',
-                                    },
-                                }}
                                 sx={sx.priceField}
                             />
 
@@ -118,6 +110,8 @@ export default function RepairSpecificationServicesList({
                                 control={
                                     <Checkbox
                                         checked={Boolean(row.is_rebillable)}
+                                        // Existing legacy marks can be removed but not added.
+                                        disabled={disableRebillable && !row.is_rebillable}
                                         onChange={(e) =>
                                             onChange(row.id, {
                                                 is_rebillable: e.target.checked,
@@ -140,9 +134,7 @@ export default function RepairSpecificationServicesList({
             <Divider />
 
             <Box sx={sx.totalFooter}>
-                <Typography variant="h6">
-                    Итого услуги:
-                </Typography>
+                <Typography variant="h6">Итого услуги:</Typography>
                 <Typography variant="h6" sx={sx.totalValue}>
                     {totalServicesPrice} руб.
                 </Typography>
@@ -152,11 +144,12 @@ export default function RepairSpecificationServicesList({
                 </Typography>
             </Box>
 
-            <RepairSpecificationItemCreateDialog
+            <ReferenceItemCreateDialog
                 open={Boolean(createForRowId)}
                 title="Добавить услугу"
                 label="Наименование услуги"
-                mutation={createService}
+                saving={createService.isPending}
+                onCreate={(name) => createService.mutateAsync({ name })}
                 errorMessage="Не удалось добавить услугу"
                 onClose={() => setCreateForRowId(null)}
                 onCreated={(created) => {
@@ -170,6 +163,5 @@ export default function RepairSpecificationServicesList({
                 }}
             />
         </Stack>
-
     )
 }

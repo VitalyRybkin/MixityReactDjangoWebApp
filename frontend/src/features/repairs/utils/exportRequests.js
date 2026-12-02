@@ -1,16 +1,15 @@
+import {
+    createExcelWorksheet,
+    downloadExcelFile,
+    excelColumnWidth,
+    excelThinBorder,
+    formatFilteringDate,
+    prepareExcelFile,
+    requireExcelRows,
+    styleExcelHeader,
+} from '../../../utils/excelExport.js'
 
-import ExcelJS from 'exceljs'
-import { saveAs } from 'file-saver'
-
-export function formatFilteringDate(dateStr, includeYear = false) {
-    if (!dateStr) return ''
-
-    const [year, month, day] = dateStr.split('-')
-
-    return includeYear
-        ? `${day}.${month}.${year}`
-        : `${day}.${month}`
-}
+export { formatFilteringDate }
 
 const STATUS_LABELS = {
     open: 'Открыта',
@@ -23,15 +22,7 @@ const LOCATION_LABELS = {
 }
 
 export async function exportRequestsToExcel(requests, filters = {}) {
-    const jsonData = Array.isArray(requests)
-        ? requests
-        : Array.isArray(requests?.results)
-            ? requests.results
-            : []
-
-    if (!jsonData.length) {
-        throw new Error('NO_DATA')
-    }
+    const jsonData = requireExcelRows(requests)
 
     const rows = jsonData.map((request) => ({
         'Номер': request.id ?? '',
@@ -67,56 +58,23 @@ export async function exportRequestsToExcel(requests, filters = {}) {
         'Закрытие заявки',
     ]
 
-    const workbook = new ExcelJS.Workbook()
-    const worksheet = workbook.addWorksheet('Заявки на ремонт')
-
-    worksheet.columns = columns.map((key) => ({
+    const columnDefinitions = columns.map((key) => ({
         header: key,
         key,
-        width: Math.min(
-            50,
-            Math.max(
-                14,
-                key.length + 3,
-                ...rows.map(
-                    (row) => String(row[key] ?? '').length + 3,
-                ),
-            ),
-        ),
+        width: excelColumnWidth(key, rows, { min: 14, max: 50 }),
     }))
-
-    worksheet.addRows(rows)
+    const { workbook, worksheet } = createExcelWorksheet('Заявки на ремонт', columnDefinitions, rows)
 
     worksheet.getColumn('Адрес объекта').width = 35
 
     worksheet.getColumn('Сумма заявки').width = 18
     worksheet.getColumn('Сумма заявки').numFmt = '#,##0.00'
 
-    worksheet.getRow(1).eachCell((cell) => {
-        cell.font = {
-            bold: true,
-            color: { argb: 'FF000000' },
-        }
-        cell.fill = {
-            type: 'pattern',
-            pattern: 'solid',
-            fgColor: { argb: 'FFF5EFEB' },
-        }
-        cell.alignment = {
-            horizontal: 'center',
-            vertical: 'middle',
-            wrapText: true,
-        }
-    })
+    styleExcelHeader(worksheet, { wrapText: true })
 
     worksheet.eachRow((row, rowNumber) => {
         row.eachCell({ includeEmpty: true }, (cell) => {
-            cell.border = {
-                top: { style: 'thin' },
-                left: { style: 'thin' },
-                bottom: { style: 'thin' },
-                right: { style: 'thin' },
-            }
+            cell.border = excelThinBorder
 
             if (rowNumber > 1) {
                 cell.alignment = {
@@ -151,12 +109,5 @@ export async function exportRequestsToExcel(requests, filters = {}) {
 
     const filename = `заявки_на_ремонт${period ? `_${period}` : ''}.xlsx`
 
-    const buffer = await workbook.xlsx.writeBuffer()
-
-    saveAs(
-        new Blob([buffer], {
-            type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        }),
-        filename,
-    )
+    downloadExcelFile(await prepareExcelFile(workbook, filename))
 }

@@ -17,7 +17,12 @@ from core.api.permissions import (
     OrderUpdPermission,
     OrderViewPermission,
 )
-from core.openapi import ERRORS_DETAIL, ERRORS_DETAIL_WRITE
+from core.openapi import (
+    ERRORS_DETAIL,
+    ERRORS_DETAIL_WRITE,
+    ERRORS_FILTERED_DETAIL,
+    ERRORS_FILTERED_READ,
+)
 from core.openapi.base_views import (
     BaseGenericAPIView,
     BaseListAPIView,
@@ -99,7 +104,7 @@ class OrderListCreateAPIView(BaseListCreateAPIView):
         schema_tags (list): Tags for schema documentation, in this case, ["Order"].
         read_serializer_class: Serializer used for read operations.
         write_serializer_class: Serializer used for write operations.
-        errors_read: Error details used for read operations.
+        schema_read_errors: OpenAPI error responses for read operations.
         errors_write: Error details used for write operations.
         query_parameters: List of query parameters used for filtering the retrieved data.
 
@@ -122,7 +127,7 @@ class OrderListCreateAPIView(BaseListCreateAPIView):
     ]
     filterset_class = OrderFilter
 
-    errors_read = ERRORS_DETAIL
+    schema_read_errors = ERRORS_FILTERED_READ
     errors_write = ERRORS_DETAIL_WRITE
 
     query_parameters = [
@@ -208,7 +213,7 @@ class OrdersExportAPIView(BaseListAPIView):
         resource_name: A string representing the name of the resource.
         schema_tags: A list of schema tags for grouping endpoints in API documentation.
         read_serializer_class: A serializer class for reading order data.
-        errors_read: A detailed dictionary or constant for READ error responses.
+        schema_read_errors: OpenAPI error responses for the export.
         errors_write: A detailed dictionary or constant for WRITE error responses.
         schema_parameters: A list of OpenAPI parameters used to define query parameters
             expected in the API schema.
@@ -221,7 +226,7 @@ class OrdersExportAPIView(BaseListAPIView):
 
     read_serializer_class = OrdersExportReadSerializer
 
-    errors_read = ERRORS_DETAIL
+    schema_read_errors = ERRORS_FILTERED_DETAIL
     errors_write = ERRORS_DETAIL_WRITE
 
     permission_classes = [

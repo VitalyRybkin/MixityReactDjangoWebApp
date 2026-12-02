@@ -1,7 +1,13 @@
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.validators import FileExtensionValidator
 from django.db import models
 from django.utils import timezone
+
+from repairs.services.repair_request_context import (
+    is_maintenance,
+    repair_context_errors,
+)
 
 
 class RepairRequest(models.Model):
@@ -25,6 +31,27 @@ class RepairRequest(models.Model):
         blank=True,
         verbose_name="Дата выполнения",
     )
+    agreement_number = models.PositiveIntegerField(
+        unique=True,
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Номер соглашения",
+    )
+    agreement_date = models.DateField(
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Дата соглашения",
+    )
+    agreement_claimant = models.ForeignKey(
+        "order.Client",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="repair_agreements",
+        verbose_name="Потерпевший",
+    )
     repair_company = models.ForeignKey(
         "repairs.RepairCompany",
         on_delete=models.SET_NULL,
@@ -45,8 +72,22 @@ class RepairRequest(models.Model):
     )
     construction_object = models.ForeignKey(
         "order.ConstructionObject",
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
         verbose_name="Объект",
+    )
+    rental_contract = models.ForeignKey(
+        "order.RentalContract",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="repair_requests",
+        verbose_name="Договор аренды",
+    )
+    is_after_return = models.BooleanField(
+        default=False,
+        verbose_name="Ремонт после возврата оборудования",
     )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -69,6 +110,34 @@ class RepairRequest(models.Model):
         blank=True,
         verbose_name="Описание при закрытии",
     )
+
+    def clean(self) -> None:
+        """Keep business rules consistent with the write serializer and admin."""
+        super().clean()
+        previous = (
+            type(self)._default_manager.filter(pk=self.pk).first()
+            if self.pk is not None
+            else None
+        )
+        construction_object = self.construction_object
+        rental_contract = self.rental_contract
+        errors = repair_context_errors(
+            existing=previous,
+            location=self.location,
+            is_after_return=self.is_after_return,
+            construction_object_id=self.construction_object_id,
+            rental_contract_id=self.rental_contract_id,
+            construction_customer_id=(
+                construction_object.customer_id
+                if construction_object is not None
+                else None
+            ),
+            contract_customer_id=(
+                rental_contract.customer_id if rental_contract is not None else None
+            ),
+        )
+        if errors:
+            raise ValidationError(errors)
 
     class Meta:
         verbose_name = "Заявка на ремонт"
@@ -166,6 +235,10 @@ class RepairService(models.Model):
     name = models.CharField(max_length=255, verbose_name="Название услуги")
     description = models.TextField(blank=True, verbose_name="Описание")
     is_active = models.BooleanField(default=True, verbose_name="Доступна для заказа")
+    is_additional = models.BooleanField(
+        default=False,
+        verbose_name="Для дополнительных услуг",
+    )
 
     class Meta:
         verbose_name = "Услуга"
@@ -226,6 +299,21 @@ class RepairSpecification(models.Model):
     is_rebillable = models.BooleanField(
         default=False, verbose_name="Перевыставить арендатору для возмещения"
     )
+
+    def clean(self) -> None:
+        super().clean()
+        if not self.is_rebillable or not self.repair_request_id:
+            return
+        request = self.repair_request
+        if is_maintenance(
+            location=request.location,
+            is_after_return=request.is_after_return,
+            construction_object_id=request.construction_object_id,
+            rental_contract_id=request.rental_contract_id,
+        ):
+            raise ValidationError(
+                {"is_rebillable": "Регламентный ремонт не перевыставляется заказчику."}
+            )
 
     class Meta:
         verbose_name = "Позиция спецификации"

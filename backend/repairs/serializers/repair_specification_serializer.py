@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from rest_framework.relations import PrimaryKeyRelatedField
 
-from repairs.models.repair_request_models import (
+from repairs.models.repair_request import (
     RepairPart,
     RepairService,
     RepairSpecification,

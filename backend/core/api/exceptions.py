@@ -222,7 +222,10 @@ def custom_exception_handler(exc: Exception, context: Any) -> Response:
 
     if isinstance(response.data, dict):
         view = context.get("view")
-        serializer: Serializer | None = view.get_serializer() if (view and hasattr(view, "get_serializer")) else None
+        get_serializer = getattr(view, "get_error_serializer", None) or getattr(
+            view, "get_serializer", None
+        )
+        serializer: Serializer | None = get_serializer() if get_serializer else None
         response.data = {
             "errors": response.data,
             "messages": _format_field_errors(response.data, serializer),

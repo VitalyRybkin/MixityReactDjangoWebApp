@@ -31,6 +31,9 @@ export default function ObjectDetailWithContactList({
     ownerId,
     fields,
     renderEditDialog,
+    canEditEntity = true,
+    renderAside,
+    renderExtraDetails,
 }) {
     const navigate = useNavigate()
     const location = useLocation()
@@ -229,21 +232,23 @@ export default function ObjectDetailWithContactList({
                         </Typography>
 
                         <Stack direction="row" spacing={1}>
-                            <EditAction
-                                disabled={loading || !entity}
-                                onClick={(event) => {
-                                    if (renderEditDialog) {
-                                        event.currentTarget.blur()
-                                        setEntityEditOpen(true)
-                                        return
-                                    }
+                            {canEditEntity && (
+                                <EditAction
+                                    disabled={loading || !entity}
+                                    onClick={(event) => {
+                                        if (renderEditDialog) {
+                                            event.currentTarget.blur()
+                                            setEntityEditOpen(true)
+                                            return
+                                        }
 
-                                    navigate(editTo(id), {
-                                        state: { from: location.pathname },
-                                    })
-                                }}
-                                icon={<EditIcon fontSize="small" />}
-                            />
+                                        navigate(editTo(id), {
+                                            state: { from: location.pathname },
+                                        })
+                                    }}
+                                    icon={<EditIcon fontSize="small" />}
+                                />
+                            )}
 
                             {ownerType === 'carrier' && entity && (
                                 <EditAction
@@ -291,29 +296,48 @@ export default function ObjectDetailWithContactList({
                                 <CircularProgress />
                             </Box>
                         ) : (
-                            <Stack>
-                                {rows.map((item) => {
-                                    const isEmpty = item.value === null || item.value === undefined || item.value === ''
+                            <Box
+                                sx={renderAside ? {
+                                    display: 'grid',
+                                    gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 1fr) minmax(260px, 0.85fr)' },
+                                    columnGap: { md: 5 },
+                                    rowGap: 3,
+                                    alignItems: 'start',
+                                } : undefined}
+                            >
+                                <Stack sx={renderAside ? { pl: { xs: 0, md: 1.5 }, minWidth: 0 } : undefined}>
+                                    {rows.map((item) => {
+                                        const isEmpty = item.value === null || item.value === undefined || item.value === ''
+                                        const isNode = React.isValidElement(item.value)
 
-                                    const isNode = React.isValidElement(item.value)
-
-                                    return (
-                                        <Box key={item.label} sx={sx.row}>
-                                            <Typography variant="body2" sx={sx.fieldLabel}>
-                                                {item.label}
-                                            </Typography>
-
-                                            {isNode ? (
-                                                item.value
-                                            ) : (
-                                                <Typography variant="h6" sx={sx.fieldValue}>
-                                                    {isEmpty ? '—' : item.value}
+                                        return (
+                                            <Box key={item.label} sx={sx.row}>
+                                                <Typography variant="body2" sx={sx.fieldLabel}>
+                                                    {item.label}
                                                 </Typography>
-                                            )}
-                                        </Box>
-                                    )
-                                })}
-                            </Stack>
+
+                                                {isNode ? (
+                                                    item.value
+                                                ) : (
+                                                    <Typography variant="h6" sx={sx.fieldValue}>
+                                                        {isEmpty ? '—' : item.value}
+                                                    </Typography>
+                                                )}
+                                            </Box>
+                                        )
+                                    })}
+                                </Stack>
+                                {renderAside && (
+                                    <Box sx={[sx.row, { minWidth: 0 }]}>
+                                        {renderAside({ entity, id })}
+                                    </Box>
+                                )}
+                            </Box>
+                        )}
+                        {!loading && entity && renderExtraDetails && (
+                            <Box sx={{ mt: 2 }}>
+                                {renderExtraDetails(entity)}
+                            </Box>
                         )}
                     </CardContent>
                 </Card>
@@ -331,16 +355,17 @@ export default function ObjectDetailWithContactList({
                 )}
             </Stack>
 
-            {renderEditDialog?.({
-                open: entityEditOpen,
-                entity,
-                onClose: () => setEntityEditOpen(false),
-                onSaved: async () => {
-                    await entityQuery.refetch()
-                    setEntityEditOpen(false)
-                    showSnackbar('Изменения сохранены', 'success')
-                },
-            })}
+            {canEditEntity &&
+                renderEditDialog?.({
+                    open: entityEditOpen,
+                    entity,
+                    onClose: () => setEntityEditOpen(false),
+                    onSaved: async () => {
+                        await entityQuery.refetch()
+                        setEntityEditOpen(false)
+                        showSnackbar('Изменения сохранены', 'success')
+                    },
+                })}
 
             <ContactCreateUpdate
                 open={dialog.open}

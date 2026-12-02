@@ -1,15 +1,24 @@
-import {useMemo, useState} from 'react'
+import { useMemo, useState } from 'react'
 
-import {Autocomplete, Box, Checkbox, Divider, FormControlLabel, Stack, TextField, Typography} from '@mui/material'
+import { Autocomplete, Box, Checkbox, Divider, FormControlLabel, Stack, TextField, Typography } from '@mui/material'
 
+import PriceField from '../../../components/ui/PriceField.jsx'
+import AddAction from '../../../components/ui/buttons/AddAction.jsx'
 import DeleteAction from '../../../components/ui/buttons/DeleteAction.jsx'
+import ReferenceItemCreateDialog from '../../../components/ui/dialogs/ReferenceItemCreateDialog.jsx'
+import { useCreateSparePart } from '../utils/repair.parts.queries.js'
 
 import { repairSpecificationListSx as sx } from './RepairSpecificationList.styles.js'
-import AddAction from "../../../components/ui/buttons/AddAction.jsx";
-import {useCreateSparePart} from "../utils/repair.parts.queries.js";
-import RepairSpecificationItemCreateDialog from "./RepairSpecificationItemCreateDialog.jsx";
 
-export default function RepairSpecificationPartsList({ rows, partErrors = {}, partsList, onChange, onRemove, totalPartsPrice, totalPartsPriceRebillable, }) {
+export default function RepairSpecificationPartsList({
+    rows,
+    partErrors = {},
+    partsList,
+    onChange,
+    onRemove,
+    totalPartsPrice,
+    totalPartsPriceRebillable,
+}) {
     const selectedPartIds = useMemo(() => rows.map((row) => row.partId).filter(Boolean), [rows])
     const createPart = useCreateSparePart()
     const [createForRowId, setCreateForRowId] = useState(null)
@@ -18,7 +27,7 @@ export default function RepairSpecificationPartsList({ rows, partErrors = {}, pa
         <Stack spacing={1}>
             {rows.length === 0 && (
                 <Typography color="text.secondary" sx={sx.emptyText}>
-                    Добавьте запчасти.
+                    Добавьте позицию.
                 </Typography>
             )}
 
@@ -58,7 +67,7 @@ export default function RepairSpecificationPartsList({ rows, partErrors = {}, pa
                             />
 
                             <AddAction
-                                title="Добавить запчаcть"
+                                title="Добавить запчасть в справочник"
                                 onClick={() => setCreateForRowId(row.id)}
                             />
 
@@ -84,25 +93,18 @@ export default function RepairSpecificationPartsList({ rows, partErrors = {}, pa
                                 sx={sx.quantityField}
                             />
 
-                            <TextField
+                            <PriceField
                                 size="small"
                                 label="Цена"
-                                type="number"
                                 required
                                 value={row.price_per_item}
-                                onChange={(e) =>
+                                onChange={(value) =>
                                     onChange(row.id, {
-                                        price_per_item: e.target.value,
+                                        price_per_item: value,
                                     })
                                 }
                                 error={Boolean(rowErrors.price_per_item)}
                                 helperText={rowErrors.price_per_item || ''}
-                                slotProps={{
-                                    htmlInput: {
-                                        min: 0,
-                                        step: '0.01',
-                                    },
-                                }}
                                 sx={sx.priceField}
                             />
 
@@ -132,9 +134,7 @@ export default function RepairSpecificationPartsList({ rows, partErrors = {}, pa
             <Divider />
 
             <Box sx={sx.totalFooter}>
-                <Typography variant="h6">
-                    Итого запчасти:
-                </Typography>
+                <Typography variant="h6">Итого запчасти:</Typography>
 
                 <Typography variant="h6" sx={sx.totalValue}>
                     {totalPartsPrice} руб.
@@ -145,11 +145,12 @@ export default function RepairSpecificationPartsList({ rows, partErrors = {}, pa
                 </Typography>
             </Box>
 
-            <RepairSpecificationItemCreateDialog
+            <ReferenceItemCreateDialog
                 open={Boolean(createForRowId)}
                 title="Добавить запчасть"
                 label="Наименование запчасти"
-                mutation={createPart}
+                saving={createPart.isPending}
+                onCreate={(name) => createPart.mutateAsync({ name })}
                 errorMessage="Не удалось добавить запчасть"
                 onClose={() => setCreateForRowId(null)}
                 onCreated={(created) => {
@@ -163,6 +164,5 @@ export default function RepairSpecificationPartsList({ rows, partErrors = {}, pa
                 }}
             />
         </Stack>
-
     )
 }

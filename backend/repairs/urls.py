@@ -7,6 +7,7 @@ from repairs.routes import (
     RepairRequestRoutes,
     RepairServiceRoutes,
 )
+from repairs.views.repair_agreement_views import RepairAgreementPrintAPIView
 from repairs.views.repair_company_views import (
     RepairCompanyContactListCreateAPIView,
     RepairCompanyListCreateAPIView,
@@ -63,6 +64,11 @@ urlpatterns = [
         RepairRequestRoutes.EXPORT.path,
         RepairRequestsExportAPIView.as_view(),
         name=RepairRequestRoutes.EXPORT.name,
+    ),
+    path(
+        RepairRequestRoutes.PRINT_AGREEMENT.path,
+        RepairAgreementPrintAPIView.as_view(),
+        name=RepairRequestRoutes.PRINT_AGREEMENT.name,
     ),
     # Part
     path(

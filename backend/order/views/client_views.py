@@ -11,7 +11,10 @@ from core.openapi.base_views import (
     BaseRetrieveUpdateDestroyAPIView,
 )
 from order.models import Client
-from order.serializers.client_serializers import ClientSerializer
+from order.serializers.client_serializers import (
+    ClientRequisitesSerializer,
+    ClientSerializer,
+)
 
 
 class ClientListCreateAPIView(BaseListCreateAPIView):
@@ -22,10 +25,16 @@ class ClientListCreateAPIView(BaseListCreateAPIView):
     resource_name = "Client"
     schema_tags = ["Client"]
     read_serializer_class = ClientSerializer
-    write_serializer_class = ClientSerializer
+    write_serializer_class = ClientRequisitesSerializer
+    create_response_serializer_class = ClientRequisitesSerializer
     queryset = Client.objects.active()
 
     serializer_class = ClientSerializer
+
+    def get_serializer_class(self) -> type[ClientSerializer]:
+        if self.request.method == "POST":
+            return self.write_serializer_class
+        return self.read_serializer_class
 
 
 class ClientRetrieveUpdateDestroyAPIView(
@@ -37,11 +46,17 @@ class ClientRetrieveUpdateDestroyAPIView(
 
     resource_name = "Client"
     schema_tags = ["Client"]
-    read_serializer_class = ClientSerializer
-    write_serializer_class = ClientSerializer
+    read_serializer_class = ClientRequisitesSerializer
+    write_serializer_class = ClientRequisitesSerializer
+    delete_response_serializer_class = ClientSerializer
     queryset = Client.objects.active()
 
     serializer_class = ClientSerializer
+
+    def get_serializer_class(self) -> type[ClientSerializer]:
+        if self.request.method == "DELETE":
+            return self.delete_response_serializer_class
+        return self.read_serializer_class
 
 
 class ClientContactListAPIView(BaseListAPIView):

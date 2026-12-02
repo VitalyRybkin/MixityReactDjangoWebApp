@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import api from '../api.js'
 
+import LegalRequisitesDetails from './LegalRequisitesDetails.jsx'
 import ObjectDetailWithContactList from './ObjectDetailWithContactList.jsx'
 
 const mocks = vi.hoisted(() => ({
@@ -45,6 +46,7 @@ let container
 let root
 let queryClient
 let serverContact
+let entityRecord
 let listCalls
 let failListCall
 
@@ -52,7 +54,7 @@ const cloneContact = () => ({ ...serverContact, phoneNumbers: serverContact.phon
 const settleQueries = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)))
 const waitForNotifications = (count) => vi.waitFor(() => expect(mocks.showSnackbar).toHaveBeenCalledTimes(count))
 
-const renderDetail = async () => {
+const renderDetail = async (detailProps = {}) => {
     await act(async () =>
         root.render(
             <MemoryRouter>
@@ -66,6 +68,7 @@ const renderDetail = async () => {
                         ownerType="customer"
                         ownerId={5}
                         fields={(entity) => [{ label: 'Название', value: entity.name }]}
+                        {...detailProps}
                     />
                 </QueryClientProvider>
             </MemoryRouter>,
@@ -81,9 +84,10 @@ beforeEach(() => {
     mocks.confirmProps = null
     listCalls = 0
     failListCall = null
+    entityRecord = { id: 5, name: 'Заказчик' }
     serverContact = { id: 11, firstName: 'Иван', lastName: 'Иванов', phoneNumbers: phones(FIRST_PHONE, SECOND_PHONE) }
     api.get.mockImplementation(async (url) => {
-        if (url === '/api/customers/5/') return { data: { id: 5, name: 'Заказчик' } }
+        if (url === '/api/customers/5/') return { data: entityRecord }
         if (url === '/api/contacts/11/') return { data: cloneContact() }
         if (url === '/api/customers/5/contacts/') {
             listCalls += 1
@@ -199,4 +203,59 @@ it('preserves contact-delete errors and clears its busy state', async () => {
     expect(mocks.showSnackbar).toHaveBeenCalledExactlyOnceWith('Контакт занят', 'error')
     expect(mocks.contactsProps.isDeletingContact(11)).toBe(false)
     expect(mocks.confirmProps.open).toBe(false)
+})
+
+it('keeps entity editing unavailable when the caller has view permission only', async () => {
+    const renderEditDialog = vi.fn()
+    await renderDetail({ canEditEntity: false, renderEditDialog })
+
+    expect(container.textContent).toContain('Заказчик')
+    expect(container.querySelector('[data-testid="EditIcon"]')).toBeNull()
+    expect(renderEditDialog).not.toHaveBeenCalled()
+})
+
+it('renders populated legal requisites in the right-hand aside alongside existing content', async () => {
+    entityRecord = {
+        id: 5,
+        name: 'Заказчик',
+        address: 'Контактный адрес',
+        legal_address: 'Санкт-Петербург, Невский пр., д. 10',
+        inn: '0012345678',
+        bank_account: '00123456789012345678',
+    }
+    await renderDetail({
+        renderAside: ({ entity }) => (
+            <div data-testid="existing-aside">
+                <span>Договоры аренды</span>
+                <LegalRequisitesDetails record={entity} />
+            </div>
+        ),
+    })
+
+    const aside = container.querySelector('[data-testid="existing-aside"]')
+    expect(aside).not.toBeNull()
+    expect(aside.textContent).toContain('Договоры аренды')
+    expect(aside.textContent).toContain('Юридические и банковские реквизиты')
+    expect(aside.textContent).toContain('Юридический адрес')
+    expect(aside.textContent).toContain(entityRecord.legal_address)
+    expect(aside.textContent).toContain(entityRecord.inn)
+    expect(aside.textContent).toContain(entityRecord.bank_account)
+    expect(aside.querySelectorAll('.MuiTypography-h6').length).toBeGreaterThan(0)
+    expect(aside.textContent).not.toContain('Реквизиты не заполнены')
+    expect(aside.querySelector('input')).toBeNull()
+})
+
+it('shows a compact empty state instead of eleven blank requisites', async () => {
+    await renderDetail({ renderAside: ({ entity }) => <LegalRequisitesDetails record={entity} /> })
+
+    const section = container.querySelector('section[aria-label="Юридические и банковские реквизиты"]')
+    expect(section).not.toBeNull()
+    expect(section.textContent).toContain('—')
+    expect(section.querySelector('.MuiTypography-h6')).not.toBeNull()
+    expect(section.textContent).not.toContain('Расчётный счёт')
+})
+
+it('does not render legal requisites without an explicit details sidebar', async () => {
+    await renderDetail()
+    expect(container.textContent).not.toContain('Юридические и банковские реквизиты')
 })
