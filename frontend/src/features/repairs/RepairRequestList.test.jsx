@@ -1,17 +1,25 @@
+import { Blob as NodeBlob } from 'node:buffer'
+
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { saveAs } from 'file-saver'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import api from '../../api.js'
+import { useAuth } from '../../pages/auth/context/useAuth.js'
+import { PERMISSIONS } from '../../pages/auth/permissions.js'
+import { clientApiPaths } from '../clients/utils/clientApiPaths.js'
 
 import RepairRequestListPage from './RepairRequestList.jsx'
 import { repairRequestsApiPaths } from './utils/repairApiPaths.js'
 import { repairRequestsKeys } from './utils/repair.queries.js'
 
-vi.mock('../../api.js', () => ({ default: { get: vi.fn(), delete: vi.fn() } }))
+vi.mock('../../api.js', () => ({ default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }))
+vi.mock('file-saver', () => ({ saveAs: vi.fn() }))
+vi.mock('../../pages/auth/context/useAuth.js', () => ({ useAuth: vi.fn() }))
 vi.mock('../../components/AppBreadcrumbs.jsx', () => ({ default: () => null }))
 vi.mock('../customers/utils/customers.queries.js', () => ({
     useGetCustomers: () => ({ data: [] }),
@@ -20,6 +28,7 @@ vi.mock('../customers/utils/customers.queries.js', () => ({
 vi.mock('../../pages/utils/exportOrders.js', () => ({ formatFilteringDate: (date) => date || '' }))
 vi.mock('./utils/exportRequests.js', () => ({ exportRequestsToExcel: vi.fn() }))
 
+const browserBlob = globalThis.Blob
 const LIST_URL = repairRequestsApiPaths.listCreate()
 const request = (id) => ({
     id,
@@ -48,6 +57,9 @@ let container
 let root
 let serverRows
 let respondToList
+let respondToDetail
+let respondToClients
+let respondToExport
 
 const pageData = (page) => ({
     count: serverRows.length,
@@ -82,12 +94,20 @@ const click = async (element) => {
     expect(element).not.toBeNull()
     await act(async () => element.click())
 }
-const renderList = async (count = 11) => {
-    serverRows = Array.from({ length: count }, (_, index) => request(index + 1))
+function LocationProbe() {
+    return <output data-testid="location">{useLocation().pathname}</output>
+}
+
+const renderList = async (count = 11, { rebillable = false } = {}) => {
+    serverRows = Array.from({ length: count }, (_, index) => ({
+        ...request(index + 1),
+        has_rebillable_items: rebillable,
+    }))
     await act(async () => root.render(
         <QueryClientProvider client={client}>
             <MemoryRouter>
                 <RepairRequestListPage />
+                <LocationProbe />
             </MemoryRouter>
         </QueryClientProvider>,
     ))
@@ -120,15 +140,32 @@ const refreshVisibleList = async () => {
 beforeEach(() => {
     vi.mocked(api.get).mockReset()
     vi.mocked(api.delete).mockReset()
+    vi.mocked(api.post).mockReset()
+    vi.mocked(saveAs).mockReset()
+    vi.mocked(useAuth).mockReturnValue({ hasPermission: () => false })
+    globalThis.Blob = NodeBlob
     localStorage.clear()
     client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
     respondToList = (page) => pageData(page)
+    respondToExport = () => []
+    respondToDetail = () => ({
+        ...request(1), agreement_number: null, agreement_date: null,
+        agreement_claimant: null, agreement_claimant_name: null,
+    })
+    respondToClients = () => [
+        { id: 12, name: 'Активный клиент', isActive: true },
+        { id: 13, name: 'Другой активный клиент', isActive: true },
+        { id: 40, name: 'Чужой архивный клиент', isActive: false },
+    ]
     vi.mocked(api.get).mockImplementation(async (url, config) => {
+        if (url === repairRequestsApiPaths.export()) return { data: await respondToExport() }
         if (url === LIST_URL) return { data: await respondToList(Number(config.params.page || 1)) }
         if (url === '/api/repair/companies/') return { data: [] }
+        if (url === repairRequestsApiPaths.detail(1)) return { data: await respondToDetail() }
+        if (url === clientApiPaths.listCreate()) return { data: await respondToClients() }
         throw new Error(`Unexpected GET ${url}`)
     })
     vi.mocked(api.delete).mockImplementation(async (url) => {
@@ -141,6 +178,7 @@ beforeEach(() => {
 afterEach(async () => {
     await act(async () => root.unmount())
     client.clear()
+    globalThis.Blob = browserBlob
     container.remove()
     localStorage.clear()
 })
@@ -318,5 +356,272 @@ describe('repair request pagination after concurrent changes', () => {
             expect(pageCalls().slice(callsBefore)).toEqual([2])
         })
         expect(api.delete).not.toHaveBeenCalled()
+    })
+})
+
+
+const enablePrinting = () => {
+    vi.mocked(useAuth).mockReturnValue({
+        hasPermission: (permission) => permission === PERMISSIONS.repairRequests.printClaim,
+    })
+}
+const dateInput = () => dialog()?.querySelector('input[type="date"]')
+const claimantInput = () => dialog()?.querySelector('input[role="combobox"]')
+const dialogButton = (text) => [...(dialog()?.querySelectorAll('button') ?? [])]
+    .find((element) => element.textContent === text)
+const openPrint = () => click(button('Печать соглашения'))
+const waitForClaimants = () => eventually(() => {
+    expect(claimantInput()).not.toBeNull()
+    expect(claimantInput().disabled).toBe(false)
+})
+const openClaimants = () => act(async () => {
+    claimantInput().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+})
+const pickClaimant = async (name) => {
+    await openClaimants()
+    const option = [...document.querySelectorAll('[role="option"]')].find((item) => item.textContent === name)
+    await click(option)
+}
+const changeAgreementDate = (value) => act(async () => {
+    const input = dateInput()
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+})
+const pdfResponse = () => ({
+    data: new Blob(['%PDF-1.4'], { type: 'application/pdf' }),
+    headers: {
+        'content-type': 'application/pdf',
+        'content-disposition': 'attachment; filename="repair-agreement-21.pdf"',
+    },
+})
+const savedAgreement = (claimant = 12, name = 'Активный клиент') => ({
+    ...request(1),
+    agreement_number: 21,
+    agreement_date: '2026-12-02',
+    agreement_claimant: claimant,
+    agreement_claimant_name: name,
+})
+
+describe('repair agreement printing from the request list', () => {
+    it('hides printing without permission even when the repair is rebillable', async () => {
+        await renderList(1, { rebillable: true })
+        expect(button('Печать соглашения')).toBeNull()
+    })
+
+    it('disables printing for a repair with no rebillable items', async () => {
+        enablePrinting()
+        await renderList(1)
+        expect(button('Печать соглашения').disabled).toBe(true)
+        await click(button('Печать соглашения'))
+        expect(api.get).not.toHaveBeenCalledWith(repairRequestsApiPaths.detail(1))
+        expect(dialog()).toBeNull()
+    })
+
+    it('keeps printing locked until Excel export finishes', async () => {
+        enablePrinting()
+        const pending = deferred()
+        respondToExport = () => pending.promise
+        await renderList(1, { rebillable: true })
+
+        await click(button('Экспорт в Excel'))
+        expect(button('Печать соглашения').disabled).toBe(true)
+        await click(button('Печать соглашения'))
+        expect(api.get).not.toHaveBeenCalledWith(repairRequestsApiPaths.detail(1))
+        expect(dialog()).toBeNull()
+
+        await act(async () => pending.resolve([]))
+        await eventually(() => expect(button('Печать соглашения').disabled).toBe(false))
+    })
+
+    it('fetches current detail before first print without navigating the row', async () => {
+        enablePrinting()
+        const detail = deferred()
+        respondToDetail = () => detail.promise
+        await renderList(1, { rebillable: true })
+        client.setQueryData(repairRequestsKeys.detail(1), savedAgreement())
+        await openPrint()
+        expect(button('Печать соглашения').disabled).toBe(true)
+        expect(dialog()).toBeNull()
+        expect(container.querySelector('[data-testid="location"]').textContent).toBe('/')
+        expect(api.get).toHaveBeenCalledWith(repairRequestsApiPaths.detail(1))
+
+        await act(async () => detail.resolve(request(1)))
+        await waitForClaimants()
+        expect(dialog().textContent).toContain('Номер соглашения будет присвоен автоматически')
+        expect(dateInput().value).toBe(new Date().toLocaleDateString('en-CA'))
+        expect(claimantInput().value).toBe('')
+        expect(dialogButton('Скачать PDF').disabled).toBe(true)
+        await pickClaimant('Активный клиент')
+        expect(claimantInput().value).toBe('Активный клиент')
+        expect(dialogButton('Скачать PDF').disabled).toBe(false)
+    })
+
+    it('prefills a saved number, date and active claimant', async () => {
+        enablePrinting()
+        respondToDetail = () => savedAgreement()
+        await renderList(1, { rebillable: true })
+        await openPrint()
+        await waitForClaimants()
+
+        expect(dialog().textContent).toContain('Номер соглашения: № 21')
+        expect(dateInput().value).toBe('2026-12-02')
+        expect(claimantInput().value).toBe('Активный клиент')
+        expect(dialogButton('Скачать PDF').disabled).toBe(false)
+    })
+
+    it('allows retaining the saved archived claimant and excludes other archived Clients', async () => {
+        enablePrinting()
+        respondToDetail = () => savedAgreement(99, 'Сохранённый клиент')
+        const response = pdfResponse()
+        vi.mocked(api.post).mockResolvedValueOnce(response)
+        await renderList(1, { rebillable: true })
+        await openPrint()
+        await waitForClaimants()
+
+        expect(claimantInput().value).toBe('Сохранённый клиент (архив)')
+        await openClaimants()
+        expect([...document.querySelectorAll('[role="option"]')].map((item) => item.textContent)).toEqual([
+            'Сохранённый клиент (архив)', 'Активный клиент', 'Другой активный клиент',
+        ])
+        await click([...document.querySelectorAll('[role="option"]')][0])
+        await click(dialogButton('Скачать PDF'))
+        await eventually(() => expect(saveAs).toHaveBeenCalledOnce())
+        expect(api.post).toHaveBeenCalledWith(
+            repairRequestsApiPaths.agreement(1),
+            { agreement_date: '2026-12-02', agreement_claimant: 99 },
+            expect.any(Object),
+        )
+    })
+
+    it('downloads one PDF, locks all close paths while pending, then refreshes list and detail', async () => {
+        enablePrinting()
+        respondToDetail = () => savedAgreement()
+        const pending = deferred()
+        vi.mocked(api.post).mockReturnValueOnce(pending.promise)
+        await renderList(1, { rebillable: true })
+        await openPrint()
+        await waitForClaimants()
+        await changeAgreementDate('2026-12-03')
+        await pickClaimant('Другой активный клиент')
+        const callsBefore = pageCalls().length
+        const form = dialog().querySelector('form')
+        await act(async () => {
+            form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+            form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        })
+        await eventually(() => expect(dialogButton('Подготовка PDF...').disabled).toBe(true))
+        expect(api.post).toHaveBeenCalledExactlyOnceWith(
+            repairRequestsApiPaths.agreement(1),
+            { agreement_date: '2026-12-03', agreement_claimant: 13 },
+            { responseType: 'blob', headers: { Accept: 'application/pdf' } },
+        )
+        expect(dialogButton('Отмена').disabled).toBe(true)
+        await click(dialogButton('Отмена'))
+        await act(async () => {
+            dialog().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+            const backdrop = dialog().closest('.MuiDialog-container')
+            backdrop.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+            backdrop.click()
+        })
+        expect(dialog()).not.toBeNull()
+        expect(saveAs).not.toHaveBeenCalled()
+
+        respondToDetail = () => ({ ...savedAgreement(13, 'Другой активный клиент'), agreement_date: '2026-12-03' })
+        const response = pdfResponse()
+        await act(async () => pending.resolve(response))
+        await eventually(() => {
+            expect(saveAs).toHaveBeenCalledExactlyOnceWith(response.data, 'repair-agreement-21.pdf')
+            expect(dialog()).toBeNull()
+            expect(client.getQueryState(repairRequestsKeys.detail(1)).isInvalidated).toBe(true)
+            expect(pageCalls().slice(callsBefore)).toEqual([1])
+        })
+        await openPrint()
+        await waitForClaimants()
+        expect(dateInput().value).toBe('2026-12-03')
+        expect(claimantInput().value).toBe('Другой активный клиент')
+    })
+
+    it('shows a missing bank account error beside the claimant and keeps inputs for retry', async () => {
+        enablePrinting()
+        respondToDetail = () => savedAgreement()
+        const bankAccountError = 'Укажите расчётный счёт выбранного потерпевшего.'
+        vi.mocked(api.post).mockRejectedValueOnce({
+            response: {
+                status: 400,
+                data: new Blob([JSON.stringify({
+                    errors: { agreement_claimant: bankAccountError },
+                    messages: [`Потерпевший: ${bankAccountError}`],
+                })], { type: 'application/json' }),
+            },
+        }).mockResolvedValueOnce(pdfResponse())
+
+        await renderList(1, { rebillable: true })
+        await openPrint()
+        await waitForClaimants()
+        await changeAgreementDate('2026-12-05')
+        await pickClaimant('Другой активный клиент')
+        await click(dialogButton('Скачать PDF'))
+
+        await eventually(() => {
+            const claimantError = dialog().querySelector('[id$="-claimant-error"]')
+            expect(claimantError?.textContent).toBe(bankAccountError)
+            expect(claimantError?.getAttribute('role')).toBe('alert')
+        })
+        expect(dateInput().value).toBe('2026-12-05')
+        expect(claimantInput().value).toBe('Другой активный клиент')
+        expect(saveAs).not.toHaveBeenCalled()
+        expect(dialogButton('Скачать PDF').disabled).toBe(false)
+
+        await click(dialogButton('Скачать PDF'))
+        await eventually(() => expect(saveAs).toHaveBeenCalledOnce())
+        expect(api.post).toHaveBeenCalledTimes(2)
+        expect(api.post.mock.calls[0]).toEqual(api.post.mock.calls[1])
+    })
+
+    it('shows a JSON Blob error and preserves the changed date and claimant for retry', async () => {
+        enablePrinting()
+        respondToDetail = () => savedAgreement()
+        const errorMessage = 'Потерпевший: Укажите ФИО подписанта.'
+        vi.mocked(api.post).mockRejectedValueOnce({
+            response: {
+                status: 400,
+                data: new Blob([JSON.stringify({ errors: { agreement_claimant: ['Укажите ФИО подписанта.'] }, messages: [errorMessage] })], {
+                    type: 'application/json',
+                }),
+            },
+        }).mockResolvedValueOnce(pdfResponse())
+        await renderList(1, { rebillable: true })
+        await openPrint()
+        await waitForClaimants()
+        await changeAgreementDate('2026-12-04')
+        await pickClaimant('Другой активный клиент')
+        await click(dialogButton('Скачать PDF'))
+
+        await eventually(() => {
+            const claimantError = dialog().querySelector('[id$="-claimant-error"]')
+            expect(claimantError?.textContent).toBe('Укажите ФИО подписанта.')
+            expect(claimantError?.getAttribute('role')).toBe('alert')
+        })
+        expect(dateInput().value).toBe('2026-12-04')
+        expect(claimantInput().value).toBe('Другой активный клиент')
+        expect(saveAs).not.toHaveBeenCalled()
+        expect(dialogButton('Отмена').disabled).toBe(false)
+        await click(dialogButton('Скачать PDF'))
+        await eventually(() => expect(saveAs).toHaveBeenCalledOnce())
+        expect(api.post).toHaveBeenCalledTimes(2)
+        expect(api.post.mock.calls[0]).toEqual(api.post.mock.calls[1])
+    })
+
+    it('reports an inaccessible Client list and keeps the saved selection visible', async () => {
+        enablePrinting()
+        respondToDetail = () => savedAgreement()
+        respondToClients = () => { throw apiError(403, 'Недостаточно прав для просмотра клиентов.') }
+        await renderList(1, { rebillable: true })
+        await openPrint()
+        await eventually(() => expect(dialog()?.textContent).toContain('Недостаточно прав для просмотра клиентов.'))
+
+        expect(claimantInput().value).toBe('Активный клиент')
+        expect(dialogButton('Скачать PDF').disabled).toBe(true)
+        expect(api.post).not.toHaveBeenCalled()
     })
 })

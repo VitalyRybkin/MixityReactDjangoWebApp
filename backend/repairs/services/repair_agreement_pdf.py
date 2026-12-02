@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
@@ -27,7 +28,7 @@ from reportlab.platypus import (
 
 if TYPE_CHECKING:
     from order.models import Client, Customer
-    from repairs.services.repair_agreement import AgreementData
+    from repairs.services.repair_agreement import AgreementData, AgreementLine
 
 TITLE = "Соглашение о возмещении расходов на ремонт оборудования"
 FONT = "RepairAgreementSerif"
@@ -36,19 +37,19 @@ FONT_DIR = Path(__file__).resolve().parents[1] / "fonts"
 _font_lock = Lock()
 
 REQUISITES = (
-    ("Юридический адрес", "legal_address"),
-    ("Адрес для связи", "address"),
+    ("Юридический адрес:", "legal_address"),
+    ("Почтовый адрес:", "address"),
     ("ИНН", "inn"),
     ("КПП", "kpp"),
     ("ОГРН", "ogrn"),
-    ("Телефон", "phone"),
-    ("Электронная почта", "email"),
+    ("Телефон:", "phone"),
+    ("Электронная почта:", "email"),
 )
 BANK_REQUISITES = (
-    ("Наименование банка", "bank_name"),
+    ("Наименование банка:", "bank_name"),
     ("БИК", "bank_bik"),
-    ("Расчётный счёт", "bank_account"),
-    ("Корреспондентский счёт", "correspondent_account"),
+    ("Расчётный счёт:", "bank_account"),
+    ("Кор. счёт:", "correspondent_account"),
 )
 
 
@@ -70,22 +71,107 @@ def _money(value: Decimal) -> str:
     return f"{value:,.2f}".replace(",", " ").replace(".", ",")
 
 
+# Use genitive forms only for well-known job titles and unambiguous full names.
+# For other cases, preserve the entered name without inventing a declension.
+_POSITION_GENITIVE = {
+    "генеральный директор": "Генерального директора",
+    "директор": "Директора",
+    "исполнительный директор": "Исполнительного директора",
+    "коммерческий директор": "Коммерческого директора",
+    "управляющий директор": "Управляющего директора",
+    "директор по развитию": "Директора по развитию",
+    "председатель правления": "Председателя правления",
+    "индивидуальный предприниматель": "Индивидуального предпринимателя",
+}
+
+
+def _short_signer_genitive(full_name: str) -> tuple[str, str] | None:
+    parts = full_name.strip().split()
+    if len(parts) != 3 or not all(re.fullmatch(r"[А-Яа-яЁё-]+", p) for p in parts):
+        return None
+
+    surname, first, patronymic = parts
+    pat = patronymic.lower()
+    if pat.endswith(("ович", "евич", "ич")):
+        gender = "male"
+    elif pat.endswith(("овна", "евна", "ична")):
+        gender = "female"
+    else:
+        return None
+
+    lower = surname.lower()
+    if gender == "male":
+        if lower.endswith(("ский", "цкий")):
+            surname = surname[:-2] + "ого"
+        elif lower.endswith(("ов", "ев", "ёв", "ин", "ын")):
+            surname += "а"
+        elif re.search(r"[бвгджзклмнпрстфхцчшщ]$", lower):
+            surname += "а"
+        elif lower.endswith("ь"):
+            surname = surname[:-1] + "я"
+        else:
+            return None
+    else:
+        if lower.endswith(("ова", "ева", "ёва", "ина", "ына")):
+            surname = surname[:-1] + "ой"
+        elif lower.endswith(("ская", "цкая", "ая")):
+            surname = surname[:-2] + "ой"
+        elif re.search(r"[бвгджзклмнпрстфхцчшщ]$", lower):
+            # Female consonant-ending surnames usually remain unchanged.
+            pass
+        else:
+            return None
+
+    agreement = "действующего" if gender == "male" else "действующей"
+    return f"{surname} {first[0]}.{patronymic[0]}.", agreement
+
+
+def _authority_clause(authority: str) -> str:
+    authority = authority.strip()
+    if not authority:
+        return ""
+    first, separator, rest = authority.partition(" ")
+    forms = {
+        "устав": "Устава",
+        "устава": "Устава",
+        "доверенность": "доверенности",
+        "доверенности": "доверенности",
+        "приказ": "приказа",
+        "приказа": "приказа",
+        "решение": "решения",
+        "решения": "решения",
+    }
+    genitive = forms.get(first.casefold())
+    if genitive:
+        return f"на основании {genitive}{separator}{rest}"
+    # Unknown document titles retain their original wording.
+    return f"на основании документа «{authority}»"
+
+
 def _party_intro(party: Client | Customer, role: str) -> str:
-    representative = [f"ФИО — {party.signer_name.strip()}"]
+    organization = re.sub(r'"([^"\n]+)"', r"«\1»", (party.organization or "").strip())
+    lead = f"{organization}, именуемое в дальнейшем «{role}»"
+    full_name = party.signer_name.strip()
     position = party.signer_position.strip()
-    if position:
-        representative.append(f"должность — {position}")
-    authority = party.signer_authority.strip()
-    if authority:
-        representative.append(f"основание полномочий — {authority}")
-    return (
-        f"{party.organization} (далее — «{role}») в лице представителя "
-        f"({', '.join(representative)})"
-    )
+    authority = _authority_clause(party.signer_authority)
+    name = _short_signer_genitive(full_name)
+    genitive_position = _POSITION_GENITIVE.get(" ".join(position.casefold().split()))
+    if name and (not position or genitive_position):
+        signer, agreement = name
+        title = f"{genitive_position} " if genitive_position else ""
+        intro = f"{lead}, в лице {title}{signer}"
+        return f"{intro}, {agreement} {authority}" if authority else intro
+
+    # Keep one contractual construction for every signer. An incomplete or
+    # unfamiliar name stays as entered; never switch to a different preamble.
+    title = genitive_position or position
+    intro = f"{lead}, в лице {title + ' ' if title else ''}{full_name}"
+    agreement = name[1] if name else "действующего"
+    return f"{intro}, {agreement} {authority}" if authority else intro
 
 
 def _specification_table(
-    data: AgreementData,
+    lines: list[AgreementLine],
     width: float,
     body: ParagraphStyle,
     head: ParagraphStyle,
@@ -96,14 +182,14 @@ def _specification_table(
             _paragraph(label, head)
             for label in (
                 "№",
-                "Работы и запасные части",
+                "Наименование",
                 "Кол-во",
                 "Цена за ед., руб.",
                 "Сумма, руб.",
             )
         ]
     ]
-    for index, line in enumerate(data.lines, start=1):
+    for index, line in enumerate(lines, start=1):
         description = escape(" ".join(line.description.split()))
         name = escape(" ".join(line.name.split()))
         if description:
@@ -117,15 +203,6 @@ def _specification_table(
                 _paragraph(_money(line.amount), number),
             ]
         )
-    rows.append(
-        [
-            "",
-            Paragraph("<b>Итого</b>", body),
-            "",
-            "",
-            Paragraph(f"<b>{_money(data.total)}</b>", number),
-        ]
-    )
     table = LongTable(
         rows,
         colWidths=[26, width - 260, 57, 78, 99],
@@ -235,31 +312,30 @@ def render_agreement_pdf(data: AgreementData, agreement_number: int) -> bytes:
         _paragraph(f"{TITLE} № {agreement_number}", title),
         _paragraph(f"{data.date:%d.%m.%Y}", date_style),
         _paragraph(
-            f"{_party_intro(data.claimant, 'Потерпевший')} и "
-            f"{_party_intro(data.customer, 'Ответственное лицо')} "
-            "(далее совместно — «Стороны», по отдельности — «Сторона») "
-            "заключили настоящее Соглашение о нижеследующем.",
+            f"{_party_intro(data.claimant, 'Потерпевший')}, и "
+            f"{_party_intro(data.customer, 'Ответственное лицо')}, "
+            "вместе именуемые «Стороны», а по отдельности «Сторона», "
+            "заключили настоящее Соглашение о нижеследующем:",
             body,
         ),
         _paragraph("1. ПРЕДМЕТ СОГЛАШЕНИЯ", heading),
         _paragraph(
-            "1.1. Настоящее Соглашение заключено в связи с расходами на ремонт оборудования.",
+            "1.1. Настоящее Соглашение заключено на основании ст. 1064 Гражданского кодекса Российской Федерации "
+            "и акта осмотра строительного оборудования и принадлежностей для пневмотранспортной установки, "
+            "переданного «Ответственному лицу» по:",
             body,
         ),
     ]
     if data.contract is not None:
         story.append(
             _paragraph(
-                f"Договор аренды оборудования № {data.contract.contract_number} "
+                f"Договор аренды оборудования №{data.contract.contract_number} "
                 f"от {data.contract.contract_date:%d.%m.%Y}.",
                 body,
             )
         )
     if data.construction_object is not None:
         construction = data.construction_object
-        story.append(
-            _paragraph(f"Объект эксплуатации оборудования — {construction.name}.", body)
-        )
         if (construction.address or "").strip():
             story.append(
                 _paragraph(
@@ -277,33 +353,40 @@ def render_agreement_pdf(data: AgreementData, agreement_number: int) -> bytes:
                 "1.3. В размер возмещаемых расходов входят следующие работы и запасные части.",
                 body,
             ),
-            _specification_table(data, width, cell, cell_head, number),
-            _paragraph("2. УСЛОВИЯ ВОЗМЕЩЕНИЯ РАСХОДОВ", heading),
         ]
     )
-    words = num2words(data.total, lang="ru", to="currency", currency="RUB")
-    payment = (
-        " путём перечисления денежных средств на расчётный счёт «Потерпевшего»"
-        if data.claimant.bank_account.strip()
-        else ""
-    )
-    story.append(
-        _paragraph(
-            f"2.1. «Ответственное лицо» возмещает «Потерпевшему» расходы "
-            f"в сумме {_money(data.total)} руб. ({words}){payment}.",
-            body,
-        )
-    )
-    if payment:
-        story.append(
-            _paragraph(
-                "2.2. Обязательство по возмещению расходов считается исполненным "
-                "с момента зачисления денежных средств на расчётный счёт «Потерпевшего».",
-                body,
+    for category, label in (
+        ("service", "Выполненные работы:"),
+        ("part", "Запасные части:"),
+    ):
+        lines = [line for line in data.lines if line.category == category]
+        if lines:
+            story.extend(
+                [
+                    _paragraph(label, heading),
+                    _specification_table(lines, width, cell, cell_head, number),
+                ]
             )
-        )
+
+    rubles, kopecks = f"{data.total:,.2f}".replace(",", " ").split(".")
+    words = num2words(
+        data.total, lang="ru", to="currency", currency="RUB", cents=False, separator=""
+    ).capitalize()
     story.extend(
         [
+            Paragraph(f"<b>Итого к возмещению: {_money(data.total)} руб.</b>", heading),
+            _paragraph("2. УСЛОВИЯ ВОЗМЕЩЕНИЯ УЩЕРБА", heading),
+            _paragraph(
+                "2.1. «Ответственное лицо» возмещает «Потерпевшему» ущерб "
+                f"в сумме {rubles} руб. {kopecks} коп. ({words}) (Без НДС) путём "
+                "перечисления денежных средств на расчётный счёт «Потерпевшего».",
+                body,
+            ),
+            _paragraph(
+                "2.2. Обязательства по возмещению ущерба считаются исполненными с момента "
+                "зачисления денежных средств на расчётный счёт «Потерпевшего».",
+                body,
+            ),
             _paragraph("3. ПРАВА И ОБЯЗАННОСТИ СТОРОН", heading),
             _paragraph(
                 "3.1. «Потерпевший» обязуется сохранять конфиденциальность сведений о сумме "

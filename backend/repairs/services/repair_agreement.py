@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
+from typing import Literal, overload
 
 from django.db import transaction
 from django.shortcuts import get_object_or_404
@@ -17,6 +18,7 @@ KOPECK = Decimal("0.01")
 
 @dataclass(frozen=True)
 class AgreementLine:
+    category: Literal["service", "part"]
     name: str
     description: str
     quantity: Decimal
@@ -43,7 +45,7 @@ def _agreement_lines(repair: RepairRequest) -> list[AgreementLine]:
         .order_by("pk")
     )
     for item in items:
-        source = item.part or item.service
+        source = item.service or item.part
         quantity = item.quantity
         price = item.price_per_item
         if (
@@ -62,7 +64,14 @@ def _agreement_lines(repair: RepairRequest) -> list[AgreementLine]:
             )
         amount = (quantity * price).quantize(KOPECK, rounding=ROUND_HALF_UP)
         lines.append(
-            AgreementLine(source.name, source.description, quantity, price, amount)
+            AgreementLine(
+                category="service" if item.service_id is not None else "part",
+                name=source.name,
+                description=source.description,
+                quantity=quantity,
+                unit_price=price,
+                amount=amount,
+            )
         )
     if not lines:
         raise ValidationError(
@@ -115,6 +124,10 @@ def _agreement_data(
             raise ValidationError(
                 {field: f"Укажите полное наименование и ФИО подписанта {role}."}
             )
+    if not claimant.bank_account.strip():
+        raise ValidationError(
+            {"agreement_claimant": "Укажите расчётный счёт выбранного потерпевшего."}
+        )
     if contract is not None and not contract.contract_number.strip():
         raise ValidationError({"rental_contract": "Укажите номер договора аренды."})
 
@@ -129,10 +142,48 @@ def _agreement_data(
     )
 
 
+@overload
+def generate_repair_agreement(
+    repair_id: int,
+    *,
+    agreement_date: date,
+    claimant_id: int,
+    include_customer_name: Literal[True],
+    include_object_name: Literal[True],
+) -> tuple[int, bytes, str, str | None]: ...
+
+
+@overload
+def generate_repair_agreement(
+    repair_id: int,
+    *,
+    agreement_date: date,
+    claimant_id: int,
+    include_customer_name: Literal[True],
+    include_object_name: Literal[False] = False,
+) -> tuple[int, bytes, str]: ...
+
+
+@overload
+def generate_repair_agreement(
+    repair_id: int,
+    *,
+    agreement_date: date,
+    claimant_id: int,
+    include_customer_name: Literal[False] = False,
+    include_object_name: Literal[False] = False,
+) -> tuple[int, bytes]: ...
+
+
 @transaction.atomic(durable=True)
 def generate_repair_agreement(
-    repair_id: int, *, agreement_date: date, claimant_id: int
-) -> tuple[int, bytes]:
+    repair_id: int,
+    *,
+    agreement_date: date,
+    claimant_id: int,
+    include_customer_name: bool = False,
+    include_object_name: bool = False,
+) -> tuple[int, bytes] | tuple[int, bytes, str] | tuple[int, bytes, str, str | None]:
     # The row lock also serializes ordinary repair updates that replace specifications.
     repair = get_object_or_404(RepairRequest.objects.select_for_update(), pk=repair_id)
     data = _agreement_data(repair, agreement_date, claimant_id)
@@ -144,4 +195,13 @@ def generate_repair_agreement(
     locked_repair.save(
         update_fields=["agreement_number", "agreement_date", "agreement_claimant"]
     )
+    if include_customer_name:
+        if include_object_name:
+            object_name = (
+                data.construction_object.name
+                if data.construction_object is not None
+                else None
+            )
+            return number, document, data.customer.name, object_name
+        return number, document, data.customer.name
     return number, document

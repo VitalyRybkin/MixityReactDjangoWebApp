@@ -7,7 +7,8 @@ export const repairCompaniesApiPaths = {
 export const repairRequestsApiPaths = {
     listCreate: () => '/api/repair/requests/',
     detail: (id) => `/api/repair/requests/${id}/`,
-    export: () => '/api/repair/requests/export/'
+    export: () => '/api/repair/requests/export/',
+    agreement: (id) => `/api/repair/requests/${id}/agreement/`,
 }
 
 export const repairRequestPartsApiPaths = {

@@ -15,6 +15,8 @@ import {
     Tooltip,
 } from '@mui/material'
 
+import { useQueryClient } from '@tanstack/react-query'
+
 import AppBreadcrumbs from '../../components/AppBreadcrumbs.jsx'
 import AppSelectField from '../../components/AppSelectField.jsx'
 import DateRangeFields from '../../components/DateRangeFields.jsx'
@@ -31,6 +33,8 @@ import ResetAction from '../../components/ui/buttons/ResetAction.jsx'
 import AppSnackbar from '../../components/ui/feedback/AppSnackbar.jsx'
 import ConfirmDialog from '../../components/ui/feedback/ConfirmDialog.jsx'
 import { useFilters } from '../../hooks/useFilters.js'
+import { useAuth } from '../../pages/auth/context/useAuth.js'
+import { PERMISSIONS } from '../../pages/auth/permissions.js'
 import { formatFilteringDate } from '../../pages/utils/exportOrders.js'
 import { formatDate } from '../../pages/utils/orders.date-filters.js'
 import { filteriSummarySx as sx } from '../../styles/filterSummary.styles.js'
@@ -38,9 +42,12 @@ import { formatDateYear } from '../../utils/DateTimeFormatting.js'
 import { firstError } from '../../utils/apiError.js'
 import { useGetCustomerObjects, useGetCustomers } from '../customers/utils/customers.queries.js'
 
+import RepairAgreementPrintDialog from './RepairAgreementPrintDialog.jsx'
 import { exportRequestsToExcel } from './utils/exportRequests.js'
 import {
+    fetchRepairRequestDetail,
     isRepairRequestsPageOutOfRange,
+    repairRequestsKeys,
     useDeleteRepairRequest,
     useExportRequests,
     useGetRepairCompanies,
@@ -71,11 +78,17 @@ const headerCellSx = {
 
 export default function RepairRequestListPage() {
     const navigate = useNavigate()
+    const queryClient = useQueryClient()
+    const { hasPermission } = useAuth()
+    const canPrint = hasPermission(PERMISSIONS.repairRequests.printClaim)
     const location = useLocation()
     const entity = location.state?.entity
     const [page, setPage] = useState(1)
     const [filtersOpen, setFiltersOpen] = useState(false)
     const [deleteTarget, setDeleteTarget] = useState(null)
+    const [agreementRequest, setAgreementRequest] = useState(null)
+    const [loadingAgreementId, setLoadingAgreementId] = useState(null)
+    const agreementLoading = useRef(false)
 
     const { data: customers = [] } = useGetCustomers()
     const { data: repairCompanies = [] } = useGetRepairCompanies()
@@ -204,11 +217,25 @@ export default function RepairRequestListPage() {
         setDeleteTarget(null)
     }
 
-    const handlePrintClaim = (event, request) => {
+    const handlePrintClaim = async (event, request) => {
         event.stopPropagation()
-        if (exportInProgress.current) return
+        if (!canPrint || !request.has_rebillable_items || exportInProgress.current || agreementLoading.current) return
 
-        console.log('Print claim:', request.id)
+        agreementLoading.current = true
+        setLoadingAgreementId(request.id)
+        try {
+            const detail = await queryClient.fetchQuery({
+                queryKey: repairRequestsKeys.detail(request.id),
+                queryFn: () => fetchRepairRequestDetail(request.id),
+                staleTime: 0,
+            })
+            if (!exportInProgress.current) setAgreementRequest(detail)
+        } catch (error) {
+            showSnackbar(firstError(error), 'error')
+        } finally {
+            agreementLoading.current = false
+            setLoadingAgreementId(null)
+        }
     }
     const startPeriod = formatFilteringDate(filters.dateFrom, false)
     const endPeriod = formatFilteringDate(filters.dateTo, true)
@@ -476,10 +503,17 @@ export default function RepairRequestListPage() {
                                             gap: 2,
                                         }}
                                     >
-                                        <PrintAction
-                                            disabled={isExporting || !request.has_rebillable_items}
-                                            onClick={(event) => handlePrintClaim(event, request)}
-                                        />
+                                        {canPrint && (
+                                            <PrintAction
+                                                title="Печать соглашения"
+                                                aria-label="Печать соглашения"
+                                                disabled={
+                                                isExporting || !request.has_rebillable_items || loadingAgreementId !== null
+                                            }
+                                                loading={loadingAgreementId === request.id}
+                                                onClick={(event) => handlePrintClaim(event, request)}
+                                            />
+                                        )}
 
                                         <DeleteAction
                                             disabled={isExporting}
@@ -511,6 +545,18 @@ export default function RepairRequestListPage() {
                     disabled={loadingRepairRequests || deleteRepairRequest.isPending || isExporting}
                 />
             </Box>
+
+            {canPrint && agreementRequest && (
+                <RepairAgreementPrintDialog
+                    key={agreementRequest.id}
+                    request={agreementRequest}
+                    onClose={() => setAgreementRequest(null)}
+                    onPrinted={() => {
+                        setAgreementRequest(null)
+                        showSnackbar('Соглашение сформировано.')
+                    }}
+                />
+            )}
 
             <ConfirmDialog
                 open={Boolean(deleteTarget)}
