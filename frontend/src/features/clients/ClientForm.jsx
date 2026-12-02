@@ -4,6 +4,8 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Alert, Box, CircularProgress, Paper, Stack, TextField, Typography } from '@mui/material'
 
 import AppBreadcrumbs from '../../components/AppBreadcrumbs.jsx'
+import LegalRequisitesFields from '../../components/LegalRequisitesFields.jsx'
+import { legalRequisitesFormValues } from '../../components/legalRequisites.js'
 import FormActions from '../../components/ui/FormActions.jsx'
 import { useFormLogic } from '../../hooks/useEntityForm.js'
 import { EMAIL_HINT } from '../../utils/email.js'
@@ -16,6 +18,7 @@ const emptyForm = {
     address: '',
     phone: '',
     email: '',
+    ...legalRequisitesFormValues(),
 }
 
 export default function ClientFormPage() {
@@ -65,6 +68,7 @@ export default function ClientFormPage() {
                 address: client.address ?? '',
                 phone: client.phone ?? '',
                 email: client.email ?? '',
+                ...legalRequisitesFormValues(client),
             })
             setPhoneError('')
             setEmailError('')
@@ -79,6 +83,15 @@ export default function ClientFormPage() {
 
     if (isEdit && loadingClient) return <CircularProgress />
 
+    const canSubmit = !isEdit || String(client?.id) === String(id)
+    const handleSubmit = (event) => {
+        if (canSubmit) {
+            void onSubmit(event)
+        } else {
+            event.preventDefault()
+        }
+    }
+
     return (
         <Box sx={{ p: 3, maxWidth: 700 }}>
             <AppBreadcrumbs dynamicLabels={{ id: client?.name }} />
@@ -92,7 +105,7 @@ export default function ClientFormPage() {
                         {error}
                     </Alert>
                 )}
-                <Box component="form" onSubmit={onSubmit}>
+                <Box component="form" onSubmit={handleSubmit}>
                     <Stack spacing={2}>
                         <TextField label="Наименование" value={form.name} onChange={onChange('name')} fullWidth />
                         <TextField
@@ -121,7 +134,9 @@ export default function ClientFormPage() {
                             fullWidth
                         />
 
-                        <FormActions saving={saving} onCancel={() => navigate(backPath)} />
+                        <LegalRequisitesFields form={form} onChange={onChange} />
+
+                        <FormActions saving={saving} submitDisabled={!canSubmit} onCancel={() => navigate(backPath)} />
                     </Stack>
                 </Box>
             </Paper>

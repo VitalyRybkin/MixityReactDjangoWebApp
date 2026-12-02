@@ -31,7 +31,9 @@ export default function ObjectDetailWithContactList({
     ownerId,
     fields,
     renderEditDialog,
+    canEditEntity = true,
     renderAside,
+    renderExtraDetails,
 }) {
     const navigate = useNavigate()
     const location = useLocation()
@@ -230,21 +232,23 @@ export default function ObjectDetailWithContactList({
                         </Typography>
 
                         <Stack direction="row" spacing={1}>
-                            <EditAction
-                                disabled={loading || !entity}
-                                onClick={(event) => {
-                                    if (renderEditDialog) {
-                                        event.currentTarget.blur()
-                                        setEntityEditOpen(true)
-                                        return
-                                    }
+                            {canEditEntity && (
+                                <EditAction
+                                    disabled={loading || !entity}
+                                    onClick={(event) => {
+                                        if (renderEditDialog) {
+                                            event.currentTarget.blur()
+                                            setEntityEditOpen(true)
+                                            return
+                                        }
 
-                                    navigate(editTo(id), {
-                                        state: { from: location.pathname },
-                                    })
-                                }}
-                                icon={<EditIcon fontSize="small" />}
-                            />
+                                        navigate(editTo(id), {
+                                            state: { from: location.pathname },
+                                        })
+                                    }}
+                                    icon={<EditIcon fontSize="small" />}
+                                />
+                            )}
 
                             {ownerType === 'carrier' && entity && (
                                 <EditAction
@@ -330,6 +334,11 @@ export default function ObjectDetailWithContactList({
                                 )}
                             </Box>
                         )}
+                        {!loading && entity && renderExtraDetails && (
+                            <Box sx={{ mt: 2 }}>
+                                {renderExtraDetails(entity)}
+                            </Box>
+                        )}
                     </CardContent>
                 </Card>
 
@@ -346,16 +355,17 @@ export default function ObjectDetailWithContactList({
                 )}
             </Stack>
 
-            {renderEditDialog?.({
-                open: entityEditOpen,
-                entity,
-                onClose: () => setEntityEditOpen(false),
-                onSaved: async () => {
-                    await entityQuery.refetch()
-                    setEntityEditOpen(false)
-                    showSnackbar('Изменения сохранены', 'success')
-                },
-            })}
+            {canEditEntity &&
+                renderEditDialog?.({
+                    open: entityEditOpen,
+                    entity,
+                    onClose: () => setEntityEditOpen(false),
+                    onSaved: async () => {
+                        await entityQuery.refetch()
+                        setEntityEditOpen(false)
+                        showSnackbar('Изменения сохранены', 'success')
+                    },
+                })}
 
             <ContactCreateUpdate
                 open={dialog.open}

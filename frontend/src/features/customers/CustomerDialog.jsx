@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField } from '@mui/material'
 
+import LegalRequisitesFields from '../../components/LegalRequisitesFields.jsx'
+import { legalRequisitesFormValues } from '../../components/legalRequisites.js'
 import { firstError } from '../../utils/apiError.js'
 import { EMAIL_HINT, normalizeEmailInput, validateEmailValue } from '../../utils/email.js'
 import { normalizePhoneInput, validatePhoneValue } from '../../utils/phone.js'
@@ -14,6 +16,7 @@ const emptyForm = {
     address: '',
     phone: '',
     email: '',
+    ...legalRequisitesFormValues(),
 }
 
 export default function CustomerDialog({ open, mode = 'create', initialData = null, onClose, onSaved }) {
@@ -44,6 +47,7 @@ export default function CustomerDialog({ open, mode = 'create', initialData = nu
                 address: initialData.address ?? '',
                 phone: initialData.phone ?? '',
                 email: initialData.email ?? '',
+                ...legalRequisitesFormValues(initialData),
             })
 
             return
@@ -177,6 +181,7 @@ export default function CustomerDialog({ open, mode = 'create', initialData = nu
                             },
                         }}
                     />
+                    <LegalRequisitesFields form={form} onChange={onChange} />
                 </Stack>
             </DialogContent>
 
