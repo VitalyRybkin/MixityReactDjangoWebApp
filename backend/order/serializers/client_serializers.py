@@ -1,6 +1,7 @@
 from phonenumber_field.serializerfields import PhoneNumberField
 from rest_framework import serializers
 
+from core.models.legal_requisites_mixin import LEGAL_REQUISITES_FIELDS
 from order.models import Client
 
 
@@ -34,3 +35,8 @@ class ClientSerializer(serializers.ModelSerializer):
     class Meta:
         model = Client
         fields = ["id", "name", "organization", "address", "phone", "email", "isActive"]
+
+
+class ClientRequisitesSerializer(ClientSerializer):
+    class Meta(ClientSerializer.Meta):
+        fields = [*ClientSerializer.Meta.fields, *LEGAL_REQUISITES_FIELDS]

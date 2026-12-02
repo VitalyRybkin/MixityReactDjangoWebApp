@@ -5,6 +5,7 @@ from rest_framework import serializers
 
 from catalog.api.serializers.product_serializers import ProductSerializer
 from catalog.models import SalesPriceHistory
+from core.models.legal_requisites_mixin import LEGAL_REQUISITES_FIELDS
 from core.validators.validators import validate_ru_phone
 from order.models import ConstructionObject, Customer
 from order.models.rental_contract import RentalContract, rental_contract_is_used
@@ -77,6 +78,11 @@ class CustomerSerializer(BaseCustomerSerializer):
         Validate phone number format and length.
         """
         return validate_ru_phone(value)
+
+
+class CustomerRequisitesSerializer(CustomerSerializer):
+    class Meta(CustomerSerializer.Meta):
+        fields = [*CustomerSerializer.Meta.fields, *LEGAL_REQUISITES_FIELDS]
 
 
 class BaseCustomerObjectsSerializer(serializers.ModelSerializer):

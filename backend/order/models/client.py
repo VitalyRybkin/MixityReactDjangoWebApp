@@ -2,9 +2,10 @@ from django.db import models
 
 from core.models.active_mixin import ActiveMixin
 from core.models.contact_info_mixin import ContactDetailsMixin
+from core.models.legal_requisites_mixin import LegalRequisitesMixin
 
 
-class Client(ContactDetailsMixin, ActiveMixin):
+class Client(ContactDetailsMixin, ActiveMixin, LegalRequisitesMixin):
     name = models.CharField(max_length=100, unique=True)
 
     class Meta:

@@ -28,6 +28,7 @@ from order.serializers.customer_serializers import (
     CustomerObjectsSerializer,
     CustomerPriceSerializer,
     CustomerRentalContractSerializer,
+    CustomerRequisitesSerializer,
     CustomerSerializer,
 )
 
@@ -50,7 +51,13 @@ class CustomerListCreateAPIView(BaseListCreateAPIView, BaseCustomerGenericAPIVie
     resource_name = "Customer"
     schema_tags = ["Customer"]
     read_serializer_class = CustomerSerializer
-    write_serializer_class = CustomerSerializer
+    write_serializer_class = CustomerRequisitesSerializer
+    create_response_serializer_class = CustomerRequisitesSerializer
+
+    def get_serializer_class(self) -> type[CustomerSerializer]:
+        if self.request.method == "POST":
+            return self.write_serializer_class
+        return self.read_serializer_class
 
 
 class CustomerRetrieveUpdateDestroyAPIView(
@@ -64,8 +71,14 @@ class CustomerRetrieveUpdateDestroyAPIView(
 
     resource_name = "Customer"
     schema_tags = ["Customer"]
-    read_serializer_class = CustomerSerializer
-    write_serializer_class = CustomerSerializer
+    read_serializer_class = CustomerRequisitesSerializer
+    write_serializer_class = CustomerRequisitesSerializer
+    delete_response_serializer_class = CustomerSerializer
+
+    def get_serializer_class(self) -> type[CustomerSerializer]:
+        if self.request.method == "DELETE":
+            return self.delete_response_serializer_class
+        return self.read_serializer_class
 
 
 class CustomerContactListAPIView(BaseListAPIView):

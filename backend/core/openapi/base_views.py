@@ -9,6 +9,7 @@ from core.openapi.schema_factories import list_create_schema, retrieve_update_de
 
 
 class BaseListCreateAPIView(generics.ListCreateAPIView):
+    create_response_serializer_class: ClassVar[Type[serializers.BaseSerializer] | None] = None
 
     resource_name: ClassVar[str] = ""
     schema_tags: ClassVar[list[str]] = []
@@ -34,6 +35,7 @@ class BaseListCreateAPIView(generics.ListCreateAPIView):
             parameters=cls.query_parameters,
             errors_read=cls.schema_read_errors,
             errors_write=cls.schema_write_errors,
+            create_response_serializer=cls.create_response_serializer_class,
         )(cls)
         return super(BaseListCreateAPIView, decorated).as_view(**kwargs)
 
@@ -59,6 +61,7 @@ class BaseRetrieveUpdateDestroyAPIView(generics.RetrieveUpdateDestroyAPIView):
     schema_write_errors: ClassVar[dict[int, Any]] = errors.ERRORS_DETAIL_WRITE
     schema_include_put: ClassVar[bool] = False
     schema_hard_delete: ClassVar[bool] = False
+    delete_response_serializer_class: ClassVar[Type[serializers.BaseSerializer] | None] = None
 
     read_serializer_class: ClassVar[Type[serializers.BaseSerializer]] = serializers.Serializer
     write_serializer_class: ClassVar[Type[serializers.BaseSerializer]] = serializers.Serializer
@@ -74,6 +77,7 @@ class BaseRetrieveUpdateDestroyAPIView(generics.RetrieveUpdateDestroyAPIView):
             errors_detail_write=cls.schema_write_errors,
             include_put=cls.schema_include_put,
             hard_delete=cls.schema_hard_delete,
+            delete_response_serializer=cls.delete_response_serializer_class,
         )(cls)
 
         return super(BaseRetrieveUpdateDestroyAPIView, decorated).as_view(**kwargs)

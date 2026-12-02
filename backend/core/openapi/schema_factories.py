@@ -22,6 +22,7 @@ def list_create_schema(
     create_summary: Optional[str] = None,
     list_description: Optional[str] = None,
     create_description: Optional[str] = None,
+    create_response_serializer: Any = None,
 ) -> Any:
     """
     Generates a schema for listing and creating resources. The schema supports both
@@ -71,7 +72,7 @@ def list_create_schema(
             summary=create_summary,
             tags=tags,
             request=write_serializer,
-            responses={201: read_serializer, **errors_write},
+            responses={201: create_response_serializer or read_serializer, **errors_write},
             description=create_description,
         ),
     )
@@ -95,6 +96,7 @@ def retrieve_update_destroy_schema(
     delete_description: Optional[str] = None,
     include_put: bool = False,
     hard_delete: bool = False,
+    delete_response_serializer: Any = None,
 ) -> Any:
     """
     Generates an extended schema configuration for handling retrieve, update, and delete
@@ -134,7 +136,9 @@ def retrieve_update_destroy_schema(
 
     read_response = OpenApiResponse(response=read_serializer)
     delete_response: dict[int, OpenApiResponse | None] = (
-        {204: None} if hard_delete else {200: read_response}
+        {204: None}
+        if hard_delete
+        else {200: OpenApiResponse(response=delete_response_serializer or read_serializer)}
     )
 
     get_operation_id = get_operation_id or f"get{resource}"
