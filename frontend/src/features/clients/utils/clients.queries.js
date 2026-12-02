@@ -48,11 +48,12 @@ export const deleteClient = async (id) => {
 
 // --- HOOKS ---
 
-export function useGetClients() {
+export function useGetClients(options = {}) {
     return useQuery({
         queryKey: clientKeys.list(),
         queryFn: fetchClients,
         staleTime: REFERENCE_STALE_TIME,
+        ...options,
     })
 }
 

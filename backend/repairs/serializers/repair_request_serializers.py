@@ -2,9 +2,10 @@ from django.db import transaction
 from rest_framework import serializers
 
 from order.models import ConstructionObject
+from order.models.rental_contract import RentalContract
 from order.serializers.customer_serializers import BaseCustomerObjectsSerializer
 from repairs.models import RepairCompany
-from repairs.models.repair_request_models import (
+from repairs.models.repair_request import (
     RepairRequest,
 )
 from repairs.serializers.repair_file_serializers import (
@@ -15,7 +16,17 @@ from repairs.serializers.repair_specification_serializer import (
     RepairSpecificationReadSerializer,
     RepairSpecificationWriteSerializer,
 )
+from repairs.services.repair_request_context import (
+    is_maintenance,
+    repair_context_errors,
+)
 from repairs.services.specification_items import sync_specification_items
+
+AGREEMENT_METADATA_FIELDS = (
+    "agreement_number",
+    "agreement_date",
+    "agreement_claimant",
+)
 
 
 class RepairConstructionObjectSerializer(BaseCustomerObjectsSerializer):
@@ -41,7 +52,15 @@ class RepairRequestSerializer(serializers.ModelSerializer):
     Serializer for RepairRequest.
     """
 
-    construction_object = RepairConstructionObjectSerializer()
+    construction_object = RepairConstructionObjectSerializer(read_only=True)
+    rental_contract_number = serializers.CharField(
+        source="rental_contract.contract_number",
+        read_only=True,
+    )
+    rental_contract_date = serializers.DateField(
+        source="rental_contract.contract_date",
+        read_only=True,
+    )
 
     class Meta:
         model = RepairRequest
@@ -54,6 +73,10 @@ class RepairRequestSerializer(serializers.ModelSerializer):
             "location",
             "status",
             "construction_object",
+            "rental_contract",
+            "rental_contract_number",
+            "rental_contract_date",
+            "is_after_return",
         ]
 
 
@@ -78,6 +101,11 @@ class RepairRequestReadSerializer(RepairRequestSerializer):
     request_files = RepairRequestFileReadSerializer(many=True, read_only=True)
     closing_files = RepairClosingFileReadSerializer(many=True, read_only=True)
     specifications = RepairSpecificationReadSerializer(many=True, read_only=True)
+    agreement_claimant_name = serializers.CharField(
+        source="agreement_claimant.name",
+        read_only=True,
+        allow_null=True,
+    )
 
     class Meta(RepairRequestSerializer.Meta):
         fields = RepairRequestSerializer.Meta.fields + [
@@ -87,7 +115,10 @@ class RepairRequestReadSerializer(RepairRequestSerializer):
             "request_files",
             "closing_files",
             "specifications",
+            *AGREEMENT_METADATA_FIELDS,
+            "agreement_claimant_name",
         ]
+        read_only_fields = AGREEMENT_METADATA_FIELDS
 
 
 class RepairRequestWriteSerializer(serializers.ModelSerializer):
@@ -103,8 +134,19 @@ class RepairRequestWriteSerializer(serializers.ModelSerializer):
     )
     construction_object = serializers.PrimaryKeyRelatedField(
         queryset=ConstructionObject.objects.active(),
+        required=False,
+        allow_null=True,
         error_messages={
             "does_not_exist": "Выбранный объект не существует.",
+        },
+    )
+    # An old (inactive) contract remains valid for its historical rental.
+    rental_contract = serializers.PrimaryKeyRelatedField(
+        queryset=RentalContract.objects.all(),
+        required=False,
+        allow_null=True,
+        error_messages={
+            "does_not_exist": "Выбранный договор аренды не существует.",
         },
     )
     specifications = RepairSpecificationWriteSerializer(
@@ -126,15 +168,85 @@ class RepairRequestWriteSerializer(serializers.ModelSerializer):
             "status",
             "repair_company",
             "construction_object",
+            "rental_contract",
+            "is_after_return",
             "description",
             "inspection_description",
             "closing_description",
             "specifications",
+            *AGREEMENT_METADATA_FIELDS,
         ]
         read_only_fields = [
             "id",
             "created_by",
+            *AGREEMENT_METADATA_FIELDS,
         ]
+
+    def validate(self, attrs: dict) -> dict:
+        """Validate all three repair contexts, including partial updates."""
+        attrs = super().validate(attrs)
+        instance = self.instance
+        construction_object = attrs.get(
+            "construction_object",
+            instance.construction_object if instance is not None else None,
+        )
+        rental_contract = attrs.get(
+            "rental_contract",
+            instance.rental_contract if instance is not None else None,
+        )
+        location = attrs.get(
+            "location",
+            instance.location if instance is not None else RepairRequest.Location.SITE,
+        )
+        is_after_return = attrs.get(
+            "is_after_return",
+            instance.is_after_return if instance is not None else False,
+        )
+        construction_object_id = (
+            construction_object.pk if construction_object is not None else None
+        )
+        rental_contract_id = rental_contract.pk if rental_contract is not None else None
+
+        errors = repair_context_errors(
+            existing=instance,
+            location=location,
+            is_after_return=is_after_return,
+            construction_object_id=construction_object_id,
+            rental_contract_id=rental_contract_id,
+            construction_customer_id=(
+                construction_object.customer_id
+                if construction_object is not None
+                else None
+            ),
+            contract_customer_id=(
+                rental_contract.customer_id if rental_contract is not None else None
+            ),
+        )
+
+        if is_maintenance(
+            location=location,
+            is_after_return=is_after_return,
+            construction_object_id=construction_object_id,
+            rental_contract_id=rental_contract_id,
+        ):
+            specifications_data = attrs.get("specifications")
+            if specifications_data is not None:
+                has_rebillable_items = any(
+                    item.get("is_rebillable", False) for item in specifications_data
+                )
+            else:
+                has_rebillable_items = bool(
+                    instance is not None
+                    and instance.specifications.filter(is_rebillable=True).exists()
+                )
+            if has_rebillable_items:
+                errors["specifications"] = (
+                    "Для регламентного ремонта отключите перевыставление расходов."
+                )
+
+        if errors:
+            raise serializers.ValidationError(errors)
+        return attrs
 
     @transaction.atomic
     def create(self, validated_data: dict) -> RepairRequest:
@@ -168,7 +280,8 @@ class RepairRequestWriteSerializer(serializers.ModelSerializer):
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
 
-        instance.save()
+        # A concurrent agreement write may have happened since the instance was read.
+        instance.save(update_fields=[*validated_data, "updated_at"])
 
         if specifications_data is not None:
             sync_specification_items(
@@ -176,6 +289,7 @@ class RepairRequestWriteSerializer(serializers.ModelSerializer):
                 specifications_data,
             )
 
+        instance.refresh_from_db(fields=AGREEMENT_METADATA_FIELDS)
         return instance
 
     @transaction.atomic
@@ -190,6 +304,8 @@ class RepairRequestExportReadSerializer(serializers.ModelSerializer):
     customer = serializers.CharField(
         source="construction_object.customer.name",
         read_only=True,
+        allow_null=True,
+        default=None,
     )
     repair_company = serializers.CharField(
         source="repair_company.name",
@@ -198,9 +314,21 @@ class RepairRequestExportReadSerializer(serializers.ModelSerializer):
     construction_object = serializers.CharField(
         source="construction_object.name",
         read_only=True,
+        allow_null=True,
+        default=None,
     )
     construction_object_address = serializers.CharField(
         source="construction_object.address",
+        read_only=True,
+        allow_null=True,
+        default=None,
+    )
+    rental_contract_number = serializers.CharField(
+        source="rental_contract.contract_number",
+        read_only=True,
+    )
+    rental_contract_date = serializers.DateField(
+        source="rental_contract.contract_date",
         read_only=True,
     )
     request_sum = serializers.DecimalField(
@@ -225,4 +353,7 @@ class RepairRequestExportReadSerializer(serializers.ModelSerializer):
             "description",
             "inspection_description",
             "closing_description",
+            "rental_contract_number",
+            "rental_contract_date",
+            "is_after_return",
         ]

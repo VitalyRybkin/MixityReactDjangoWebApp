@@ -2,6 +2,7 @@ from django.urls import NoReverseMatch, reverse
 
 
 def build_docs_index_sections() -> list[dict[str, str]]:
+    """Resolve configured documentation links and omit sections with no registered route."""
     sections = {
         "Authentication": "swagger-auth",
         "Catalog Documentation": "swagger-catalog",
@@ -13,6 +14,7 @@ def build_docs_index_sections() -> list[dict[str, str]]:
         "Customer Documentation": "swagger-customer",
         "Order Documentation": "swagger-order",
         "Repair Documentation": "swagger-repair",
+        "Additional Services Documentation": "swagger-additional-services",
         "Full API Schema (JSON)": "schema-json",
     }
 

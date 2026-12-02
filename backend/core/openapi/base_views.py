@@ -3,12 +3,13 @@ from typing import ClassVar, Any, Type, Sequence
 from drf_spectacular.utils import OpenApiParameter
 from rest_framework import generics, serializers
 
-from core.openapi import ERRORS_DETAIL
+from core.openapi import ERRORS_DETAIL, errors
 from core.openapi.schema_factories import list_create_schema, retrieve_update_destroy_schema, resources_schema, \
     update_patch_schema, create_schema, list_schema
 
 
 class BaseListCreateAPIView(generics.ListCreateAPIView):
+    create_response_serializer_class: ClassVar[Type[serializers.BaseSerializer] | None] = None
 
     resource_name: ClassVar[str] = ""
     schema_tags: ClassVar[list[str]] = []
@@ -16,6 +17,8 @@ class BaseListCreateAPIView(generics.ListCreateAPIView):
     write_serializer: Any
     errors_read: dict[int, Any]
     errors_write: dict[int, Any]
+    schema_read_errors: ClassVar[dict[int, Any]] = errors.ERRORS_READ
+    schema_write_errors: ClassVar[dict[int, Any]] = errors.ERRORS_WRITE
     query_parameters: ClassVar[list[OpenApiParameter]] = []
 
 
@@ -30,6 +33,9 @@ class BaseListCreateAPIView(generics.ListCreateAPIView):
             read_serializer=cls.read_serializer_class,
             write_serializer=cls.write_serializer_class,
             parameters=cls.query_parameters,
+            errors_read=cls.schema_read_errors,
+            errors_write=cls.schema_write_errors,
+            create_response_serializer=cls.create_response_serializer_class,
         )(cls)
         return super(BaseListCreateAPIView, decorated).as_view(**kwargs)
 
@@ -51,6 +57,11 @@ class BaseRetrieveUpdateDestroyAPIView(generics.RetrieveUpdateDestroyAPIView):
     """
     resource_name: ClassVar[str] = ""
     schema_tags: ClassVar[list[str]] = []
+    schema_read_errors: ClassVar[dict[int, Any]] = ERRORS_DETAIL
+    schema_write_errors: ClassVar[dict[int, Any]] = errors.ERRORS_DETAIL_WRITE
+    schema_include_put: ClassVar[bool] = False
+    schema_hard_delete: ClassVar[bool] = False
+    delete_response_serializer_class: ClassVar[Type[serializers.BaseSerializer] | None] = None
 
     read_serializer_class: ClassVar[Type[serializers.BaseSerializer]] = serializers.Serializer
     write_serializer_class: ClassVar[Type[serializers.BaseSerializer]] = serializers.Serializer
@@ -62,6 +73,11 @@ class BaseRetrieveUpdateDestroyAPIView(generics.RetrieveUpdateDestroyAPIView):
             tags=cls.schema_tags,
             read_serializer=cls.read_serializer_class,
             request_serializer=cls.write_serializer_class,
+            errors_detail=cls.schema_read_errors,
+            errors_detail_write=cls.schema_write_errors,
+            include_put=cls.schema_include_put,
+            hard_delete=cls.schema_hard_delete,
+            delete_response_serializer=cls.delete_response_serializer_class,
         )(cls)
 
         return super(BaseRetrieveUpdateDestroyAPIView, decorated).as_view(**kwargs)
@@ -144,8 +160,8 @@ class BaseCreateAPIView(generics.CreateAPIView):
     Attributes:
         resource_name (str): The name of the API resource. Defaults to an empty string.
         schema_tags (list[str]): A list of tags used for API schema generation.
-        read_serializer_class (Type[serializers.BaseSerializer]): The serializer class
-            used for reading API responses. Defaults to `serializers.Serializer`.
+        write_serializer_class (Type[serializers.BaseSerializer]): The serializer class
+            used for writing API requests. Defaults to `serializers.Serializer`.
 
     Methods:
         as_view(**kwargs): Overrides the default as_view method to inject schema creation
@@ -154,14 +170,17 @@ class BaseCreateAPIView(generics.CreateAPIView):
     resource_name: ClassVar[str] = ""
     schema_tags: ClassVar[list[str]] = []
 
-    read_serializer_class: ClassVar[Type[serializers.BaseSerializer]] = serializers.Serializer
+    write_serializer_class: ClassVar[Type[serializers.BaseSerializer]] = serializers.Serializer
+    response_serializer_class: ClassVar[Type[serializers.BaseSerializer] | None] = None
 
     @classmethod
     def as_view(cls, **kwargs: Any) -> Any:
         decorated = create_schema(
             resource=cls.resource_name,
             tags=cls.schema_tags,
-            read_serializer=cls.read_serializer_class,
+            write_serializer=cls.write_serializer_class,
+            response_serializer=cls.response_serializer_class,
+            errors_write =errors.ERRORS_WRITE
         )(cls)
 
         return super(BaseCreateAPIView, decorated).as_view(**kwargs)
@@ -170,6 +189,7 @@ class BaseCreateAPIView(generics.CreateAPIView):
 class BaseListAPIView(generics.ListAPIView):
     resource_name: ClassVar[str] = ""
     schema_tags: ClassVar[list[str]] = []
+    schema_read_errors: ClassVar[dict[int, Any]] = ERRORS_DETAIL
     schema_parameters: ClassVar[Sequence[OpenApiParameter]] = ()
 
     read_serializer_class: ClassVar[Type[serializers.BaseSerializer]] = serializers.Serializer
@@ -180,8 +200,32 @@ class BaseListAPIView(generics.ListAPIView):
             resource=cls.resource_name,
             tags=cls.schema_tags,
             read_serializer=cls.read_serializer_class,
-            errors_read=ERRORS_DETAIL,
+            errors_read=cls.schema_read_errors,
             parameters=list(cls.schema_parameters),
         )(cls)
 
         return super(BaseListAPIView, decorated).as_view(**kwargs)
+
+class BaseRetrieveAPIView(generics.RetrieveAPIView):
+    resource_name: ClassVar[str] = ""
+    schema_tags: ClassVar[list[str]] = []
+    schema_read_errors: ClassVar[dict[int, Any]] = ERRORS_DETAIL
+    schema_summary: ClassVar[str | None] = None
+    schema_description: ClassVar[str | None] = None
+    schema_parameters: ClassVar[Sequence[OpenApiParameter]] = ()
+
+    read_serializer_class: ClassVar[Type[serializers.BaseSerializer]] = serializers.Serializer
+
+    @classmethod
+    def as_view(cls, **kwargs: Any) -> Any:
+        decorated = list_schema(
+            resource=cls.resource_name,
+            tags=cls.schema_tags,
+            read_serializer=cls.read_serializer_class,
+            errors_read=cls.schema_read_errors,
+            get_summary=cls.schema_summary,
+            get_description=cls.schema_description,
+            parameters=list(cls.schema_parameters),
+        )(cls)
+
+        return super(BaseRetrieveAPIView, decorated).as_view(**kwargs)

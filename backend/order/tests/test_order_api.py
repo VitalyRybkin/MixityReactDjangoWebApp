@@ -1,4 +1,5 @@
 from datetime import date
+from decimal import Decimal
 from typing import Any
 
 from django.contrib.auth import get_user_model
@@ -6,7 +7,9 @@ from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework import status
 
-from catalog.tests.api.factories import ProductFactory
+from catalog.models import AppUnit, Product, ProductUnit
+from catalog.tests.api.factories import ProductFactory, QualityPassportFactory
+from catalog.utils.unit_choices import TitleChoices
 from contacts.factories import ContactFactory
 from core.tests.base_test_case import BaseAPIMixin
 from logistic.tests.factories import CarrierFactory, DriverFactory, TruckFactory
@@ -33,6 +36,40 @@ class TestOrderAPIList(BaseAPIMixin):
     factory = OrderFactory
     model = Order
 
+    @staticmethod
+    def create_passports_for_products(
+        products_data: list[dict],
+    ) -> None:
+        product_ids = {item["product"] for item in products_data}
+
+        for product_id in product_ids:
+            product = Product.objects.get(pk=product_id)
+
+            is_piece = product.is_piece_based
+
+            unit_title = TitleChoices.PIECE if is_piece else TitleChoices.TON
+
+            unit, _ = AppUnit.objects.get_or_create(
+                title=unit_title,
+                defaults={
+                    "is_weight_based": not is_piece,
+                    "to_kg_factor": 1 if is_piece else 1000,
+                },
+            )
+
+            ProductUnit.objects.update_or_create(
+                product=product,
+                defaults={
+                    "unit": unit,
+                    "value": 25 if is_piece else 1,
+                },
+            )
+
+            QualityPassportFactory.create(
+                product=product,
+                quantity=Decimal("300.000"),
+            )
+
     def test_create_order_with_minimal_payload(self) -> None:
         """Test creating an order with minimal payload."""
         self._create_logic(self.payload_generator()[0])
@@ -41,6 +78,7 @@ class TestOrderAPIList(BaseAPIMixin):
         """Test creating an order with valid data."""
 
         payload, temp_order = self.payload_generator()
+
         delivery_data = OrderDeliveryDataFactory.create(order=temp_order)
         delivery = {
             "order": delivery_data.order.id,
@@ -59,6 +97,8 @@ class TestOrderAPIList(BaseAPIMixin):
             }
             for item in products
         ]
+
+        self.create_passports_for_products(payload["products"])
 
         self._create_logic(payload)
 
@@ -95,6 +135,7 @@ class TestOrderAPIList(BaseAPIMixin):
         )
 
         payload, temp_order = self.payload_generator()
+
         delivery_data = OrderDeliveryDataFactory.create(order=temp_order)
         delivery = {"order": delivery_data.order.id}
         payload["delivery"] = delivery
@@ -123,9 +164,15 @@ class TestOrderAPIList(BaseAPIMixin):
                 "price_at_purchase": str(product_2.price_at_purchase),
             },
         ]
+
+        self.create_passports_for_products(payload["products"])
+
         self._create_logic(payload)
 
     def test_create_with_inactive_customer_object_returns_400(self) -> None:
+        self._logger_header(
+            "ORDER API: " "CREATE WITH INACTIVE CUSTOMER OBJECT RETURNS 400"
+        )
         payload, temp = self.payload_generator()
 
         self._assert_create_with_inactive_related_returns_400(
@@ -162,10 +209,9 @@ class TestOrderAPIList(BaseAPIMixin):
             status.HTTP_400_BAD_REQUEST,
             response.data,
         )
-        print(
-            f"{self.INDENT}{self.COLOR['OK']}"
-            "✓ Customer object from another customer rejected | 400"
-            f"{self.COLOR['END']}"
+        self._logger_success(
+            "Customer object from another customer rejected",
+            "HTTP 400",
         )
 
     def test_create_with_invalid_contact_returns_400(self) -> None:
@@ -194,11 +240,7 @@ class TestOrderAPIList(BaseAPIMixin):
                     status.HTTP_400_BAD_REQUEST,
                     response.data,
                 )
-        print(
-            f"{self.INDENT}{self.COLOR['OK']}"
-            "✓ Unrelated contacts rejected | all cases returned 400"
-            f"{self.COLOR['END']}"
-        )
+        self._logger_success("Unrelated contacts rejected", "all cases returned 400")
 
     def test_create_with_customer_contact_returns_201(self) -> None:
         """Tests that creating an order with a customer contact returns a 201 status code."""
@@ -224,11 +266,7 @@ class TestOrderAPIList(BaseAPIMixin):
             response.data,
         )
 
-        print(
-            f"{self.INDENT}{self.COLOR['OK']}"
-            "✓ Customer contact accepted | 201"
-            f"{self.COLOR['END']}"
-        )
+        self._logger_success("Customer contact accepted", "HTTP 201")
 
     def test_create_with_delivery_from_another_carrier_returns_400(self) -> None:
         """Tests that creating an order with a delivery from another carrier returns a 400 status code."""
@@ -267,10 +305,9 @@ class TestOrderAPIList(BaseAPIMixin):
                     status.HTTP_400_BAD_REQUEST,
                     response.data,
                 )
-        print(
-            f"{self.INDENT}{self.COLOR['OK']}"
-            "✓ Driver/truck from another carrier rejected | all cases returned 400"
-            f"{self.COLOR['END']}"
+        self._logger_success(
+            "Driver/truck from another carrier rejected",
+            "all cases returned 400",
         )
 
     def test_create_with_valid_delivery_returns_201(self) -> None:
@@ -300,11 +337,7 @@ class TestOrderAPIList(BaseAPIMixin):
             response.data,
         )
 
-        print(
-            f"{self.INDENT}{self.COLOR['OK']}"
-            "✓ Carrier + driver + truck accepted | 201"
-            f"{self.COLOR['END']}"
-        )
+        self._logger_success("Carrier + driver + truck accepted", "HTTP 201")
 
     def test_create_with_inactive_delivery_carrier_returns_400(self) -> None:
         """Tests that creating an order with an inactive delivery carrier returns a 400 status code."""
@@ -329,11 +362,7 @@ class TestOrderAPIList(BaseAPIMixin):
             response.data,
         )
 
-        print(
-            f"{self.INDENT}{self.COLOR['OK']}"
-            "✓ Inactive carrier rejected | 400"
-            f"{self.COLOR['END']}"
-        )
+        self._logger_success("Inactive carrier rejected", "HTTP 400")
 
     def test_create_with_order_date(self) -> None:
         self._logger_header("CREATE ORDER WITH CUSTOM ORDER DATE")
@@ -360,11 +389,7 @@ class TestOrderAPIList(BaseAPIMixin):
             date(2026, 9, 20),
         )
 
-        print(
-            f"{self.INDENT}{self.COLOR['OK']}"
-            "✓ Order created with custom order date | 2026-09-20"
-            f"{self.COLOR['END']}"
-        )
+        self._logger_success("Order created with custom order date", "2026-09-20")
 
     def payload_generator(self) -> tuple[dict[str, list[Any] | Any], Any]:
         """Generates a payload for order creation tests."""
@@ -437,11 +462,7 @@ class TestOrderRetrieveUpdateDestroy(BaseAPIMixin):
             status.HTTP_400_BAD_REQUEST,
             response.data,
         )
-        print(
-            f"{self.INDENT}{self.COLOR['OK']}"
-            "✓ Object from previous customer rejected | 400"
-            f"{self.COLOR['END']}"
-        )
+        self._logger_success("Object from previous customer rejected", "HTTP 400")
 
     def test_patch_client_rejects_existing_contact_from_old_client(self) -> None:
         """
@@ -467,11 +488,7 @@ class TestOrderRetrieveUpdateDestroy(BaseAPIMixin):
             status.HTTP_400_BAD_REQUEST,
             response.data,
         )
-        print(
-            f"{self.INDENT}{self.COLOR['OK']}"
-            "✓ Contact from old client rejected | 400"
-            f"{self.COLOR['END']}"
-        )
+        self._logger_success("Contact from old client rejected", "HTTP 400")
 
     def test_patch_carrier_rejects_existing_driver_and_truck_from_old_carrier(
         self,
@@ -509,10 +526,9 @@ class TestOrderRetrieveUpdateDestroy(BaseAPIMixin):
             status.HTTP_400_BAD_REQUEST,
             response.data,
         )
-        print(
-            f"{self.INDENT}{self.COLOR['OK']}"
-            "✓ Existing driver and truck from old carrier rejected | 400"
-            f"{self.COLOR['END']}"
+        self._logger_success(
+            "Existing driver and truck from old carrier rejected",
+            "HTTP 400",
         )
 
     def test_patch_cannot_change_order_user(self) -> None:
@@ -551,11 +567,7 @@ class TestOrderRetrieveUpdateDestroy(BaseAPIMixin):
             original_user.pk,
         )
 
-        print(
-            f"{self.INDENT}{self.COLOR['OK']}"
-            "✓ Order user protected | attempted change ignored"
-            f"{self.COLOR['END']}"
-        )
+        self._logger_success("Order user protected", "attempted change ignored")
 
     def test_patch_cannot_upload_upd_pdf_through_order_endpoint(self) -> None:
         """
@@ -584,10 +596,9 @@ class TestOrderRetrieveUpdateDestroy(BaseAPIMixin):
 
         self.assertFalse(self.obj.upd_pdf)
 
-        print(
-            f"{self.INDENT}{self.COLOR['OK']}"
-            "✓ UPD PDF protected | upload through Order endpoint ignored"
-            f"{self.COLOR['END']}"
+        self._logger_success(
+            "UPD PDF protected",
+            "upload through Order endpoint ignored",
         )
 
     def test_patch_order_date(self) -> None:
@@ -615,8 +626,4 @@ class TestOrderRetrieveUpdateDestroy(BaseAPIMixin):
             date(2026, 9, 15),
         )
 
-        print(
-            f"{self.INDENT}{self.COLOR['OK']}"
-            "✓ Order date updated successfully | 2026-09-15"
-            f"{self.COLOR['END']}"
-        )
+        self._logger_success("Order date updated successfully", "2026-09-15")

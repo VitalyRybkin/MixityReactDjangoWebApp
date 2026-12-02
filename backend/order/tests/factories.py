@@ -2,6 +2,7 @@ from datetime import date, timedelta
 
 import factory.fuzzy
 
+from catalog.models import QualityPassport
 from order.models import (
     Client,
     ConstructionObject,
@@ -9,6 +10,7 @@ from order.models import (
     Order,
     OrderDelivery,
     OrderItem,
+    RentalContract,
 )
 from stock.tests.factories import WarehouseFactory
 
@@ -86,3 +88,29 @@ class OrderItemFactory(factory.django.DjangoModelFactory):
 class OrderDeliveryDataFactory(factory.django.DjangoModelFactory):
     class Meta:
         model = OrderDelivery
+
+
+class QualityPassportDataFactory(factory.django.DjangoModelFactory):
+    class Meta:
+        model = QualityPassport
+
+    product = factory.SubFactory("catalog.tests.api.factories.ProductFactory")
+    number = factory.Sequence(lambda n: 200_000 + n)
+    issue_date = factory.fuzzy.FuzzyDate(start_date=date.today(), end_date=date.today())
+    batch_number = factory.Sequence(lambda n: 200_000 + n)
+    production_date = factory.fuzzy.FuzzyDate(
+        start_date=date.today(),
+    )
+    quantity = factory.fuzzy.FuzzyDecimal(low=1, high=100, precision=3)
+
+
+class RentalContractFactory(factory.django.DjangoModelFactory):
+    class Meta:
+        model = RentalContract
+
+    customer = factory.SubFactory(CustomerFactory)
+    contract_date = factory.fuzzy.FuzzyDate(
+        start_date=date.today(), end_date=date.today()
+    )
+    contract_number = factory.Sequence(lambda n: 200_000 + n)
+    is_active = True

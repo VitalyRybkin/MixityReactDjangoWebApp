@@ -1,0 +1,810 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+from decimal import Decimal
+from io import BytesIO
+from threading import Barrier
+from unittest import skipUnless
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
+from django.db import connection, connections
+from django.test import SimpleTestCase
+from django.urls import reverse
+from django.utils.http import content_disposition_header
+from drf_spectacular.generators import SchemaGenerator
+from pypdf import PdfReader
+from rest_framework.test import APIClient, APITestCase, APITransactionTestCase
+
+from core.tests.utils import TestLoggerMixin
+from order.models import Client
+from order.tests.factories import (
+    ClientFactory,
+    ConstructionObjectFactory,
+    CustomerFactory,
+    RentalContractFactory,
+)
+from repairs.models.repair_request import (
+    RepairPart,
+    RepairRequest,
+    RepairService,
+    RepairSpecification,
+)
+from repairs.routes import RepairRequestRoutes
+from repairs.services.repair_agreement import _agreement_data
+from repairs.services.repair_agreement_pdf import TITLE, render_agreement_pdf
+from repairs.views.repair_agreement_views import agreement_download_filename
+
+AGREEMENT_DATE = date(2026, 12, 2)
+
+
+def agreement_url(repair: RepairRequest) -> str:
+    """Resolve the print endpoint for a repair request."""
+    return reverse(
+        f"repairs:{RepairRequestRoutes.PRINT_AGREEMENT.name}", kwargs={"pk": repair.pk}
+    )
+
+
+def make_claimant() -> Client:
+    """Create a claimant with the details needed to print an agreement."""
+    return ClientFactory.create(
+        organization="ООО «Потерпевший»",
+        signer_name="Петров Пётр Петрович",
+        bank_account="01234567890123456789",
+        signer_authority="Устав",
+        legal_address="Юридический адрес потерпевшего",
+    )
+
+
+def make_repair(location: str = "site") -> RepairRequest:
+    """Create a repair with both rebillable and excluded items."""
+    customer = CustomerFactory.create(
+        organization="ООО «Ответственное лицо»",
+        signer_name="Иванов Иван Иванович",
+        signer_position="Генеральный директор",
+    )
+    repair = RepairRequest.objects.create(
+        location=location,
+        is_after_return=location == "workshop",
+        construction_object=ConstructionObjectFactory.create(
+            customer=customer, name="Строительный объект", address="Адрес эксплуатации"
+        ),
+        rental_contract=RentalContractFactory.create(
+            customer=customer, contract_number="АР-42", contract_date=date(2026, 1, 15)
+        ),
+    )
+    service = RepairService.objects.create(
+        name="Замена муфты", description="Проверка <узла> & сборка"
+    )
+    part = RepairPart.objects.create(name="Хомут силовой")
+    excluded = RepairPart.objects.create(name="Неперевыставляемая позиция")
+    RepairSpecification.objects.create(
+        repair_request=repair,
+        service=service,
+        quantity=Decimal("1.50"),
+        price_per_item=Decimal("2.45"),
+        is_rebillable=True,
+    )
+    RepairSpecification.objects.create(
+        repair_request=repair,
+        part=part,
+        quantity=Decimal("2.50"),
+        price_per_item=Decimal("1.33"),
+        is_rebillable=True,
+    )
+    RepairSpecification.objects.create(
+        repair_request=repair,
+        part=excluded,
+        quantity=1,
+        price_per_item=999,
+    )
+    return repair
+
+
+def pdf_text(pdf: bytes) -> str:
+    """Extract PDF text and normalize whitespace for assertions."""
+    return " ".join(
+        text
+        for page in PdfReader(BytesIO(pdf)).pages
+        for text in page.extract_text().split()
+    )
+
+
+class TestRepairAgreementAPI(TestLoggerMixin, APITestCase):
+    """Check print validation and agreement PDF content."""
+
+    def setUp(self) -> None:
+        """Create the repair and claimant fixtures and authenticate the API client."""
+        self.repair = make_repair()
+        self.claimant = make_claimant()
+        self.url = agreement_url(self.repair)
+        self.user = get_user_model().objects.create_superuser(username="agreement-test")
+        self.client.force_authenticate(self.user)
+        self.payload = {
+            "agreement_date": AGREEMENT_DATE.isoformat(),
+            "agreement_claimant": self.claimant.pk,
+        }
+
+    def assert_metadata_is_empty(self) -> None:
+        """Verify that a rejected print leaves all agreement fields unset."""
+        self.repair.refresh_from_db()
+        self.assertIsNone(self.repair.agreement_number)
+        self.assertIsNone(self.repair.agreement_date)
+        self.assertIsNone(self.repair.agreement_claimant_id)
+
+    def test_denies_unauthenticated_and_ordinary_crud_users(self) -> None:
+        """Anonymous users and ordinary repair editors cannot print."""
+        self._logger_header("REPAIR AGREEMENT: PRINT PERMISSION")
+        self.client.force_authenticate(None)
+        self.assertEqual(
+            self.client.post(self.url, self.payload, format="json").status_code, 401
+        )
+        editor = get_user_model().objects.create_user(username="ordinary-editor")
+        editor.user_permissions.add(
+            *Permission.objects.filter(
+                content_type__app_label="repairs",
+                codename__in=[
+                    "view_repairrequest",
+                    "change_repairrequest",
+                    "add_repairrequest",
+                ],
+            )
+        )
+        self.client.force_authenticate(editor)
+        response = self.client.post(
+            self.url, self.payload, format="json", HTTP_ACCEPT="application/pdf"
+        )
+        self.assertEqual(response.status_code, 403, response.data)
+        self.assertEqual(response["Content-Type"], "application/json")
+        self.assert_metadata_is_empty()
+        self._logger_success(
+            "Print permission",
+            "Anonymous users and ordinary repair editors cannot print",
+        )
+
+    def test_get_is_not_a_preview_and_unknown_repair_returns_404(self) -> None:
+        """GET is rejected and printing an unknown repair returns 404."""
+        self._logger_header("REPAIR AGREEMENT: ENDPOINT METHODS AND LOOKUP")
+        self.assertEqual(self.client.get(self.url).status_code, 405)
+        missing = reverse(
+            f"repairs:{RepairRequestRoutes.PRINT_AGREEMENT.name}", kwargs={"pk": 999999}
+        )
+        self.assertEqual(
+            self.client.post(missing, self.payload, format="json").status_code, 404
+        )
+        self.assert_metadata_is_empty()
+        self._logger_success(
+            "Endpoint methods and lookup",
+            "GET is rejected and printing an unknown repair returns 404",
+        )
+
+    def test_rejects_missing_invalid_and_new_archived_claimants_and_invalid_dates(
+        self,
+    ) -> None:
+        """The endpoint rejects invalid dates and unavailable claimants."""
+        self._logger_header("REPAIR AGREEMENT: REQUEST FIELDS")
+        archived = ClientFactory.create(is_active=False)
+        for payload, field in (
+            ({"agreement_date": AGREEMENT_DATE.isoformat()}, "agreement_claimant"),
+            ({**self.payload, "agreement_claimant": 999999}, "agreement_claimant"),
+            ({**self.payload, "agreement_claimant": archived.pk}, "agreement_claimant"),
+            ({**self.payload, "agreement_claimant": None}, "agreement_claimant"),
+            ({**self.payload, "agreement_date": "2026-02-31"}, "agreement_date"),
+            ({"agreement_claimant": self.claimant.pk}, "agreement_date"),
+        ):
+            with self.subTest(payload=payload):
+                response = self.client.post(
+                    self.url, payload, format="json", HTTP_ACCEPT="application/pdf"
+                )
+                self.assertEqual(response.status_code, 400, response.data)
+                self.assertIn(field, response.data["errors"])
+                self.assertEqual(response["Content-Type"], "application/json")
+        self.assert_metadata_is_empty()
+        self._logger_success(
+            "Request fields",
+            "The endpoint rejects invalid dates and unavailable claimants",
+        )
+
+    def test_rejects_repairs_without_rebillable_lines(self) -> None:
+        """A repair without rebillable items cannot be printed."""
+        self._logger_header("REPAIR AGREEMENT: REBILLABLE ITEMS")
+        self.repair.specifications.update(is_rebillable=False)
+        response = self.client.post(self.url, self.payload, format="json")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("specifications", response.data["errors"])
+        self.assert_metadata_is_empty()
+        self._logger_success(
+            "Rebillable items", "A repair without rebillable items cannot be printed"
+        )
+
+    def test_rejects_invalid_monetary_values(self) -> None:
+        """Invalid quantities, prices, and totals are rejected."""
+        self._logger_header("REPAIR AGREEMENT: INVALID AMOUNTS")
+        for quantity, price in ((0, 10), (1, -1), (1, None), (1, 0)):
+            with self.subTest(quantity=quantity, price=price):
+                self.repair.specifications.filter(is_rebillable=True).update(
+                    quantity=quantity, price_per_item=price
+                )
+                response = self.client.post(self.url, self.payload, format="json")
+                self.assertEqual(response.status_code, 400, response.data)
+                self.assertIn("specifications", response.data["errors"])
+        self.assert_metadata_is_empty()
+        self._logger_success(
+            "Invalid amounts", "Invalid quantities, prices, and totals are rejected"
+        )
+
+    def test_rejects_missing_or_inconsistent_responsible_customer(self) -> None:
+        """Missing or conflicting customer relationships block printing."""
+        self._logger_header("REPAIR AGREEMENT: CUSTOMER VALIDATION")
+        self.repair.rental_contract = RentalContractFactory.create()
+        self.repair.save(update_fields=["rental_contract"])
+        response = self.client.post(self.url, self.payload, format="json")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("rental_contract", response.data["errors"])
+
+        self.repair.construction_object = None
+        self.repair.rental_contract = None
+        self.repair.save(update_fields=["construction_object", "rental_contract"])
+        response = self.client.post(self.url, self.payload, format="json")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("customer", response.data["errors"])
+        self.assert_metadata_is_empty()
+        self._logger_success(
+            "Customer validation",
+            "Missing or conflicting customer relationships block printing",
+        )
+
+    def test_rejects_missing_required_document_identity(self) -> None:
+        """Missing required party details block printing."""
+        self._logger_header("REPAIR AGREEMENT: PARTY IDENTITY")
+        self.claimant.signer_name = ""
+        self.claimant.save(update_fields=["signer_name"])
+        response = self.client.post(self.url, self.payload, format="json")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("agreement_claimant", response.data["errors"])
+        self.assert_metadata_is_empty()
+        self._logger_success(
+            "Party identity", "Missing required party details block printing"
+        )
+
+    def test_legacy_repair_resolves_customer_from_either_existing_relation(
+        self,
+    ) -> None:
+        """Either existing rental relationship identifies the customer for a legacy repair."""
+        self._logger_header("REPAIR AGREEMENT: LEGACY CUSTOMER LOOKUP")
+        construction = self.repair.construction_object
+        contract = self.repair.rental_contract
+        assert construction is not None and contract is not None
+        for object_link, contract_link in ((construction, None), (None, contract)):
+            with self.subTest(construction=object_link, contract=contract_link):
+                self.repair.construction_object = object_link
+                self.repair.rental_contract = contract_link
+                self.repair.save(
+                    update_fields=["construction_object", "rental_contract"]
+                )
+                data = _agreement_data(self.repair, AGREEMENT_DATE, self.claimant.pk)
+                self.assertEqual(data.customer.pk, construction.customer_id)
+                self.assertEqual(data.construction_object, object_link)
+                self.assertEqual(data.contract, contract_link)
+        self._logger_success(
+            "Legacy customer lookup",
+            "Either existing rental relationship identifies the customer for a legacy repair",
+        )
+
+    def test_pdf_contents_rounding_cyrillic_and_optional_requisites(self) -> None:
+        """The PDF preserves Cyrillic text, rounded totals, and supplied requisites."""
+        self._logger_header("REPAIR AGREEMENT: PDF TEXT AND DECIMAL TOTALS")
+        data = _agreement_data(self.repair, AGREEMENT_DATE, self.claimant.pk)
+        self.assertEqual(
+            [line.amount for line in data.lines], [Decimal("3.68"), Decimal("3.33")]
+        )
+        self.assertEqual(data.total, Decimal("7.01"))
+        pdf = render_agreement_pdf(data, 42)
+        self.assertIn(b"/FontFile2", pdf)
+        text = pdf_text(pdf)
+        for value in (
+            f"{TITLE} № 42",
+            "02.12.2026",
+            "ООО «Потерпевший»",
+            "в лице Петрова П.П., действующего на основании Устава",
+            "ООО «Ответственное лицо»",
+            "в лице Генерального директора Иванова И.И.",
+            "а по отдельности «Сторона»",
+            "АР-42 от 15.01.2026",
+            "Адрес эксплуатации",
+            "Замена муфты",
+            "Проверка <узла> & сборка",
+            "Хомут силовой",
+            "1,50",
+            "2,45",
+            "3,68",
+            "3,33",
+            "7,01",
+            "Итого к возмещению: 7,01 руб.",
+            "2. УСЛОВИЯ ВОЗМЕЩЕНИЯ УЩЕРБА",
+            "2.1. «Ответственное лицо» возмещает «Потерпевшему» ущерб "
+            "в сумме 7 руб. 01 коп. (Семь рублей 01 копейка) (Без НДС) путём "
+            "перечисления денежных средств на расчётный счёт «Потерпевшего».",
+            "2.2. Обязательства по возмещению ущерба считаются исполненными с момента "
+            "зачисления денежных средств на расчётный счёт «Потерпевшего».",
+            "Юридический адрес потерпевшего",
+            "Банковские реквизиты",
+            "01234567890123456789",
+        ):
+            with self.subTest(text=value):
+                self.assertIn(value, text)
+        # The object name is intentionally omitted, but its address stays in the PDF.
+        self.assertNotIn("Объект эксплуатации оборудования", text)
+        self.assertNotIn("Строительный объект", text)
+        self.assertIn("Адрес эксплуатации оборудования", text)
+        self.assertNotIn("Неперевыставляемая позиция", text)
+        self.assertNotIn("Наименование банка", text)
+        self.assertNotIn("БИК", text)
+        self._logger_success(
+            "PDF content",
+            "The PDF preserves Cyrillic text, rounded totals, and supplied requisites",
+        )
+
+    def test_pdf_classifies_and_numbers_each_table_independently(self) -> None:
+        """Works and parts are grouped by their relations and numbered independently."""
+        self._logger_header("REPAIR AGREEMENT: SPECIFICATION TABLES")
+        work = self.repair.specifications.get(service__isnull=False)
+        part = self.repair.specifications.get(part__name="Хомут силовой")
+        for item, name in ((work.service, "Запасная часть X"), (part.part, "Монтаж Y")):
+            assert item is not None
+            item.name = name
+            item.save(update_fields=["name"])
+        data = _agreement_data(self.repair, AGREEMENT_DATE, self.claimant.pk)
+        self.assertEqual([line.category for line in data.lines], ["service", "part"])
+        text = pdf_text(render_agreement_pdf(data, 42))
+        headers = "№ Наименование Кол-во Цена за ед., руб. Сумма, руб."
+        self.assertIn(f"Выполненные работы: {headers} 1 Запасная часть X", text)
+        self.assertIn(f"Запасные части: {headers} 1 Монтаж Y", text)
+        self.assertEqual(text.count(headers), 2)
+        self.assertEqual(text.count("Итого к возмещению:"), 1)
+        self.assertNotIn("Неперевыставляемая позиция", text)
+        self._logger_success(
+            "Specification tables",
+            "Works and parts are grouped by their relations and numbered independently",
+        )
+
+    def test_pdf_omits_empty_categories(self) -> None:
+        """The PDF omits the heading and table for an empty category."""
+        self._logger_header("REPAIR AGREEMENT: EMPTY TABLE CATEGORIES")
+        for works_only in (True, False):
+            with self.subTest(works_only=works_only):
+                eligible = self.repair.specifications.exclude(
+                    part__name="Неперевыставляемая позиция"
+                )
+                eligible.update(is_rebillable=False)
+                eligible.filter(service__isnull=not works_only).update(
+                    is_rebillable=True
+                )
+                data = _agreement_data(self.repair, AGREEMENT_DATE, self.claimant.pk)
+                text = pdf_text(render_agreement_pdf(data, 42))
+                self.assertEqual(text.count("Наименование Кол-во"), 1)
+                self.assertEqual(text.count("Итого к возмещению:"), 1)
+                self.assertEqual("Выполненные работы:" in text, works_only)
+                self.assertEqual("Запасные части:" in text, not works_only)
+        self._logger_success(
+            "Empty table categories",
+            "The PDF omits the heading and table for an empty category",
+        )
+
+    def test_pdf_formats_rubles_and_kopecks_with_correct_inflection(self) -> None:
+        """Rubles and kopecks use the expected formatting and inflection."""
+        self._logger_header("REPAIR AGREEMENT: CURRENCY WORDING")
+        self.repair.specifications.update(is_rebillable=False)
+        for total, formatted in (
+            (
+                "2895.00",
+                "2 895 руб. 00 коп. (Две тысячи восемьсот девяносто пять рублей 00 копеек)",
+            ),
+            ("1.02", "1 руб. 02 коп. (Один рубль 02 копейки)"),
+            ("2.11", "2 руб. 11 коп. (Два рубля 11 копеек)"),
+        ):
+            with self.subTest(total=total):
+                self.repair.specifications.filter(service__isnull=False).update(
+                    is_rebillable=True, quantity=1, price_per_item=Decimal(total)
+                )
+                data = _agreement_data(self.repair, AGREEMENT_DATE, self.claimant.pk)
+                self.assertIn(formatted, pdf_text(render_agreement_pdf(data, 42)))
+        self._logger_success(
+            "Currency wording",
+            "Rubles and kopecks use the expected formatting and inflection",
+        )
+
+    def test_pdf_omits_unspecified_authority_and_includes_inspection_act(self) -> None:
+        """The PDF omits blank signing authority and includes the inspection act wording."""
+        # Both signers must have no authority document; otherwise the second
+        # signer's requisites can legitimately appear in the PDF preamble.
+        self._logger_header("REPAIR AGREEMENT: AUTHORITY AND INSPECTION ACT")
+        self.claimant.signer_authority = ""
+        self.claimant.save(update_fields=["signer_authority"])
+        construction = self.repair.construction_object
+        assert construction is not None
+        customer = construction.customer
+        customer.signer_authority = ""
+        customer.save(update_fields=["signer_authority"])
+
+        data = _agreement_data(self.repair, AGREEMENT_DATE, self.claimant.pk)
+        document = pdf_text(render_agreement_pdf(data, 42))
+
+        self.assertIn("в лице Петрова П.П.", document)
+        self.assertIn("в лице Генерального директора Иванова И.И.", document)
+        self.assertIn("2.1. «Ответственное лицо» возмещает", document)
+
+        # When neither signer has a stated authority document, the preamble
+        # must not invent one. Inspect only the preamble: the remainder may
+        # contain user-provided requisites and repair descriptions.
+        preamble = document.split("02.12.2026", 1)[1].split("1. ПРЕДМЕТ СОГЛАШЕНИЯ", 1)[
+            0
+        ]
+        self.assertNotIn("основание полномочий", preamble)
+        self.assertNotIn("на основании", preamble)
+
+        # The agreed version of clause 1.1 explicitly cites article 1064
+        # of the Civil Code and the inspection act. The act is intentional,
+        # not an authority document for either signer.
+        subject = document.split("1. ПРЕДМЕТ СОГЛАШЕНИЯ", 1)[1].split("1.2.", 1)[0]
+        self.assertIn("ст. 1064 Гражданского кодекса", subject)
+        self.assertIn("акта осмотра", subject)
+        self._logger_success(
+            "Authority and inspection act",
+            "The PDF omits blank signing authority and includes the inspection act wording",
+        )
+
+    def test_rejects_missing_bank_account_before_reserving_number(self) -> None:
+        """The endpoint rejects a blank claimant account before reserving a number."""
+        self._logger_header("REPAIR AGREEMENT: MISSING CLAIMANT BANK ACCOUNT")
+        self.claimant.bank_account = " "
+        self.claimant.save(update_fields=["bank_account"])
+        with patch(
+            "repairs.services.repair_agreement.reserve_agreement_number"
+        ) as reserve:
+            response = self.client.post(self.url, self.payload, format="json")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertEqual(
+            response.data["errors"]["agreement_claimant"],
+            "Укажите расчётный счёт выбранного потерпевшего.",
+        )
+        self.assert_metadata_is_empty()
+        reserve.assert_not_called()
+        self._logger_success(
+            "Claimant bank account",
+            "The endpoint rejects a blank claimant account before reserving a number",
+        )
+
+    def test_long_descriptions_and_repeated_table_headers(self) -> None:
+        """Long descriptions and specification tables retain their content and repeat headers across pages."""
+        self._logger_header("REPAIR AGREEMENT: MULTI-PAGE PDF")
+        item = self.repair.specifications.get(service__isnull=False)
+        service = item.service
+        assert service is not None
+        service.description = (
+            "Очень подробное описание выполненных работ. " * 120
+            + "Конец длинного описания."
+        )
+        service.save(update_fields=["description"])
+        part_id = self.repair.specifications.get(part__name="Хомут силовой").part_id
+        RepairSpecification.objects.bulk_create(
+            [
+                RepairSpecification(
+                    repair_request=self.repair,
+                    part_id=part_id,
+                    quantity=1,
+                    price_per_item=1,
+                    is_rebillable=True,
+                )
+                for _ in range(60)
+            ]
+        )
+        document = render_agreement_pdf(
+            _agreement_data(self.repair, AGREEMENT_DATE, self.claimant.pk), 42
+        )
+        pages = PdfReader(BytesIO(document)).pages
+        self.assertGreaterEqual(len(pages), 4)
+        texts = [page.extract_text() for page in pages]
+        for marker in ("Очень подробное описание", "Хомут силовой"):
+            table_pages = [text for text in texts if marker in text]
+            self.assertGreater(len(table_pages), 1)
+            self.assertTrue(all("Наименование" in text for text in table_pages))
+        self.assertEqual(pdf_text(document).count("Хомут силовой"), 61)
+        self.assertIn("Конец длинного описания.", pdf_text(document))
+        self.assertIn("ПОДПИСИ СТОРОН", pages[-1].extract_text())
+        self._logger_success(
+            "Pagination",
+            "Long descriptions and specification tables retain their content and repeat headers across pages",
+        )
+
+
+class TestRepairAgreementOpenAPI(TestLoggerMixin, SimpleTestCase):
+    """Check download filenames and the documented print contract."""
+
+    def test_filename_uses_customer_object_and_date(self) -> None:
+        """The filename includes the customer, site, and agreement date."""
+        self._logger_header("REPAIR AGREEMENT: DOWNLOAD FILENAME")
+        self.assertEqual(
+            agreement_download_filename("АСП ресурс", "ЖК Огни", AGREEMENT_DATE),
+            "Ущерб_АСП ресурс_ЖК Огни_от_02.12.2026.pdf",
+        )
+        self._logger_success(
+            "Download filename",
+            "The filename includes the customer, site, and agreement date",
+        )
+
+    def test_filename_uses_fallback_without_object(self) -> None:
+        """The filename uses the expected fallback when no site is linked."""
+        self._logger_header("REPAIR AGREEMENT: FILENAME WITHOUT SITE")
+        self.assertEqual(
+            agreement_download_filename("АСП ресурс", None, AGREEMENT_DATE),
+            "Ущерб_АСП ресурс_Без объекта_от_02.12.2026.pdf",
+        )
+        self._logger_success(
+            "Filename without site",
+            "The filename uses the expected fallback when no site is linked",
+        )
+
+    def test_documents_pdf_and_error_responses(self) -> None:
+        """The schema documents the binary download, request fields, and JSON errors."""
+        self._logger_header("REPAIR AGREEMENT: OPENAPI")
+        schema = SchemaGenerator().get_schema(public=True)
+        assert schema is not None
+        path = next(path for path in schema["paths"] if path.endswith("/agreement/"))
+        operation = schema["paths"][path]["post"]
+        responses = operation["responses"]
+        self.assertEqual(
+            responses["200"]["content"]["application/pdf"]["schema"],
+            {"type": "string", "format": "binary"},
+        )
+        self.assertIn("Content-Disposition", responses["200"]["headers"])
+        for code in ("400", "401", "403", "404", "500"):
+            self.assertIn("application/json", responses[code]["content"])
+        request_name = operation["requestBody"]["content"]["application/json"][
+            "schema"
+        ]["$ref"].split("/")[-1]
+        request = schema["components"]["schemas"][request_name]
+        self.assertCountEqual(
+            request["required"], ["agreement_date", "agreement_claimant"]
+        )
+        self._logger_success(
+            "OpenAPI",
+            "The schema documents the binary download, request fields, and JSON errors",
+        )
+
+
+@skipUnless(
+    connection.vendor == "postgresql",
+    "Requires PostgreSQL agreement sequence and row locks",
+)
+class TestPostgresRepairAgreementPrinting(TestLoggerMixin, APITransactionTestCase):
+    """Exercise the print endpoint against the real PostgreSQL sequence."""
+
+    def setUp(self) -> None:
+        """Create the repair and claimant fixtures and authenticate the API client."""
+        self.repair = make_repair()
+        self.claimant = make_claimant()
+        self.user = get_user_model().objects.create_user(username="agreement-printer")
+        self.user.user_permissions.add(
+            Permission.objects.get(
+                content_type__app_label="repairs",
+                content_type__model="repairrequest",
+                codename="print_repairrequest_claim",
+            )
+        )
+        self.client.force_authenticate(self.user)
+        self.payload = {
+            "agreement_date": AGREEMENT_DATE.isoformat(),
+            "agreement_claimant": self.claimant.pk,
+        }
+
+    def sequence_state(self) -> tuple[int, bool]:
+        """Read the sequence state without reserving a number."""
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT last_value, is_called FROM repairs_agreement_number_seq"
+            )
+            return cursor.fetchone()
+
+    def print_agreement(self, repair: RepairRequest, *expected_text: str) -> int:
+        """Print a repair agreement and check the response and saved number."""
+        response = self.client.post(
+            agreement_url(repair),
+            self.payload,
+            format="json",
+            HTTP_ACCEPT="application/pdf",
+        )
+        self.assertEqual(response.status_code, 200, getattr(response, "data", None))
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertEqual(response["Cache-Control"], "private, no-store")
+        repair.refresh_from_db()
+        number = repair.agreement_number
+        assert number is not None
+        # The number remains in the document and database, not in the filename.
+        construction = repair.construction_object
+        if construction is not None:
+            customer_name = construction.customer.name
+            object_name = construction.name
+        else:
+            contract = repair.rental_contract
+            assert contract is not None
+            customer_name = contract.customer.name
+            object_name = None
+        agreement_date = self.payload["agreement_date"]
+        assert isinstance(agreement_date, str)
+        expected_filename = agreement_download_filename(
+            customer_name,
+            object_name,
+            date.fromisoformat(agreement_date),
+        )
+        self.assertEqual(
+            response["Content-Disposition"],
+            content_disposition_header(True, expected_filename),
+        )
+        self.assertIn("filename*=", response["Content-Disposition"])
+        text = pdf_text(response.content)
+        for value in (TITLE, f"№ {number}", *expected_text):
+            self.assertIn(value, text)
+        return number
+
+    def test_first_and_repeated_prints_use_one_number_and_save_changes(self) -> None:
+        """Reprinting saves the updated date and claimant with the original number."""
+        self._logger_header("REPAIR AGREEMENT: ISSUE AND REPRINT")
+        initial = self.print_agreement(self.repair)
+        self.assertEqual(self.repair.agreement_date, AGREEMENT_DATE)
+        self.assertEqual(self.repair.agreement_claimant_id, self.claimant.pk)
+        sequence = self.sequence_state()
+        replacement = ClientFactory.create(
+            organization="ООО «Новый потерпевший»",
+            signer_name="Новый Подписант",
+            bank_account="01234567890123456789",
+        )
+        self.payload = {
+            "agreement_date": "2026-12-03",
+            "agreement_claimant": replacement.pk,
+        }
+        self.assertEqual(
+            self.print_agreement(self.repair, "03.12.2026", "ООО «Новый потерпевший»"),
+            initial,
+        )
+        self.assertEqual(self.repair.agreement_date, date(2026, 12, 3))
+        self.assertEqual(self.repair.agreement_claimant_id, replacement.pk)
+        self.assertEqual(self.sequence_state(), sequence)
+        self._logger_success(
+            "Issue and reprint",
+            "Reprinting saves the updated date and claimant with the original number",
+        )
+
+    def test_workshop_and_archived_saved_claimant_can_be_printed(self) -> None:
+        """A workshop repair can be reprinted with its saved archived claimant."""
+        self._logger_header("REPAIR AGREEMENT: WORKSHOP AND ARCHIVED CLAIMANT")
+        workshop = make_repair("workshop")
+        number = self.print_agreement(workshop)
+        self.claimant.is_active = False
+        self.claimant.save(update_fields=["is_active"])
+        self.assertEqual(self.print_agreement(workshop), number)
+        response = self.client.post(
+            agreement_url(self.repair), self.payload, format="json"
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("agreement_claimant", response.data["errors"])
+        self._logger_success(
+            "Workshop and archived claimant",
+            "A workshop repair can be reprinted with its saved archived claimant",
+        )
+
+    def test_removing_rebillable_lines_blocks_pdf_without_clearing_metadata(
+        self,
+    ) -> None:
+        """Removing rebillable items blocks printing and preserves agreement metadata."""
+        self._logger_header("REPAIR AGREEMENT: REBILLING REMOVED")
+        number = self.print_agreement(self.repair)
+        sequence = self.sequence_state()
+        self.repair.specifications.update(is_rebillable=False)
+        response = self.client.post(
+            agreement_url(self.repair), self.payload, format="json"
+        )
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("specifications", response.data["errors"])
+        self.repair.refresh_from_db()
+        self.assertEqual(self.repair.agreement_number, number)
+        self.assertEqual(self.repair.agreement_date, AGREEMENT_DATE)
+        self.assertEqual(self.repair.agreement_claimant_id, self.claimant.pk)
+        self.assertEqual(self.sequence_state(), sequence)
+        self._logger_success(
+            "Rebilling removed",
+            "Removing rebillable items blocks printing and preserves agreement metadata",
+        )
+
+    def test_pdf_failure_keeps_first_and_repeated_generation_atomic(self) -> None:
+        """A failed first print or reprint leaves the repair metadata intact."""
+        self._logger_header("REPAIR AGREEMENT: RENDER ROLLBACK")
+        url = agreement_url(self.repair)
+        before = self.sequence_state()
+        with patch(
+            "repairs.services.repair_agreement.render_agreement_pdf",
+            side_effect=RuntimeError("PDF failed"),
+        ):
+            response = self.client.post(url, self.payload, format="json")
+            self.assertEqual(response.status_code, 500)
+        self.repair.refresh_from_db()
+        self.assertIsNone(self.repair.agreement_number)
+        self.assertIsNone(self.repair.agreement_date)
+        self.assertIsNone(self.repair.agreement_claimant_id)
+        self.assertNotEqual(self.sequence_state(), before)
+        gap = self.sequence_state()[0]
+        self.assertGreater(self.print_agreement(self.repair), gap)
+
+        before = self.sequence_state()
+        number = self.repair.agreement_number
+        replacement = ClientFactory.create(
+            organization="Другой потерпевший",
+            signer_name="Новый Подписант",
+            bank_account="01234567890123456789",
+        )
+        with patch(
+            "repairs.services.repair_agreement.render_agreement_pdf",
+            side_effect=RuntimeError("PDF failed"),
+        ):
+            response = self.client.post(
+                url,
+                {"agreement_date": "2026-12-03", "agreement_claimant": replacement.pk},
+                format="json",
+            )
+            self.assertEqual(response.status_code, 500)
+        self.repair.refresh_from_db()
+        self.assertEqual(self.repair.agreement_number, number)
+        self.assertEqual(self.repair.agreement_date, AGREEMENT_DATE)
+        self.assertEqual(self.repair.agreement_claimant_id, self.claimant.pk)
+        self.assertEqual(self.sequence_state(), before)
+        self._logger_success(
+            "Render rollback",
+            "A failed first print or reprint leaves the repair metadata intact",
+        )
+
+    def test_concurrent_first_prints_only_reserve_one_number(self) -> None:
+        """Simultaneous first prints reserve only one agreement number."""
+        self._logger_header("REPAIR AGREEMENT: CONCURRENT FIRST PRINTS")
+        url = agreement_url(self.repair)
+        barrier = Barrier(2)
+        sequence = self.sequence_state()
+
+        def run_print() -> tuple[int, str]:
+            """Send one print request from an independent database connection."""
+            try:
+                client = APIClient()
+                client.force_authenticate(get_user_model().objects.get(pk=self.user.pk))
+                barrier.wait(timeout=10)
+                response = client.post(url, self.payload, format="json")
+                return response.status_code, response.headers.get(
+                    "Content-Disposition", ""
+                )
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            first = executor.submit(run_print)
+            second = executor.submit(run_print)
+            first_result, second_result = first.result(timeout=30), second.result(
+                timeout=30
+            )
+        self.assertEqual(first_result[0], 200)
+        self.assertEqual(first_result, second_result)
+        self.repair.refresh_from_db()
+        self.assertEqual(self.repair.agreement_number, sequence[0] + int(sequence[1]))
+        self.assertEqual(self.sequence_state(), (self.repair.agreement_number, True))
+        self._logger_success(
+            "Concurrent first prints",
+            "Simultaneous first prints reserve only one agreement number",
+        )
+
+    def test_printing_after_deletion_uses_a_new_number(self) -> None:
+        """Deleting a repair leaves its agreement number consumed."""
+        self._logger_header("REPAIR AGREEMENT: NUMBER AFTER DELETION")
+        initial = self.print_agreement(self.repair)
+        self.repair.delete()
+        self.assertGreater(self.print_agreement(make_repair()), initial)
+        self._logger_success(
+            "Number after deletion",
+            "Deleting a repair leaves its agreement number consumed",
+        )

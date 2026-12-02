@@ -22,6 +22,7 @@ def list_create_schema(
     create_summary: Optional[str] = None,
     list_description: Optional[str] = None,
     create_description: Optional[str] = None,
+    create_response_serializer: Any = None,
 ) -> Any:
     """
     Generates a schema for listing and creating resources. The schema supports both
@@ -42,6 +43,7 @@ def list_create_schema(
         create_summary (Optional[str]): A brief summary for the POST method endpoint (default: generated dynamically).
         list_description (Optional[str]): A detailed description for the GET method endpoint (default: generated dynamically).
         create_description (Optional[str]): A detailed description for the POST method endpoint (default: generated dynamically).
+        parameters (Optional[List[Dict[str, Any]]]): A list of parameters for the endpoint (default: None).
     """
     list_operation_id = list_operation_id or f"list{resource}s"
     create_operation_id = create_operation_id or f"create{resource}"
@@ -70,7 +72,7 @@ def list_create_schema(
             summary=create_summary,
             tags=tags,
             request=write_serializer,
-            responses={201: read_serializer, **errors_write},
+            responses={201: create_response_serializer or read_serializer, **errors_write},
             description=create_description,
         ),
     )
@@ -92,6 +94,9 @@ def retrieve_update_destroy_schema(
     get_description: Optional[str] = None,
     patch_description: Optional[str] = None,
     delete_description: Optional[str] = None,
+    include_put: bool = False,
+    hard_delete: bool = False,
+    delete_response_serializer: Any = None,
 ) -> Any:
     """
     Generates an extended schema configuration for handling retrieve, update, and delete
@@ -130,6 +135,11 @@ def retrieve_update_destroy_schema(
     """
 
     read_response = OpenApiResponse(response=read_serializer)
+    delete_response: dict[int, OpenApiResponse | None] = (
+        {204: None}
+        if hard_delete
+        else {200: OpenApiResponse(response=delete_response_serializer or read_serializer)}
+    )
 
     get_operation_id = get_operation_id or f"get{resource}"
     patch_operation_id = patch_operation_id or f"patch{resource}"
@@ -137,7 +147,9 @@ def retrieve_update_destroy_schema(
 
     get_summary = get_summary or f"Retrieve a {resource}"
     patch_summary = patch_summary or f"Partially update a {resource}"
-    delete_summary = delete_summary or f"Deactivate (soft delete) a {resource}"
+    delete_summary = delete_summary or (
+        f"Delete a {resource}" if hard_delete else f"Deactivate (soft delete) a {resource}"
+    )
 
     get_description = get_description or (
         f"Handles retrieving a single `{resource}` object - retrieve details of a specific `{resource}`."
@@ -146,7 +158,9 @@ def retrieve_update_destroy_schema(
         f"Handles partially updating a single `{resource}` object.- partially update a single `{resource}` by ID."
     )
     delete_description = delete_description or (
-        f"Handles deactivating a single `{resource}` object - deactivate (soft delete) a single `{resource}` by ID."
+        f"Permanently delete a single `{resource}` object by ID."
+        if hard_delete
+        else f"Handles deactivating a single `{resource}` object - deactivate (soft delete) a single `{resource}` by ID."
     )
 
 
@@ -166,12 +180,22 @@ def retrieve_update_destroy_schema(
             responses={200: read_response, **errors_detail_write},
             description=patch_description,
         ),
-        put=extend_schema(exclude=True),
+        put=(
+            extend_schema(
+                operation_id=f"update{resource}",
+                summary=f"Replace a {resource}",
+                tags=tags,
+                request=request_serializer,
+                responses={200: read_response, **errors_detail_write},
+            )
+            if include_put
+            else extend_schema(exclude=True)
+        ),
         delete=extend_schema(
             operation_id=delete_operation_id,
             summary=delete_summary,
             tags=tags,
-            responses={200: read_response, **errors_detail},
+            responses={**delete_response, **errors_detail},
             description=delete_description,
         ),
     )
@@ -231,12 +255,14 @@ def create_schema(
     *,
     resource: str,
     tags: list[str],
-    read_serializer: Any,
+    write_serializer: Any,
+    response_serializer: Any | None = None,
     get_operation_id: Optional[str] = None,
     post_summary: Optional[str] = None,
     post_description: Optional[str] = None,
+    errors_write: Dict[int, Any] = ERRORS_WRITE
 ) -> Any:
-
+    write_response = OpenApiResponse(response=response_serializer or write_serializer)
     post_operation_id = get_operation_id or f"create{resource}"
     post_summary = post_summary or f"Create a new {resource}"
     post_description = post_description or (
@@ -248,7 +274,7 @@ def create_schema(
             operation_id=post_operation_id,
             summary=post_summary,
             tags=tags,
-            responses={201: read_serializer},
+            responses={201: write_response, **errors_write},
             description=post_description,
         ),
     )

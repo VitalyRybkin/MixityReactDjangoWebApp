@@ -1,21 +1,19 @@
-import ExcelJS from 'exceljs'
-import { saveAs } from 'file-saver'
+import {
+    createExcelWorksheet,
+    downloadExcelFile,
+    excelColumnWidth,
+    excelThinBorder,
+    formatFilteringDate,
+    prepareExcelFile,
+    requireExcelRows,
+    sanitizeFilenamePart,
+    styleExcelHeader,
+} from '../../utils/excelExport.js'
 
-export function formatFilteringDate(dateStr, includeYear = false) {
-    if (!dateStr) return ''
-    const [year, month, day] = dateStr.split('-')
-    if (includeYear) {
-        return `${day}.${month}.${year}`
-    }
-    return `${day}.${month}`
-}
+export { formatFilteringDate, sanitizeFilenamePart }
 
-export async function exportOrdersToExcel(orders, filters, warehouses) {
-    const jsonData = Array.isArray(orders) ? orders : Array.isArray(orders?.results) ? orders.results : []
-
-    if (!jsonData.length) {
-        throw new Error('NO_DATA')
-    }
+export async function prepareOrdersExcelFile(orders, filters, warehouses) {
+    const jsonData = requireExcelRows(orders)
 
     const flattenedData = jsonData.flatMap((order) => {
         const products = order.order_products ?? order.products ?? order.order_items ?? []
@@ -82,29 +80,14 @@ export async function exportOrdersToExcel(orders, filters, warehouses) {
         'Примечание',
     ]
 
-    const workbook = new ExcelJS.Workbook()
-    const worksheet = workbook.addWorksheet('Заявки')
-
-    worksheet.columns = excelColumns.map((key) => ({
+    const numberCols = ['Кол-во', 'Вес уп. (кг)', 'Всего (кг)']
+    const columns = excelColumns.map((key) => ({
         header: key,
         key,
-        width: Math.max(key.length, ...flattenedData.map((row) => String(row[key] ?? '').length)) + 3,
-        style: { alignment: { horizontal: 'left' } },
+        width: excelColumnWidth(key, flattenedData),
+        style: { alignment: { horizontal: numberCols.includes(key) ? 'right' : 'left' } },
     }))
-
-    const numberCols = ['Кол-во', 'Вес уп. (кг)', 'Всего (кг)']
-
-    worksheet.columns.forEach((col) => {
-        if (numberCols.includes(col.header)) {
-            col.style = {
-                ...col.style,
-                alignment: { horizontal: 'right' },
-                // numFmt: '#,##0.00',
-            }
-        }
-    })
-
-    worksheet.addRows(flattenedData)
+    const { workbook, worksheet } = createExcelWorksheet('Заявки', columns, flattenedData)
 
     const mergeColumns = ['Номер', 'Дата доставки', 'Организация', 'Склад', 'Водитель', 'Примечание']
 
@@ -128,23 +111,14 @@ export async function exportOrdersToExcel(orders, filters, warehouses) {
         rowIndex += productCount
     }
 
-    worksheet.getRow(1).eachCell((cell) => {
-        cell.font = { bold: true, color: { argb: 'FF000000' } }
-        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF5EFEB' } }
-        cell.alignment = { horizontal: 'center', vertical: 'middle' }
-    })
+    styleExcelHeader(worksheet)
 
     worksheet.eachRow((row, rowNumber) => {
         const sourceRow = flattenedData[rowNumber - 2]
         const isEmptyRow = rowNumber !== 1 && sourceRow?.isEmpty
 
         row.eachCell((cell) => {
-            cell.border = {
-                top: { style: 'thin' },
-                left: { style: 'thin' },
-                bottom: { style: 'thin' },
-                right: { style: 'thin' },
-            }
+            cell.border = excelThinBorder
 
             if (isEmptyRow) {
                 cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFE5E5' } }
@@ -158,20 +132,21 @@ export async function exportOrdersToExcel(orders, filters, warehouses) {
         to: { row: worksheet.rowCount, column: 5 },
     }
 
-    const buffer = await workbook.xlsx.writeBuffer()
-
     const startPeriod = formatFilteringDate(filters.dateFrom, false)
     const endPeriod = formatFilteringDate(filters.dateTo, true)
     const dateStr = filters.dateFrom === filters.dateTo ? endPeriod : `${startPeriod}-${endPeriod}`
 
     const warehouseName = filters.warehouseId
-        ? (warehouses.find((w) => w.id === filters.warehouseId)?.name ?? 'unknown')
+        ? (warehouses.find((w) => String(w.id) === String(filters.warehouseId))?.name ?? 'unknown')
         : null
 
-    const warehouseStr = warehouseName ? `_склад_${warehouseName}` : '_ВСЕ_СКЛАДЫ'
+    const warehouseStr = warehouseName ? `_склад_${sanitizeFilenamePart(warehouseName)}` : '_ВСЕ_СКЛАДЫ'
 
-    saveAs(
-        new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
-        `заявки${warehouseStr}_${dateStr}.xlsx`,
-    )
+    return prepareExcelFile(workbook, `заявки${warehouseStr}_${dateStr}.xlsx`)
+}
+
+// Keep the existing individual Excel download available to other screens.
+export async function exportOrdersToExcel(orders, filters, warehouses) {
+    const file = await prepareOrdersExcelFile(orders, filters, warehouses)
+    downloadExcelFile(file)
 }

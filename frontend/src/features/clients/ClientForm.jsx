@@ -1,9 +1,11 @@
-import React, { useEffect } from 'react'
+import React, { useEffect, useRef } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 
 import { Alert, Box, CircularProgress, Paper, Stack, TextField, Typography } from '@mui/material'
 
 import AppBreadcrumbs from '../../components/AppBreadcrumbs.jsx'
+import LegalRequisitesFields from '../../components/LegalRequisitesFields.jsx'
+import { legalRequisitesFormValues } from '../../components/legalRequisites.js'
 import FormActions from '../../components/ui/FormActions.jsx'
 import { useFormLogic } from '../../hooks/useEntityForm.js'
 import { EMAIL_HINT } from '../../utils/email.js'
@@ -16,6 +18,7 @@ const emptyForm = {
     address: '',
     phone: '',
     email: '',
+    ...legalRequisitesFormValues(),
 }
 
 export default function ClientFormPage() {
@@ -30,8 +33,27 @@ export default function ClientFormPage() {
     const updateClient = useUpdateClient()
 
     const saving = createClient.isPending || updateClient.isPending
+    const initializedForRef = useRef(null)
+
+    const { form, setForm, error, setError, phoneError, setPhoneError, emailError, setEmailError, onChange, onSubmit } =
+        useFormLogic({
+            isEdit,
+            id,
+            emptyForm,
+            updateMutation: updateClient,
+            createMutation: createClient,
+            redirectPath: '/clients',
+        })
 
     useEffect(() => {
+        const recordKey = isEdit ? `edit:${id}` : 'create'
+        if (initializedForRef.current === recordKey) return
+
+        // A query can briefly expose previous-record data while the URL changes.
+        // Initialize only once the requested entity is available.
+        if (isEdit && (!client || (client.id != null && String(client.id) !== String(id)))) return
+
+        initializedForRef.current = recordKey
         if (!isEdit) {
             setForm(emptyForm)
             setPhoneError('')
@@ -46,29 +68,29 @@ export default function ClientFormPage() {
                 address: client.address ?? '',
                 phone: client.phone ?? '',
                 email: client.email ?? '',
+                ...legalRequisitesFormValues(client),
             })
             setPhoneError('')
             setEmailError('')
         }
-    }, [client, isEdit])
+    }, [client, id, isEdit, setForm, setPhoneError, setEmailError])
 
     useEffect(() => {
         if (loadError) {
             setError(loadError?.response?.data?.detail || 'Ошибка загрузки данных')
         }
-    }, [loadError])
-
-    const { form, setForm, error, setError, phoneError, setPhoneError, emailError, setEmailError, onChange, onSubmit } =
-        useFormLogic({
-            isEdit,
-            id,
-            emptyForm,
-            updateMutation: updateClient,
-            createMutation: createClient,
-            redirectPath: '/clients',
-        })
+    }, [loadError, setError])
 
     if (isEdit && loadingClient) return <CircularProgress />
+
+    const canSubmit = !isEdit || String(client?.id) === String(id)
+    const handleSubmit = (event) => {
+        if (canSubmit) {
+            void onSubmit(event)
+        } else {
+            event.preventDefault()
+        }
+    }
 
     return (
         <Box sx={{ p: 3, maxWidth: 700 }}>
@@ -83,7 +105,7 @@ export default function ClientFormPage() {
                         {error}
                     </Alert>
                 )}
-                <Box component="form" onSubmit={onSubmit}>
+                <Box component="form" onSubmit={handleSubmit}>
                     <Stack spacing={2}>
                         <TextField label="Наименование" value={form.name} onChange={onChange('name')} fullWidth />
                         <TextField
@@ -112,7 +134,9 @@ export default function ClientFormPage() {
                             fullWidth
                         />
 
-                        <FormActions saving={saving} onCancel={() => navigate(backPath)} />
+                        <LegalRequisitesFields form={form} onChange={onChange} />
+
+                        <FormActions saving={saving} submitDisabled={!canSubmit} onCancel={() => navigate(backPath)} />
                     </Stack>
                 </Box>
             </Paper>
