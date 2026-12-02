@@ -127,9 +127,9 @@ jobs:
       - backend-tests
       - frontend-tests
 
-    if: >
-      github.event_name == 'push' &&
-      github.ref == 'refs/heads/master'
+    if: >-
+      github.ref == 'refs/heads/master' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
 
     environment:
       name: production
