@@ -10,7 +10,10 @@ from order.serializers.order_serializers.create_order_serializers import (
     OrderReadSerializer,
     OrderWriteSerializer,
 )
-from order.views.order_views import OrderListCreateAPIView, OrderRetrieveUpdateDestroyAPIView
+from order.views.order_views import (
+    OrderListCreateAPIView,
+    OrderRetrieveUpdateDestroyAPIView,
+)
 
 
 class TestOrderRetrieveUpdateDestroySerializers(

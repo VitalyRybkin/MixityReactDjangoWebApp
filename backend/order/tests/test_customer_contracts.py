@@ -323,7 +323,9 @@ class TestCustomerRentalContractAPIDetailAPI(
     def test_used_contract_cannot_be_deleted(self) -> None:
         """Reject deletion of a contract referenced elsewhere in the system."""
         self._logger_header("CUSTOMER CONTRACTS: USED CONTRACT CANNOT BE DELETED")
-        with patch("order.views.customer_views.rental_contract_is_used", return_value=True):
+        with patch(
+            "order.views.customer_views.rental_contract_is_used", return_value=True
+        ):
             response = self.client.delete(self.url)
 
         self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)

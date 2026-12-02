@@ -4,11 +4,13 @@ from threading import Barrier
 from unittest import skipUnless
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import User
 from django.db import IntegrityError, connection, connections, transaction
 from django.db.models import ProtectedError
 from django.test import TestCase, TransactionTestCase
 from rest_framework.test import APIClient
 
+from order.models import Client, ConstructionObject, RentalContract
 from order.tests.factories import (
     ClientFactory,
     ConstructionObjectFactory,
@@ -27,8 +29,14 @@ AGREEMENT_DATE = date(2026, 12, 1)
 
 
 class TestRepairAgreementMetadata(TestCase):
+    claimant: Client
+    company: RepairCompany
+    construction_object: ConstructionObject
+    contract: RentalContract
+    user: User
+
     @classmethod
-    def setUpTestData(cls):
+    def setUpTestData(cls) -> None:
         cls.claimant = ClientFactory.create()
         cls.company = RepairCompany.objects.create(name="Repair company")
         cls.construction_object = ConstructionObjectFactory.create()
@@ -39,7 +47,7 @@ class TestRepairAgreementMetadata(TestCase):
             username="agreement-admin", password="test-password"
         )
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.api = APIClient()
         self.api.force_authenticate(self.user)
         self.list_url = "/api/repair/requests/"
@@ -61,7 +69,9 @@ class TestRepairAgreementMetadata(TestCase):
             "agreement_claimant": self.claimant.pk,
         }
 
-    def assert_metadata(self, expected):
+    def assert_metadata(
+        self, expected: tuple[int | None, date | None, int | None]
+    ) -> None:
         self.repair.refresh_from_db()
         self.assertEqual(
             (
@@ -72,7 +82,7 @@ class TestRepairAgreementMetadata(TestCase):
             expected,
         )
 
-    def store_agreement_fixture(self):
+    def store_agreement_fixture(self) -> tuple[int, date, int]:
         # Seed existing metadata without simulating PDF generation.
         RepairRequest.objects.filter(pk=self.repair.pk).update(
             agreement_number=47,
@@ -81,7 +91,7 @@ class TestRepairAgreementMetadata(TestCase):
         )
         return (47, AGREEMENT_DATE, self.claimant.pk)
 
-    def test_existing_request_with_no_metadata_is_valid(self):
+    def test_existing_request_with_no_metadata_is_valid(self) -> None:
         self.repair.full_clean()
         self.assert_metadata((None, None, None))
         response = self.api.get(self.detail_url)
@@ -89,7 +99,7 @@ class TestRepairAgreementMetadata(TestCase):
         for field in (*self.metadata, "agreement_claimant_name"):
             self.assertIsNone(response.data[field])
 
-    def test_new_request_and_multiple_null_numbers(self):
+    def test_new_request_and_multiple_null_numbers(self) -> None:
         response = self.api.post(self.list_url, self.payload, format="json")
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(
@@ -98,12 +108,12 @@ class TestRepairAgreementMetadata(TestCase):
         for field in self.metadata:
             self.assertIsNone(response.data[field])
 
-    def test_database_enforces_number_uniqueness(self):
+    def test_database_enforces_number_uniqueness(self) -> None:
         self.store_agreement_fixture()
         with self.assertRaises(IntegrityError), transaction.atomic():
             RepairRequest.objects.create(agreement_number=47)
 
-    def test_write_serializer_marks_metadata_read_only(self):
+    def test_write_serializer_marks_metadata_read_only(self) -> None:
         serializer = RepairRequestWriteSerializer(
             data={**self.payload, **self.metadata}
         )
@@ -112,7 +122,7 @@ class TestRepairAgreementMetadata(TestCase):
             self.assertTrue(serializer.fields[field].read_only)
             self.assertNotIn(field, serializer.validated_data)
 
-    def test_post_cannot_assign_agreement_metadata(self):
+    def test_post_cannot_assign_agreement_metadata(self) -> None:
         response = self.api.post(
             self.list_url, {**self.payload, **self.metadata}, format="json"
         )
@@ -120,7 +130,7 @@ class TestRepairAgreementMetadata(TestCase):
         self.repair = RepairRequest.objects.get(pk=response.data["id"])
         self.assert_metadata((None, None, None))
 
-    def test_patch_and_put_cannot_change_or_clear_metadata(self):
+    def test_patch_and_put_cannot_change_or_clear_metadata(self) -> None:
         expected = self.store_agreement_fixture()
         patch = self.api.patch(
             self.detail_url,
@@ -146,7 +156,7 @@ class TestRepairAgreementMetadata(TestCase):
         self.assert_metadata(expected)
         self.assertEqual(self.repair.description, "PUT description")
 
-    def test_stale_ordinary_update_preserves_all_agreement_metadata(self):
+    def test_stale_ordinary_update_preserves_all_agreement_metadata(self) -> None:
         expected = self.store_agreement_fixture()
         serializer = RepairRequestWriteSerializer(
             self.repair, data={"description": "Ordinary update"}, partial=True
@@ -156,7 +166,9 @@ class TestRepairAgreementMetadata(TestCase):
         self.assert_metadata(expected)
         self.assertEqual(self.repair.description, "Ordinary update")
 
-    def test_unchecking_deleting_and_reenabling_rebilling_preserve_metadata(self):
+    def test_unchecking_deleting_and_reenabling_rebilling_preserve_metadata(
+        self,
+    ) -> None:
         expected = self.store_agreement_fixture()
         service = RepairService.objects.create(name="Repair service")
         RepairSpecification.objects.create(
@@ -194,7 +206,7 @@ class TestRepairAgreementMetadata(TestCase):
                     has_rebillable_items,
                 )
 
-    def test_archived_claimant_is_readable_and_protected(self):
+    def test_archived_claimant_is_readable_and_protected(self) -> None:
         self.store_agreement_fixture()
         self.claimant.is_active = False
         self.claimant.save(update_fields=["is_active"])
@@ -210,7 +222,9 @@ class TestRepairAgreementMetadata(TestCase):
     connection.vendor == "postgresql", "Requires PostgreSQL sequences and row locks"
 )
 class TestPostgresAgreementNumbering(TransactionTestCase):
-    def store_metadata(self, repair, number, claimant):
+    def store_metadata(
+        self, repair: RepairRequest, number: int, claimant: Client
+    ) -> None:
         repair.agreement_number = number
         repair.agreement_date = AGREEMENT_DATE
         repair.agreement_claimant = claimant
@@ -218,12 +232,12 @@ class TestPostgresAgreementNumbering(TransactionTestCase):
             update_fields=["agreement_number", "agreement_date", "agreement_claimant"]
         )
 
-    def test_reservation_requires_an_atomic_block(self):
+    def test_reservation_requires_an_atomic_block(self) -> None:
         repair = RepairRequest.objects.create()
         with self.assertRaisesRegex(RuntimeError, "atomic transaction"):
             reserve_agreement_number(repair.pk)
 
-    def test_number_cannot_be_changed_cleared_or_reused_after_deletion(self):
+    def test_number_cannot_be_changed_cleared_or_reused_after_deletion(self) -> None:
         repair = RepairRequest.objects.create()
         claimant = ClientFactory.create()
         with transaction.atomic():
@@ -242,7 +256,7 @@ class TestPostgresAgreementNumbering(TransactionTestCase):
             _, next_number = reserve_agreement_number(another.pk)
         self.assertGreater(next_number, number)
 
-    def test_rollback_discards_metadata_and_consumes_sequence_value(self):
+    def test_rollback_discards_metadata_and_consumes_sequence_value(self) -> None:
         repair = RepairRequest.objects.create()
         claimant = ClientFactory.create()
         with self.assertRaisesRegex(ValueError, "rollback"), transaction.atomic():
@@ -260,11 +274,11 @@ class TestPostgresAgreementNumbering(TransactionTestCase):
 
     def test_concurrent_transactions_reserve_distinct_numbers_for_distinct_repairs(
         self,
-    ):
+    ) -> None:
         repairs = [RepairRequest.objects.create() for _ in range(4)]
         barrier = Barrier(len(repairs))
 
-        def reserve(pk):
+        def reserve(pk: int) -> int:
             try:
                 with transaction.atomic():
                     barrier.wait(timeout=10)
@@ -278,7 +292,7 @@ class TestPostgresAgreementNumbering(TransactionTestCase):
             numbers = list(executor.map(reserve, [repair.pk for repair in repairs]))
         self.assertEqual(len(set(numbers)), len(repairs))
 
-    def test_rollback_of_repeated_reservation_preserves_saved_metadata(self):
+    def test_rollback_of_repeated_reservation_preserves_saved_metadata(self) -> None:
         repair = RepairRequest.objects.create()
         claimant = ClientFactory.create()
         with transaction.atomic():
@@ -298,12 +312,12 @@ class TestPostgresAgreementNumbering(TransactionTestCase):
         self.assertEqual(repair.agreement_date, AGREEMENT_DATE)
         self.assertEqual(repair.agreement_claimant_id, claimant.pk)
 
-    def test_concurrent_transactions_reuse_the_number_for_the_same_repair(self):
+    def test_concurrent_transactions_reuse_the_number_for_the_same_repair(self) -> None:
         repair = RepairRequest.objects.create()
         claimant = ClientFactory.create()
         barrier = Barrier(2)
 
-        def reserve_and_store():
+        def reserve_and_store() -> int:
             try:
                 with transaction.atomic():
                     barrier.wait(timeout=10)
