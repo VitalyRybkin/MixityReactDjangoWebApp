@@ -194,6 +194,7 @@ class RepairRequestRetrieveUpdateDestroyAPIView(
         "rental_contract",
         "created_by",
         "repair_company",
+        "agreement_claimant",
     ).prefetch_related(
         "closing_files",
         "request_files",

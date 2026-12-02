@@ -22,6 +22,12 @@ from repairs.services.repair_request_context import (
 )
 from repairs.services.specification_items import sync_specification_items
 
+AGREEMENT_METADATA_FIELDS = (
+    "agreement_number",
+    "agreement_date",
+    "agreement_claimant",
+)
+
 
 class RepairConstructionObjectSerializer(BaseCustomerObjectsSerializer):
     """
@@ -95,6 +101,11 @@ class RepairRequestReadSerializer(RepairRequestSerializer):
     request_files = RepairRequestFileReadSerializer(many=True, read_only=True)
     closing_files = RepairClosingFileReadSerializer(many=True, read_only=True)
     specifications = RepairSpecificationReadSerializer(many=True, read_only=True)
+    agreement_claimant_name = serializers.CharField(
+        source="agreement_claimant.name",
+        read_only=True,
+        allow_null=True,
+    )
 
     class Meta(RepairRequestSerializer.Meta):
         fields = RepairRequestSerializer.Meta.fields + [
@@ -104,7 +115,10 @@ class RepairRequestReadSerializer(RepairRequestSerializer):
             "request_files",
             "closing_files",
             "specifications",
+            *AGREEMENT_METADATA_FIELDS,
+            "agreement_claimant_name",
         ]
+        read_only_fields = AGREEMENT_METADATA_FIELDS
 
 
 class RepairRequestWriteSerializer(serializers.ModelSerializer):
@@ -160,10 +174,12 @@ class RepairRequestWriteSerializer(serializers.ModelSerializer):
             "inspection_description",
             "closing_description",
             "specifications",
+            *AGREEMENT_METADATA_FIELDS,
         ]
         read_only_fields = [
             "id",
             "created_by",
+            *AGREEMENT_METADATA_FIELDS,
         ]
 
     def validate(self, attrs: dict) -> dict:
@@ -264,7 +280,8 @@ class RepairRequestWriteSerializer(serializers.ModelSerializer):
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
 
-        instance.save()
+        # A concurrent agreement write may have happened since the instance was read.
+        instance.save(update_fields=[*validated_data, "updated_at"])
 
         if specifications_data is not None:
             sync_specification_items(
@@ -272,6 +289,7 @@ class RepairRequestWriteSerializer(serializers.ModelSerializer):
                 specifications_data,
             )
 
+        instance.refresh_from_db(fields=AGREEMENT_METADATA_FIELDS)
         return instance
 
     @transaction.atomic

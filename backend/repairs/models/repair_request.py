@@ -31,6 +31,27 @@ class RepairRequest(models.Model):
         blank=True,
         verbose_name="Дата выполнения",
     )
+    agreement_number = models.PositiveIntegerField(
+        unique=True,
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Номер соглашения",
+    )
+    agreement_date = models.DateField(
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Дата соглашения",
+    )
+    agreement_claimant = models.ForeignKey(
+        "order.Client",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="repair_agreements",
+        verbose_name="Потерпевший",
+    )
     repair_company = models.ForeignKey(
         "repairs.RepairCompany",
         on_delete=models.SET_NULL,
