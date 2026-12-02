@@ -1,0 +1,147 @@
+from dataclasses import dataclass
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
+
+from django.db import transaction
+from django.shortcuts import get_object_or_404
+from rest_framework.exceptions import ValidationError
+
+from order.models import Client, ConstructionObject, Customer, RentalContract
+from repairs.models.repair_request import RepairRequest
+from repairs.services.agreement_numbering import reserve_agreement_number
+from repairs.services.repair_agreement_pdf import render_agreement_pdf
+from repairs.services.repair_request_context import repair_context_errors
+
+KOPECK = Decimal("0.01")
+
+
+@dataclass(frozen=True)
+class AgreementLine:
+    name: str
+    description: str
+    quantity: Decimal
+    unit_price: Decimal
+    amount: Decimal
+
+
+@dataclass(frozen=True)
+class AgreementData:
+    date: date
+    claimant: Client
+    customer: Customer
+    contract: RentalContract | None
+    construction_object: ConstructionObject | None
+    lines: list[AgreementLine]
+    total: Decimal
+
+
+def _agreement_lines(repair: RepairRequest) -> list[AgreementLine]:
+    lines = []
+    items = (
+        repair.specifications.filter(is_rebillable=True)
+        .select_related("part", "service")
+        .order_by("pk")
+    )
+    for item in items:
+        source = item.part or item.service
+        quantity = item.quantity
+        price = item.price_per_item
+        if (
+            source is None
+            or not source.name.strip()
+            or not quantity.is_finite()
+            or quantity <= 0
+            or price is None
+            or not price.is_finite()
+            or price < 0
+        ):
+            raise ValidationError(
+                {
+                    "specifications": f"Проверьте наименование, количество и цену позиции №{item.pk}."
+                }
+            )
+        amount = (quantity * price).quantize(KOPECK, rounding=ROUND_HALF_UP)
+        lines.append(
+            AgreementLine(source.name, source.description, quantity, price, amount)
+        )
+    if not lines:
+        raise ValidationError(
+            {"specifications": "Нет позиций для возмещения расходов."}
+        )
+    return lines
+
+
+def _agreement_data(
+    repair: RepairRequest, agreement_date: date, claimant_id: int
+) -> AgreementData:
+    construction = repair.construction_object
+    contract = repair.rental_contract
+    construction_customer_id = construction.customer_id if construction else None
+    contract_customer_id = contract.customer_id if contract else None
+    errors = repair_context_errors(
+        existing=repair,
+        location=repair.location,
+        is_after_return=repair.is_after_return,
+        construction_object_id=repair.construction_object_id,
+        rental_contract_id=repair.rental_contract_id,
+        construction_customer_id=construction_customer_id,
+        contract_customer_id=contract_customer_id,
+    )
+    if errors:
+        raise ValidationError(errors)
+    if construction is not None:
+        customer = construction.customer
+    elif contract is not None:
+        customer = contract.customer
+    else:
+        raise ValidationError(
+            {"customer": "Не удалось определить ответственного заказчика."}
+        )
+
+    claimant = Client.objects.filter(pk=claimant_id).first()
+    if claimant is None or (
+        not claimant.is_active
+        and (
+            repair.agreement_number is None
+            or repair.agreement_claimant_id != claimant_id
+        )
+    ):
+        raise ValidationError({"agreement_claimant": "Выберите действующего клиента."})
+    for field, role, party in (
+        ("agreement_claimant", "потерпевшего", claimant),
+        ("customer", "ответственного лица", customer),
+    ):
+        if not (party.organization or "").strip() or not party.signer_name.strip():
+            raise ValidationError(
+                {field: f"Укажите полное наименование и ФИО подписанта {role}."}
+            )
+    if contract is not None and not contract.contract_number.strip():
+        raise ValidationError({"rental_contract": "Укажите номер договора аренды."})
+
+    lines = _agreement_lines(repair)
+    total = sum((line.amount for line in lines), Decimal("0.00"))
+    if total <= 0:
+        raise ValidationError(
+            {"specifications": "Сумма возмещения должна быть больше нуля."}
+        )
+    return AgreementData(
+        agreement_date, claimant, customer, contract, construction, lines, total
+    )
+
+
+@transaction.atomic(durable=True)
+def generate_repair_agreement(
+    repair_id: int, *, agreement_date: date, claimant_id: int
+) -> tuple[int, bytes]:
+    # The row lock also serializes ordinary repair updates that replace specifications.
+    repair = get_object_or_404(RepairRequest.objects.select_for_update(), pk=repair_id)
+    data = _agreement_data(repair, agreement_date, claimant_id)
+    locked_repair, number = reserve_agreement_number(repair.pk)
+    document = render_agreement_pdf(data, number)
+    locked_repair.agreement_number = number
+    locked_repair.agreement_date = agreement_date
+    locked_repair.agreement_claimant = data.claimant
+    locked_repair.save(
+        update_fields=["agreement_number", "agreement_date", "agreement_claimant"]
+    )
+    return number, document

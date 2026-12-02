@@ -6,11 +6,13 @@ Migration `0014_repair_agreement_number_sequence` creates the PostgreSQL sequenc
 
 Apply both migrations before deploying code that reads the fields or uses the allocator. The application database role must have `USAGE` or `UPDATE` on the sequence to reserve numbers. The sequence migration is irreversible to preserve the numbering high-water mark. Preserve sequence state during backup, restore, and database moves, including values consumed by deleted repairs or rolled-back transactions. Seeding from current repair rows is only an initialization step. Existing deployments should never reset or recreate the sequence. SQLite applies the metadata migration and skips the PostgreSQL sequence and trigger.
 
-## Future PDF integration
+## Printing API
 
-Within one `transaction.atomic(using=...)` block, call `reserve_agreement_number` for the repair. It takes a row lock and returns the locked repair and either its saved number or a new candidate. Validate the generation request and the current rebillable specifications while holding the repair lock. Prepare the PDF with the selected date and claimant. Save the number, date, and claimant together on the locked repair only after PDF preparation succeeds. Return the PDF after the transaction commits. Propagate validation or preparation failures out of the atomic block so any metadata changes roll back. A first attempt can consume a sequence value without issuing an agreement.
+`POST /api/repair/requests/{id}/agreement/` accepts `agreement_date` (ISO date) and `agreement_claimant` (Client ID). It requires `repairs.print_repairrequest_claim` and returns a PDF attachment named `repair-agreement-{number}.pdf`. Errors use the ordinary JSON API format, including when the client requests PDF.
 
-Prefill the printing dialog using the repair detail fields. An archived claimant can be displayed using the saved ID and name without looking it up in the active Client list. Use the existing `has_rebillable_items` list field for UI availability and recheck eligibility on the server before generating anything. Apply the same rebillable-items check to site and workshop repairs.
+The service locks the repair, validates its current data, reserves or reuses the number, and renders the PDF in one transaction. It saves the number, date, and claimant together after rendering and commits before returning the attachment. A failed first render can leave a sequence gap.
+
+Prefill the printing dialog from the repair detail response. An archived claimant can be printed again when it matches the repair's saved claimant. The list's `has_rebillable_items` value indicates whether the repair contains items to reimburse. The server verifies eligibility again for both site and workshop repairs.
 
 ## PostgreSQL tests
 
