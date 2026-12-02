@@ -12,6 +12,7 @@ LEGAL_REQUISITES_FIELDS = (
     "signer_name",
     "signer_position",
     "signer_authority",
+    "legal_address",
 )
 
 
