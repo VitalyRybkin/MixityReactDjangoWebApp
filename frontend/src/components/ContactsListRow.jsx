@@ -1,48 +1,81 @@
 import { Edit as EditIcon } from '@mui/icons-material'
-import { Stack, TableCell, TableRow, Typography } from '@mui/material'
+import { Box, Stack, TableCell, TableRow, Typography } from '@mui/material'
 
 import ContactsListRowPhoneCard from './ContactsListRowPhoneCard.jsx'
 import DeleteAction from './ui/buttons/DeleteAction.jsx'
 import EditAction from './ui/buttons/EditAction.jsx'
 import EmailLink from './ui/buttons/EmailLink.jsx'
 
-const ContactsListRow = ({ contact, onEdit, onDelete, onDeletePhone, isDeletingContact, isDeletingPhone }) => {
+const ContactsListRow = ({ contact, compact, onEdit, onDelete, onDeletePhone, isDeletingContact, isDeletingPhone }) => {
     const contactId = contact.id
+    const phoneNumbers = contact.phoneNumbers ?? []
+    const deletingContact = isDeletingContact(contactId)
     // Editing snapshots the entire contact, including phoneNumbers. Do not open
     // Edit while a full-array phone deletion is in flight.
-    const isDeletingAnyPhone = (contact.phoneNumbers ?? []).some((phone) =>
-        isDeletingPhone(contactId, phone.phoneNumber),
+    const isDeletingAnyPhone = phoneNumbers.some((phone) => isDeletingPhone(contactId, phone.phoneNumber))
+    const isRowBusy = deletingContact || isDeletingAnyPhone
+    const email = contact.email && <EmailLink email={contact.email} />
+    const phones = (
+        <ContactsListRowPhoneCard
+            contactId={contactId}
+            phoneNumbers={phoneNumbers}
+            onDeletePhone={onDeletePhone}
+            isDeletingPhone={isDeletingPhone}
+            isDeletingContact={deletingContact}
+        />
     )
-    const isRowBusy = isDeletingContact(contactId) || isDeletingAnyPhone
+    const actions = (
+        <Stack direction="row" spacing={1} justifyContent="flex-end">
+            <EditAction
+                aria-label="Изменить контакт"
+                disabled={isRowBusy}
+                onClick={() => onEdit(contact)}
+                icon={<EditIcon fontSize="small" />}
+            />
+            <DeleteAction aria-label="Удалить контакт" onClick={() => onDelete(contactId)} disabled={isRowBusy} />
+        </Stack>
+    )
+
+    if (compact) {
+        const name = [contact.firstName, contact.lastName].filter(Boolean).join(' ')
+
+        return (
+            <Stack
+                component="li"
+                sx={{
+                    p: { xs: 1.5, sm: 2 },
+                    gap: 1,
+                    overflowWrap: 'anywhere',
+                    '&:not(:last-child)': { borderBottom: '1px solid', borderColor: 'divider' },
+                    '& .MuiIconButton-root': { minWidth: 44, minHeight: 44 },
+                }}
+            >
+                <Box>
+                    <Typography component="h3" variant="h6">
+                        {name || 'Без имени'}
+                    </Typography>
+                    {contact.position && (
+                        <Typography variant="body2" color="text.secondary">
+                            {contact.position}
+                        </Typography>
+                    )}
+                </Box>
+                {email}
+                {phoneNumbers.length > 0 && phones}
+                {actions}
+            </Stack>
+        )
+    }
 
     return (
-        <TableRow hover>
+        <TableRow hover sx={{ overflowWrap: 'anywhere' }}>
             <TableCell>{contact.firstName || '—'}</TableCell>
             <TableCell>{contact.lastName || '—'}</TableCell>
             <TableCell>{contact.position || '—'}</TableCell>
 
-            <TableCell>{contact.email ? <EmailLink email={contact.email} /> : <Typography>—</Typography>}</TableCell>
-
-            <TableCell sx={{ minWidth: 200, py: 1 }}>
-                <ContactsListRowPhoneCard
-                    contactId={contactId}
-                    phoneNumbers={contact.phoneNumbers}
-                    onDeletePhone={onDeletePhone}
-                    isDeletingPhone={isDeletingPhone}
-                    isDeletingContact={isDeletingContact(contactId)}
-                />
-            </TableCell>
-
-            <TableCell align="right">
-                <Stack direction="row" spacing={1} justifyContent="flex-end">
-                    <EditAction
-                        disabled={isRowBusy}
-                        onClick={() => onEdit(contact)}
-                        icon={<EditIcon fontSize="small" />}
-                    />
-                    <DeleteAction onClick={() => onDelete(contactId)} disabled={isRowBusy} />
-                </Stack>
-            </TableCell>
+            <TableCell>{email || '—'}</TableCell>
+            <TableCell sx={{ minWidth: 180, py: 1 }}>{phones}</TableCell>
+            <TableCell align="right">{actions}</TableCell>
         </TableRow>
     )
 }

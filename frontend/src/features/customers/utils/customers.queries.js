@@ -179,10 +179,12 @@ export function useUpdateCustomer() {
     const queryClient = useQueryClient()
     return useMutation({
         mutationFn: updateCustomer,
-        onSuccess: async (_, variables) => {
-            await queryClient.invalidateQueries({ queryKey: customerKeys.list() })
-            await queryClient.invalidateQueries({ queryKey: customerKeys.detail(variables.id) })
-        },
+        onSuccess: (_, { id }) =>
+            Promise.all([
+                queryClient.invalidateQueries({ queryKey: customerKeys.list() }),
+                queryClient.invalidateQueries({ queryKey: customerKeys.detail(id) }),
+                queryClient.invalidateQueries({ queryKey: ['object-detail', customerApiPaths.detail(id)] }),
+            ]),
     })
 }
 

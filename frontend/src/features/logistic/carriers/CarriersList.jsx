@@ -7,15 +7,18 @@ import ConfirmDialog from '../../../components/ui/feedback/ConfirmDialog.jsx'
 import useConfirm from '../../../hooks/useConfirm.js'
 import { useConfirmDelete } from '../../../hooks/useConfirmDelete.js'
 import useSnackbar from '../../../hooks/useSnackbar.js'
+import { useAuth } from '../../../pages/auth/context/useAuth.js'
+import { PERMISSIONS } from '../../../pages/auth/permissions.js'
 
 import CarrierDialog from './CarrierDialog.jsx'
 import { useDeleteCarrier, useGetCarriers } from './utils/carriers.queries.js'
 
 export default function CarriersList() {
     const { data: carriers = [], isPending, error, refetch } = useGetCarriers()
+    const { hasPermission } = useAuth()
 
     const deleteCarrier = useDeleteCarrier()
-    const [carrierDialogOpen, setCarrierDialogOpen] = useState(false)
+    const [dialog, setDialog] = useState({ open: false, carrier: null })
     const { confirm, askConfirm, closeConfirm, handleConfirm } = useConfirm()
     const { snack, showSnackbar, closeSnackbar } = useSnackbar()
 
@@ -35,13 +38,14 @@ export default function CarriersList() {
         })
     }
 
-    const handleCarrierSaved = async () => {
-        await refetch()
+    const closeDialog = () => setDialog((current) => ({ ...current, open: false }))
 
-        setCarrierDialogOpen(false)
-
-        showSnackbar('Перевозчик добавлен!', 'success')
+    const handleCarrierSaved = () => {
+        closeDialog()
+        showSnackbar(dialog.carrier ? 'Перевозчик обновлён!' : 'Перевозчик добавлен!', 'success')
     }
+
+    const canEdit = hasPermission(PERMISSIONS.carriers.change)
 
     return (
         <>
@@ -51,7 +55,7 @@ export default function CarriersList() {
                 loading={isPending || deleteCarrier.isPending}
                 error={error}
                 onRetry={refetch}
-                onAdd={() => setCarrierDialogOpen(true)}
+                onAdd={() => setDialog({ open: true, carrier: null })}
                 renderRow={(carrier) => (
                     <ObjectListViewRow
                         title={carrier.name}
@@ -60,15 +64,18 @@ export default function CarriersList() {
                         email={carrier.email}
                         phone={carrier.phone}
                         to={`/carriers/${carrier.id}`}
+                        canEdit={canEdit}
+                        onEdit={() => setDialog({ open: true, carrier })}
                         onDelete={() => handleDeleteCarrier(carrier)}
                     />
                 )}
             />
 
             <CarrierDialog
-                open={carrierDialogOpen}
-                mode="create"
-                onClose={() => setCarrierDialogOpen(false)}
+                open={dialog.open}
+                mode={dialog.carrier ? 'edit' : 'create'}
+                initialData={dialog.carrier}
+                onClose={closeDialog}
                 onSaved={handleCarrierSaved}
             />
 

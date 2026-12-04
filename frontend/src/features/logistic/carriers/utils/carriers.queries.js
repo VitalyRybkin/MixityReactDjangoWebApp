@@ -110,12 +110,12 @@ export function useUpdateCarrier() {
     const queryClient = useQueryClient()
     return useMutation({
         mutationFn: updateCarrier,
-        onSuccess: (_, variables) => {
-            return Promise.all([
+        onSuccess: (_, { id }) =>
+            Promise.all([
                 queryClient.invalidateQueries({ queryKey: carrierKeys.list() }),
-                queryClient.invalidateQueries({ queryKey: carrierKeys.detail(variables.id) }),
-            ])
-        },
+                queryClient.invalidateQueries({ queryKey: carrierKeys.detail(id) }),
+                queryClient.invalidateQueries({ queryKey: ['object-detail', carrierApiPaths.detail(id)] }),
+            ]),
     })
 }
 
