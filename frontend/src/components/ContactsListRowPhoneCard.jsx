@@ -33,19 +33,26 @@ export default function ContactsListRowPhoneCard({
                             </Tooltip>
                         }
                         sx={{
-                            mb: 0.5,
-                            alignItems: 'center',
-                            '& .MuiChip-label': { display: 'flex', alignItems: 'center' },
+                            height: 'auto',
+                            minHeight: { xs: 44, md: 32 },
+                            px: 0.5,
+                            borderRadius: 0.75,
+                            '& .MuiChip-label': {
+                                minWidth: 0,
+                                whiteSpace: 'normal',
+                                overflowWrap: 'anywhere',
+                            },
                             '& .MuiChip-deleteIcon': {
-                                display: 'flex',
-                                alignItems: 'center',
+                                flexShrink: 0,
+                                width: { xs: 44, md: 18 },
+                                height: { xs: 44, md: 18 },
+                                p: { xs: 1.5, md: 0 },
+                                mr: { xs: 0, md: '5px' },
                                 color: 'error.main',
                                 '&:hover': {
                                     color: 'error.dark',
                                 },
                             },
-                            padding: '1rem 0.5rem',
-                            borderRadius: '0.5rem',
                         }}
                     />
                 )

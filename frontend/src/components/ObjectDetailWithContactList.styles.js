@@ -1,6 +1,9 @@
+import { entityTableListSx } from '../styles/entityTableList.styles.js'
+
 export const objectDetailWithContactListSx = {
     page: {
-        p: 3,
+        ...entityTableListSx.responsivePage,
+        overflowWrap: 'anywhere',
     },
 
     card: {
