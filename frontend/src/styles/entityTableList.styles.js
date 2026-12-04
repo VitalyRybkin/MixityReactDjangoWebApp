@@ -3,6 +3,15 @@ export const entityTableListSx = {
         p: 3,
     },
 
+    responsivePage: {
+        px: { xs: 0, sm: 2, md: 3 },
+        pt: { xs: 0, sm: 2, md: 3 },
+        pb: 3,
+        '& > .MuiBreadcrumbs-root': {
+            pl: { xs: 0, md: 2 },
+        },
+    },
+
     divider: {
         mb: 3,
     },

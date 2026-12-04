@@ -55,7 +55,7 @@ const ObjectListView = ({
               )
 
     return (
-        <Box sx={listSx.page}>
+        <Box sx={listSx.responsivePage}>
             <AppBreadcrumbs />
 
             <PageHeader
@@ -63,6 +63,8 @@ const ObjectListView = ({
                 actions={
                     addTo || onAdd ? (
                         <AddAction
+                            aria-label="Добавить"
+                            sx={sx.addAction}
                             onClick={(event) => {
                                 if (onAdd) {
                                     event.currentTarget.blur()
@@ -117,8 +119,8 @@ const ObjectListView = ({
                 </Box>
             ) : filteredItems.length > 0 ? (
                 <TableContainer>
-                    <Table size="small" sx={listSx.table}>
-                        <TableBody>
+                    <Table role="table" size="small" sx={sx.table}>
+                        <TableBody role="rowgroup" sx={sx.body}>
                             {filteredItems.map((item, index) => (
                                 <React.Fragment key={item?.id ?? index}>{renderRow(item)}</React.Fragment>
                             ))}
