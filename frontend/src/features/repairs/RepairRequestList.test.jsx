@@ -488,7 +488,7 @@ describe('repair agreement printing from the request list', () => {
         await eventually(() => expect(saveAs).toHaveBeenCalledOnce())
         expect(api.post).toHaveBeenCalledWith(
             repairRequestsApiPaths.agreement(1),
-            { agreement_date: '2026-12-02', agreement_claimant: 99 },
+            { agreement_date: '2026-12-02', agreement_claimant: 99, with_seal: false },
             expect.any(Object),
         )
     })
@@ -503,6 +503,7 @@ describe('repair agreement printing from the request list', () => {
         await waitForClaimants()
         await changeAgreementDate('2026-12-03')
         await pickClaimant('Другой активный клиент')
+        await click(dialog().querySelector('input[type="checkbox"]'))
         const callsBefore = pageCalls().length
         const form = dialog().querySelector('form')
         await act(async () => {
@@ -512,7 +513,7 @@ describe('repair agreement printing from the request list', () => {
         await eventually(() => expect(dialogButton('Подготовка PDF...').disabled).toBe(true))
         expect(api.post).toHaveBeenCalledExactlyOnceWith(
             repairRequestsApiPaths.agreement(1),
-            { agreement_date: '2026-12-03', agreement_claimant: 13 },
+            { agreement_date: '2026-12-03', agreement_claimant: 13, with_seal: true },
             { responseType: 'blob', headers: { Accept: 'application/pdf' } },
         )
         expect(dialogButton('Отмена').disabled).toBe(true)

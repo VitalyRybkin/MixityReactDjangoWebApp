@@ -3,10 +3,12 @@ import { useId, useRef, useState } from 'react'
 import {
     Alert,
     Button,
+    Checkbox,
     Dialog,
     DialogActions,
     DialogContent,
     DialogTitle,
+    FormControlLabel,
     FormHelperText,
     Stack,
     TextField,
@@ -22,11 +24,14 @@ import { useGetClients } from '../clients/utils/clients.queries.js'
 
 import { usePrintRepairAgreement } from './utils/repair.queries.js'
 
+const dialogPaddingX = { xs: 3, sm: 5 }
+
 export default function RepairAgreementPrintDialog({ request, onClose, onPrinted }) {
     const formId = useId()
     const savedClaimantId = request.agreement_claimant == null ? '' : String(request.agreement_claimant)
     const [agreementDate, setAgreementDate] = useState(() => request.agreement_date || formatDate(new Date()))
     const [claimantId, setClaimantId] = useState(savedClaimantId)
+    const [withSeal, setWithSeal] = useState(false)
     const [error, setError] = useState('')
     const [claimantError, setClaimantError] = useState('')
     const submitting = useRef(false)
@@ -72,7 +77,11 @@ export default function RepairAgreementPrintDialog({ request, onClose, onPrinted
         try {
             const { blob, filename } = await printAgreement.mutateAsync({
                 id: request.id,
-                payload: { agreement_date: agreementDate, agreement_claimant: Number(claimantId) },
+                payload: {
+                    agreement_date: agreementDate,
+                    agreement_claimant: Number(claimantId),
+                    with_seal: withSeal,
+                },
             })
             saveAs(blob, filename)
             onPrinted()
@@ -81,7 +90,11 @@ export default function RepairAgreementPrintDialog({ request, onClose, onPrinted
             if (fieldError) {
                 setClaimantError(Array.isArray(fieldError) ? fieldError.join(' ') : String(fieldError))
             } else {
-                setError(err.response?.data?.messages?.[0] || firstError(err))
+                const sealError = err.response?.data?.errors?.with_seal
+                setError(
+                    (Array.isArray(sealError) ? sealError.join(' ') : sealError) ||
+                    err.response?.data?.messages?.[0] || firstError(err),
+                )
             }
         } finally {
             submitting.current = false
@@ -97,8 +110,10 @@ export default function RepairAgreementPrintDialog({ request, onClose, onPrinted
             onClose={handleClose}
             disableEscapeKeyDown={pending}
         >
-            <DialogTitle id={`${formId}-title`}>Печать соглашения</DialogTitle>
-            <DialogContent>
+            <DialogTitle id={`${formId}-title`} sx={{ px: dialogPaddingX, pt: 3 }}>
+                Печать соглашения
+            </DialogTitle>
+            <DialogContent sx={{ px: dialogPaddingX, pb: 3 }}>
                 <Stack component="form" id={formId} onSubmit={handleSubmit} spacing={2} sx={{ mt: 1 }}>
                     <Typography>
                         {request.agreement_number != null
@@ -148,9 +163,19 @@ export default function RepairAgreementPrintDialog({ request, onClose, onPrinted
                             </FormHelperText>
                         )}
                     </Stack>
+                    <FormControlLabel
+                        label="С печатью"
+                        disabled={pending}
+                        control={
+                            <Checkbox
+                                checked={withSeal}
+                                onChange={(event) => setWithSeal(event.target.checked)}
+                            />
+                        }
+                    />
                 </Stack>
             </DialogContent>
-            <DialogActions>
+            <DialogActions sx={{ px: dialogPaddingX, pb: 3 }}>
                 <Button onClick={handleClose} disabled={pending}>
                     Отмена
                 </Button>
