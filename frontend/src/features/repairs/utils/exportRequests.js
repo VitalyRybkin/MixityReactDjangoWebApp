@@ -35,6 +35,9 @@ export async function exportRequestsToExcel(requests, filters = {}) {
         'Сумма заявки': request.request_sum != null
             ? Number(request.request_sum)
             : null,
+        'Перевыставлено': request.rebillable_sum != null
+            ? Number(request.rebillable_sum)
+            : null,
         'Статус': STATUS_LABELS[request.status] ?? request.status ?? '',
         'Место ремонта': LOCATION_LABELS[request.location] ?? request.location ?? '',
         'Запрос на ремонт': request.description ?? '',
@@ -51,6 +54,7 @@ export async function exportRequestsToExcel(requests, filters = {}) {
         'Адрес объекта',
         'Ремонтирующая организация',
         'Сумма заявки',
+        'Перевыставлено',
         'Статус',
         'Место ремонта',
         'Запрос на ремонт',
@@ -69,6 +73,8 @@ export async function exportRequestsToExcel(requests, filters = {}) {
 
     worksheet.getColumn('Сумма заявки').width = 18
     worksheet.getColumn('Сумма заявки').numFmt = '#,##0.00'
+    worksheet.getColumn('Перевыставлено').width = 18
+    worksheet.getColumn('Перевыставлено').numFmt = '#,##0.00'
 
     styleExcelHeader(worksheet, { wrapText: true })
 

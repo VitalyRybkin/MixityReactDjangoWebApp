@@ -23,6 +23,7 @@ credentials/*
 
 media
 staticfiles
+repairs/seals/mishenkin.png
 
 README.md
 Makefile
