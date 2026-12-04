@@ -12,9 +12,23 @@ import EmailLink from './ui/buttons/EmailLink.jsx'
 import IconAction from './ui/buttons/IconAction.jsx'
 import ViewAction from './ui/buttons/ViewAction.jsx'
 
-const ObjectListViewRow = ({ title, subtitle, address, email, phone, fileUrl, to, onDelete }) => {
+const ObjectListViewRow = ({
+    title,
+    subtitle,
+    address,
+    email,
+    phone,
+    fileUrl,
+    to,
+    canEdit = true,
+    onEdit,
+    onDelete,
+}) => {
     const navigate = useNavigate()
     const location = useLocation()
+    const editActionProps = onEdit
+        ? { onClick: onEdit }
+        : { component: RouterLink, to: `${to.replace(/\/$/, '')}/edit`, state: { from: location.pathname } }
 
     return (
         <TableRow role="row" hover onClick={() => navigate(to)} sx={sx.row}>
@@ -98,15 +112,9 @@ const ObjectListViewRow = ({ title, subtitle, address, email, phone, fileUrl, to
 
             <TableCell role="cell" align="right" sx={sx.actionsCell} onClick={(event) => event.stopPropagation()}>
                 <Stack direction="row" spacing={1} justifyContent="flex-end" sx={sx.actions}>
-                    <EditAction
-                        aria-label="Изменить"
-                        component={RouterLink}
-                        to={`${to.replace(/\/$/, '')}/edit`}
-                        state={{
-                            from: location.pathname,
-                        }}
-                        icon={<EditIcon fontSize="small" />}
-                    />
+                    {canEdit && (
+                        <EditAction aria-label="Изменить" icon={<EditIcon fontSize="small" />} {...editActionProps} />
+                    )}
 
                     <DeleteAction aria-label="Удалить" onClick={onDelete} disabled={!onDelete} />
                 </Stack>
