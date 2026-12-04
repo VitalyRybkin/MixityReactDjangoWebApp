@@ -98,6 +98,7 @@ services:
       - django_static:/app/staticfiles
       - django_media:/app/media
       - ./backend/credentials/seed_users.json:/app/credentials/seed_users.json:ro
+      - ./backend/repairs/seals/mishenkin.png:/app/repairs/seals/mishenkin.png:ro
 
     expose:
       - "8000"

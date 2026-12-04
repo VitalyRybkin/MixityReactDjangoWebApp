@@ -1,10 +1,14 @@
+import re
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
+from io import BytesIO
+from pathlib import Path
 from typing import Literal, overload
 
 from django.db import transaction
 from django.shortcuts import get_object_or_404
+from PIL import Image
 from rest_framework.exceptions import ValidationError
 
 from order.models import Client, ConstructionObject, Customer, RentalContract
@@ -14,6 +18,23 @@ from repairs.services.repair_agreement_pdf import render_agreement_pdf
 from repairs.services.repair_request_context import repair_context_errors
 
 KOPECK = Decimal("0.01")
+COMPANY_SEAL_PATH = Path(__file__).resolve().parents[1] / "seals" / "mishenkin.png"
+
+
+def _company_seal(signer_name: str) -> bytes:
+    if not re.search(r"\bМишенькин\b", signer_name, re.IGNORECASE):
+        raise ValidationError(
+            {"with_seal": "Печать доступна только для подписанта Мишенькина."}
+        )
+    try:
+        seal = COMPANY_SEAL_PATH.read_bytes()
+        with Image.open(BytesIO(seal), formats=["PNG"]) as image:
+            image.load()
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise ValidationError(
+            {"with_seal": "Файл печати mishenkin.png отсутствует или повреждён."}
+        ) from exc
+    return seal
 
 
 @dataclass(frozen=True)
@@ -148,6 +169,7 @@ def generate_repair_agreement(
     *,
     agreement_date: date,
     claimant_id: int,
+    with_seal: bool = False,
     include_customer_name: Literal[True],
     include_object_name: Literal[True],
 ) -> tuple[int, bytes, str, str | None]: ...
@@ -159,6 +181,7 @@ def generate_repair_agreement(
     *,
     agreement_date: date,
     claimant_id: int,
+    with_seal: bool = False,
     include_customer_name: Literal[True],
     include_object_name: Literal[False] = False,
 ) -> tuple[int, bytes, str]: ...
@@ -170,6 +193,7 @@ def generate_repair_agreement(
     *,
     agreement_date: date,
     claimant_id: int,
+    with_seal: bool = False,
     include_customer_name: Literal[False] = False,
     include_object_name: Literal[False] = False,
 ) -> tuple[int, bytes]: ...
@@ -181,14 +205,16 @@ def generate_repair_agreement(
     *,
     agreement_date: date,
     claimant_id: int,
+    with_seal: bool = False,
     include_customer_name: bool = False,
     include_object_name: bool = False,
 ) -> tuple[int, bytes] | tuple[int, bytes, str] | tuple[int, bytes, str, str | None]:
     # The row lock also serializes ordinary repair updates that replace specifications.
     repair = get_object_or_404(RepairRequest.objects.select_for_update(), pk=repair_id)
     data = _agreement_data(repair, agreement_date, claimant_id)
+    seal = _company_seal(data.claimant.signer_name) if with_seal else None
     locked_repair, number = reserve_agreement_number(repair.pk)
-    document = render_agreement_pdf(data, number)
+    document = render_agreement_pdf(data, number, seal=seal)
     locked_repair.agreement_number = number
     locked_repair.agreement_date = agreement_date
     locked_repair.agreement_claimant = data.claimant

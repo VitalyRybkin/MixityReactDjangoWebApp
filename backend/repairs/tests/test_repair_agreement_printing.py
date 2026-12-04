@@ -2,6 +2,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from decimal import Decimal
 from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Barrier
 from unittest import skipUnless
 from unittest.mock import patch
@@ -13,6 +15,7 @@ from django.test import SimpleTestCase
 from django.urls import reverse
 from django.utils.http import content_disposition_header
 from drf_spectacular.generators import SchemaGenerator
+from PIL import Image
 from pypdf import PdfReader
 from rest_framework.test import APIClient, APITestCase, APITransactionTestCase
 
@@ -131,6 +134,90 @@ class TestRepairAgreementAPI(TestLoggerMixin, APITestCase):
         self.assertIsNone(self.repair.agreement_number)
         self.assertIsNone(self.repair.agreement_date)
         self.assertIsNone(self.repair.agreement_claimant_id)
+
+    def test_company_seal_is_optional_in_downloaded_pdf(self) -> None:
+        self.claimant.signer_name = "Мишенькин Иван Иванович"
+        self.claimant.signer_position = "Генеральный директор"
+        self.claimant.save(update_fields=["signer_name", "signer_position"])
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "mishenkin.png"
+            Image.new("RGBA", (30, 20), (0, 0, 255, 128)).save(path)
+            with (
+                patch("repairs.services.repair_agreement.COMPANY_SEAL_PATH", path),
+                patch(
+                    "repairs.services.repair_agreement.reserve_agreement_number",
+                    return_value=(self.repair, 42),
+                ),
+            ):
+                reference_signature_line: str | None = None
+                for payload, expected_images in (
+                    (self.payload, 0),
+                    ({**self.payload, "with_seal": False}, 0),
+                    ({**self.payload, "with_seal": True}, 1),
+                ):
+                    with self.subTest(payload=payload):
+                        response = self.client.post(self.url, payload, format="json")
+                        self.assertEqual(response.status_code, 200)
+                        pages = PdfReader(BytesIO(response.content)).pages
+                        self.assertEqual(
+                            sum(len(page.images) for page in pages), expected_images
+                        )
+                        title_baselines: list[float] = []
+                        signature_baselines: list[float] = []
+                        signature_lines: list[str] = []
+
+                        def collect_baselines(
+                            text: str,
+                            cm: list[float],
+                            tm: list[float],
+                            _font: object,
+                            _font_size: float,
+                        ) -> None:
+                            baseline = tm[4] * cm[1] + tm[5] * cm[3] + cm[5]
+                            if text.strip() == "Генеральный директор":
+                                title_baselines.append(baseline)
+                            elif text.strip().startswith("________________"):
+                                signature_baselines.append(baseline)
+                                signature_lines.append(text.split(maxsplit=1)[0])
+
+                        for page in pages:
+                            page.extract_text(visitor_text=collect_baselines)
+                        self.assertEqual(len(title_baselines), 2)
+                        self.assertEqual(len(signature_baselines), 2)
+                        self.assertAlmostEqual(
+                            title_baselines[0], title_baselines[1], places=3
+                        )
+                        self.assertAlmostEqual(
+                            signature_baselines[0], signature_baselines[1], places=3
+                        )
+                        if reference_signature_line is None:
+                            reference_signature_line = signature_lines[0]
+                        self.assertEqual(
+                            signature_lines, [reference_signature_line] * 2
+                        )
+                        self.assertGreater(title_baselines[0], signature_baselines[0])
+
+    def test_requested_seal_rejects_other_signers_and_unavailable_png(self) -> None:
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "mishenkin.png"
+            with patch("repairs.services.repair_agreement.COMPANY_SEAL_PATH", path):
+                payload = {**self.payload, "with_seal": True}
+                Image.new("RGB", (10, 10)).save(path)
+                response = self.client.post(self.url, payload, format="json")
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("with_seal", response.data["errors"])
+
+                self.claimant.signer_name = "Мишенькин Иван Иванович"
+                self.claimant.save(update_fields=["signer_name"])
+                path.unlink()
+                response = self.client.post(self.url, payload, format="json")
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("with_seal", response.data["errors"])
+                path.write_bytes(b"Invalid PNG")
+                response = self.client.post(self.url, payload, format="json")
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("with_seal", response.data["errors"])
+        self.assert_metadata_is_empty()
 
     def test_denies_unauthenticated_and_ordinary_crud_users(self) -> None:
         """Anonymous users and ordinary repair editors cannot print."""

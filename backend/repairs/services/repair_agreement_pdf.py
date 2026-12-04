@@ -13,11 +13,13 @@ from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_RIGHT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import (
     Flowable,
+    Image,
     KeepTogether,
     LongTable,
     Paragraph,
@@ -34,6 +36,7 @@ TITLE = "Соглашение о возмещении расходов на ре
 FONT = "RepairAgreementSerif"
 FONT_BOLD = "RepairAgreementSerifBold"
 FONT_DIR = Path(__file__).resolve().parents[1] / "fonts"
+SIGNATURE_LINE = "_" * 24
 _font_lock = Lock()
 
 REQUISITES = (
@@ -246,12 +249,108 @@ def _party_details(
     return cells
 
 
-def _party_signature(party: Client | Customer, body: ParagraphStyle) -> list[Flowable]:
-    signature: list[Flowable] = []
-    if party.signer_position.strip():
-        signature.append(_paragraph(party.signer_position, body))
-    signature.append(_paragraph(f"________________ / {party.signer_name} /", body))
-    return signature
+class _SealedSignature(Flowable):
+    def __init__(self, signature: Paragraph, seal: bytes) -> None:
+        super().__init__()
+        self.signature = signature
+        # The outer ring of mishenkin.png spans 103 of the 150 image pixels.
+        image_width = 40 * mm * 150 / 103
+        self.seal = Image(
+            BytesIO(seal), width=image_width, height=image_width, kind="bound"
+        )
+        line_width = pdfmetrics.stringWidth(
+            SIGNATURE_LINE, signature.style.fontName, signature.style.fontSize
+        )
+        # Keep the right edge of the ring inside the printed signature line.
+        self.seal_x = line_width - self.seal.drawWidth * 124 / 150 - 3
+        self.underline_depth = signature.style.fontSize + 1.5
+        # The handwritten signature ends near 73% of the way down this PNG.
+        height_above_underline = self.seal.drawHeight * 0.73
+        self.height_below_underline = self.seal.drawHeight - height_above_underline
+        # The PNG's blank top margin can extend into the padding below the title.
+        self.top_padding = max(
+            0,
+            height_above_underline - self.underline_depth - self.seal.drawHeight * 0.14,
+        )
+
+    def wrap(self, availWidth: float, availHeight: float) -> tuple[float, float]:
+        self.width, signature_height = self.signature.wrap(availWidth, availHeight)
+        self.bottom_padding = max(
+            0, self.underline_depth + self.height_below_underline - signature_height
+        )
+        self.height = signature_height + self.bottom_padding
+        return self.width, self.height
+
+    def draw(self) -> None:
+        self.signature.drawOn(self.canv, 0, self.bottom_padding)
+        underline_y = self.height - self.underline_depth
+        self.seal.drawOn(
+            self.canv, self.seal_x, underline_y - self.height_below_underline
+        )
+
+
+def _signature_table(
+    data: AgreementData,
+    width: float,
+    body: ParagraphStyle,
+    heading: ParagraphStyle,
+    seal: bytes | None,
+) -> Table:
+    parties = (data.claimant, data.customer)
+    position_style = ParagraphStyle("AgreementSignerPosition", parent=body, leading=11)
+    positions = [
+        (
+            [_paragraph(party.signer_position, position_style)]
+            if party.signer_position.strip()
+            else []
+        )
+        for party in parties
+    ]
+    has_positions = any(positions)
+    claimant_paragraph = _paragraph(
+        f"{SIGNATURE_LINE} / {data.claimant.signer_name} /", body
+    )
+    customer_signature = _paragraph(
+        f"{SIGNATURE_LINE} / {data.customer.signer_name} /", body
+    )
+    claimant_signature: Flowable = claimant_paragraph
+    claimant_width = width * 3 / 5
+    position_padding = 16.0 if has_positions else 0.0
+    signature_padding = 0.0 if has_positions else 16.0
+    if seal is not None:
+        sealed_signature = _SealedSignature(claimant_paragraph, seal)
+        claimant_signature = sealed_signature
+        seal_padding = sealed_signature.top_padding
+        if has_positions:
+            signature_padding = max(0, seal_padding - 2 * body.leading) * (2 / 3)
+            # Keep the seal clear of the requisites as it overlaps the title row.
+            position_padding = max(
+                position_padding,
+                seal_padding - position_style.leading - signature_padding + 6,
+            )
+        else:
+            signature_padding += seal_padding
+    return Table(
+        [
+            [
+                _party_details(data.claimant, "Потерпевший", body, heading),
+                _party_details(data.customer, "Ответственное лицо", body, heading),
+            ],
+            positions,
+            [claimant_signature, customer_signature],
+        ],
+        colWidths=[claimant_width, width - claimant_width],
+        style=TableStyle(
+            [
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("TOPPADDING", (0, 1), (-1, 1), position_padding),
+                ("BOTTOMPADDING", (0, 1), (-1, 1), 0),
+                ("TOPPADDING", (0, 2), (-1, 2), signature_padding),
+                ("NOSPLIT", (0, 1), (-1, 2)),
+            ]
+        ),
+        hAlign="LEFT",
+    )
 
 
 def _page_number(canvas: Canvas, doc: SimpleDocTemplate) -> None:
@@ -261,7 +360,9 @@ def _page_number(canvas: Canvas, doc: SimpleDocTemplate) -> None:
     canvas.restoreState()
 
 
-def render_agreement_pdf(data: AgreementData, agreement_number: int) -> bytes:
+def render_agreement_pdf(
+    data: AgreementData, agreement_number: int, *, seal: bytes | None = None
+) -> bytes:
     _register_fonts()
     buffer = BytesIO()
     doc = SimpleDocTemplate(
@@ -421,33 +522,7 @@ def render_agreement_pdf(data: AgreementData, agreement_number: int) -> bytes:
             KeepTogether(
                 [
                     _paragraph("6. АДРЕСА, РЕКВИЗИТЫ И ПОДПИСИ СТОРОН", heading),
-                    Table(
-                        [
-                            [
-                                _party_details(
-                                    data.claimant, "Потерпевший", details, heading
-                                ),
-                                _party_details(
-                                    data.customer,
-                                    "Ответственное лицо",
-                                    details,
-                                    heading,
-                                ),
-                            ],
-                            [
-                                _party_signature(data.claimant, details),
-                                _party_signature(data.customer, details),
-                            ],
-                        ],
-                        colWidths=[width / 2, width / 2],
-                        style=TableStyle(
-                            [
-                                ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                                ("TOPPADDING", (0, 1), (-1, 1), 8),
-                            ]
-                        ),
-                        hAlign="LEFT",
-                    ),
+                    _signature_table(data, width, details, heading, seal),
                 ]
             ),
         ]

@@ -97,6 +97,7 @@ class RepairAgreementPrintAPIView(GenericAPIView):
             pk,
             agreement_date=serializer.validated_data["agreement_date"],
             claimant_id=serializer.validated_data["agreement_claimant"],
+            with_seal=serializer.validated_data["with_seal"],
             include_customer_name=True,
             include_object_name=True,
         )
