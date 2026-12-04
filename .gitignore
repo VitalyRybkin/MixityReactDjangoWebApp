@@ -9,6 +9,7 @@ __pycache__/
 *.so
 
 # ---- Python / Django (backend) ----
+/backend/repairs/seals/mishenkin.png
 backend/.env
 backend/credentials/
 backend/.env.*

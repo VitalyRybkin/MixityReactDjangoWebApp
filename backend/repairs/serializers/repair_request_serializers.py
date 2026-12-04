@@ -336,6 +336,11 @@ class RepairRequestExportReadSerializer(serializers.ModelSerializer):
         decimal_places=2,
         read_only=True,
     )
+    rebillable_sum = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        read_only=True,
+    )
 
     class Meta:
         model = RepairRequest
@@ -350,6 +355,7 @@ class RepairRequestExportReadSerializer(serializers.ModelSerializer):
             "construction_object_address",
             "repair_company",
             "request_sum",
+            "rebillable_sum",
             "description",
             "inspection_description",
             "closing_description",

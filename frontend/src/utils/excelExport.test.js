@@ -81,7 +81,11 @@ describe('Excel export utilities', () => {
     })
 
     it('preserves repair amounts, date text, and worksheet styling', async () => {
-        await exportRequestsToExcel([{ request_date: '2026-11-01', request_sum: '12.30' }], {
+        await exportRequestsToExcel([{
+            request_date: '2026-11-01',
+            request_sum: '12.30',
+            rebillable_sum: '4.50',
+        }], {
             dateTo: '2026-11-02',
         })
 
@@ -91,6 +95,10 @@ describe('Excel export utilities', () => {
         expect(sheet.getCell('B2').value).toBe('01.11.2026')
         expect(sheet.getCell('H2').value).toBe(12.3)
         expect(sheet.getCell('H2').numFmt).toBe('#,##0.00')
+        expect(sheet.getCell('H1').value).toBe('Сумма заявки')
+        expect(sheet.getCell('I1').value).toBe('Перевыставлено')
+        expect(sheet.getCell('I2').value).toBe(4.5)
+        expect(sheet.getCell('I2').numFmt).toBe('#,##0.00')
         expect(sheet.getCell('A1').alignment.wrapText).toBe(true)
         expect(sheet.getCell('A2').border.top.style).toBe('thin')
         expect(sheet.getColumn(6).width).toBe(35)

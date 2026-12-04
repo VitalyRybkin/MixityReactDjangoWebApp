@@ -1,6 +1,15 @@
 from typing import Any, Protocol
 
-from django.db.models import DecimalField, Exists, F, OuterRef, QuerySet, Subquery, Sum
+from django.db.models import (
+    DecimalField,
+    Exists,
+    F,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+    Sum,
+)
 from django.db.models.functions import Coalesce
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter
@@ -301,3 +310,17 @@ class RepairRequestsExportAPIView(RepairRequestQuerySetMixin, BaseListAPIView):
         IsAuthenticated,
         RepairRequestExportPermission,
     ]
+
+    def get_queryset(self) -> QuerySet[RepairRequest]:
+        return (
+            super()
+            .get_queryset()
+            .annotate(
+                rebillable_sum=Sum(
+                    F("specifications__quantity") * F("specifications__price_per_item"),
+                    filter=Q(specifications__is_rebillable=True),
+                    default=0,
+                    output_field=DecimalField(max_digits=12, decimal_places=2),
+                )
+            )
+        )

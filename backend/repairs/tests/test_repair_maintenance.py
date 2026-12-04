@@ -3,6 +3,8 @@
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.test import TestCase
 from rest_framework.exceptions import ValidationError
+from rest_framework.request import Request
+from rest_framework.test import APIRequestFactory
 
 from core.tests.utils import TestLoggerMixin
 from order.tests.factories import (
@@ -21,6 +23,7 @@ from repairs.serializers.repair_request_serializers import (
     RepairRequestReadSerializer,
     RepairRequestWriteSerializer,
 )
+from repairs.views.repair_request_views import RepairRequestsExportAPIView
 
 
 class TestRepairMaintenance(TestLoggerMixin, TestCase):
@@ -305,6 +308,32 @@ class TestRepairMaintenance(TestLoggerMixin, TestCase):
             "Read and export without object",
             "Read and export serializers handled a missing object",
         )
+
+    def test_export_sums_only_priced_rebillable_items(self) -> None:
+        service = RepairService.objects.create(name="Диагностика")
+        for quantity, price, is_rebillable in [
+            ("2.50", "12.00", True),
+            ("1.00", "5.50", True),
+            ("2.00", "10.00", False),
+            ("1.00", None, True),
+        ]:
+            RepairSpecification.objects.create(
+                repair_request=self.site,
+                service=service,
+                quantity=quantity,
+                price_per_item=price,
+                is_rebillable=is_rebillable,
+            )
+        maintenance = RepairRequest.objects.create(location="workshop")
+        view = RepairRequestsExportAPIView()
+        view.request = Request(APIRequestFactory().get("/"))
+
+        rows = RepairRequestExportReadSerializer(view.get_queryset(), many=True).data
+        by_id = {row["id"]: row for row in rows}
+
+        self.assertEqual(by_id[self.site.pk]["request_sum"], "55.50")
+        self.assertEqual(by_id[self.site.pk]["rebillable_sum"], "35.50")
+        self.assertEqual(by_id[maintenance.pk]["rebillable_sum"], "0.00")
 
     def test_site_and_return_mismatched_contract_customer(self) -> None:
         self._logger_header(
