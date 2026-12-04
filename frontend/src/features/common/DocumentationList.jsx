@@ -1,8 +1,10 @@
-import React, { useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 
+import EmailIcon from '@mui/icons-material/Email'
 import {
     Box,
     Button,
+    ButtonBase,
     Checkbox,
     CircularProgress,
     Dialog,
@@ -15,7 +17,6 @@ import {
     TableBody,
     TableCell,
     TableContainer,
-    TableHead,
     TableRow,
     Typography,
 } from '@mui/material'
@@ -25,7 +26,7 @@ import AppBreadcrumbs from '../../components/AppBreadcrumbs.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
 import ErrorState from '../../components/ui/ErrorState.jsx'
 import DownloadAction from '../../components/ui/buttons/DownloadAction.jsx'
-import EmailLink from '../../components/ui/buttons/EmailLink.jsx'
+import IconAction from '../../components/ui/buttons/IconAction.jsx'
 import AppSnackbar from '../../components/ui/feedback/AppSnackbar.jsx'
 import useSnackbar from '../../hooks/useSnackbar.js'
 import { entityTableListSx as listSx } from '../../styles/entityTableList.styles.js'
@@ -54,6 +55,7 @@ export default function DocumentationListPage() {
     const [emailPreparing, setEmailPreparing] = useState(false)
     const [preparedEmail, setPreparedEmail] = useState(null)
     const emailInFlight = useRef(false)
+    const emailLabel = emailPreparing ? 'Подготовка ссылок…' : 'Отправить'
 
     const { snack, showSnackbar, closeSnackbar } = useSnackbar()
 
@@ -120,24 +122,29 @@ export default function DocumentationListPage() {
     }
 
     return (
-        <Box sx={listSx.page}>
+        <Box sx={listSx.responsivePage}>
             <AppBreadcrumbs />
 
             <PageHeader
                 title="Документация"
                 actions={
-                    <>
-                        {downloadLoading && <CircularProgress size={20} />}
-
-                        <Stack direction="row" spacing={2}>
-                            <EmailLink
-                                title={emailPreparing ? 'Подготовка ссылок…' : 'Отправить'}
-                                onClick={handleSendEmail}
-                                disabled={!selectedDocs.length || emailPreparing}
-                            />
-                            <DownloadAction onClick={handleDownloadAll} />
-                        </Stack>
-                    </>
+                    <Stack direction="row" sx={sx.headerActions}>
+                        <IconAction
+                            title={emailLabel}
+                            aria-label={emailLabel}
+                            onClick={handleSendEmail}
+                            disabled={!selectedDocs.length || emailPreparing}
+                        >
+                            <EmailIcon fontSize="small" />
+                        </IconAction>
+                        <DownloadAction
+                            aria-label="Скачать"
+                            aria-busy={downloadLoading}
+                            loading={downloadLoading}
+                            disabled={!selectedDocs.length}
+                            onClick={handleDownloadAll}
+                        />
+                    </Stack>
                 }
             />
 
@@ -150,68 +157,93 @@ export default function DocumentationListPage() {
                 </Box>
             ) : (
                 <TableContainer>
-                    <Table sx={listSx.table}>
+                    <Table role="table" aria-label="Документация" sx={sx.table}>
                         {uniqueTags.map((tag) => {
                             const filteredDocs = normalizedDocs.filter((doc) => doc.tags.includes(tag))
                             const allSelectedInTag = filteredDocs.every((d) => selectedDocs.includes(d.id))
+                            const someSelectedInTag = filteredDocs.some((d) => selectedDocs.includes(d.id))
 
                             if (filteredDocs.length === 0) return null
 
                             return (
-                                <React.Fragment key={tag}>
-                                    <TableHead sx={listSx.tableHead}>
-                                        <TableRow>
-                                            <TableCell padding="checkbox">
-                                                <Checkbox
-                                                    indeterminate={
-                                                        selectedDocs.some((id) =>
-                                                            filteredDocs.map((d) => d.id).includes(id),
-                                                        ) && !allSelectedInTag
+                                <TableBody key={tag} role="rowgroup" sx={sx.group}>
+                                    <TableRow role="row" sx={sx.tagRow}>
+                                        <TableCell role="cell" padding="checkbox" sx={sx.checkboxCell}>
+                                            <Checkbox
+                                                indeterminate={someSelectedInTag && !allSelectedInTag}
+                                                checked={allSelectedInTag}
+                                                slotProps={{ input: { 'aria-label': `Выбрать все документы: ${tag}` } }}
+                                                onChange={() => {
+                                                    const ids = filteredDocs.map((d) => d.id)
+                                                    if (allSelectedInTag) {
+                                                        setSelectedDocs((prev) =>
+                                                            prev.filter((id) => !ids.includes(id)),
+                                                        )
+                                                    } else {
+                                                        setSelectedDocs((prev) =>
+                                                            Array.from(new Set([...prev, ...ids])),
+                                                        )
                                                     }
-                                                    checked={allSelectedInTag}
-                                                    onChange={() => {
-                                                        const ids = filteredDocs.map((d) => d.id)
-                                                        if (allSelectedInTag) {
-                                                            setSelectedDocs((prev) =>
-                                                                prev.filter((id) => !ids.includes(id)),
-                                                            )
-                                                        } else {
-                                                            setSelectedDocs((prev) =>
-                                                                Array.from(new Set([...prev, ...ids])),
-                                                            )
-                                                        }
+                                                }}
+                                            />
+                                        </TableCell>
+                                        <TableCell
+                                            component="th"
+                                            scope="rowgroup"
+                                            role="rowheader"
+                                            colSpan={2}
+                                            sx={sx.tagCell}
+                                        >
+                                            {tag}
+                                        </TableCell>
+                                    </TableRow>
+                                    {filteredDocs.map((doc) => (
+                                        <TableRow
+                                            key={doc.id}
+                                            role="row"
+                                            hover
+                                            onClick={() => handleViewDocument(doc)}
+                                            sx={sx.documentRow}
+                                        >
+                                            <TableCell
+                                                role="cell"
+                                                padding="checkbox"
+                                                sx={[sx.checkboxCell, Boolean(doc.status) && sx.documentCheckboxCell]}
+                                            >
+                                                <Checkbox
+                                                    checked={selectedDocs.includes(doc.id)}
+                                                    slotProps={{
+                                                        input: {
+                                                            'aria-label': `Выбрать документ: ${doc.title || 'Без названия'}`,
+                                                        },
                                                     }}
+                                                    onChange={(e) => {
+                                                        e.stopPropagation()
+                                                        handleSelect(doc.id)
+                                                    }}
+                                                    onClick={(e) => e.stopPropagation()}
                                                 />
                                             </TableCell>
-                                            <TableCell colSpan={2} sx={sx.tagCell}>
-                                                {tag}
+                                            <TableCell role="cell" sx={sx.titleCell}>
+                                                <ButtonBase
+                                                    sx={sx.documentButton}
+                                                    onClick={(event) => {
+                                                        event.stopPropagation()
+                                                        handleViewDocument(doc)
+                                                    }}
+                                                >
+                                                    {doc.title || 'Без названия'}
+                                                </ButtonBase>
+                                            </TableCell>
+                                            <TableCell
+                                                role="cell"
+                                                sx={[sx.statusCell, !doc.status && sx.missingStatus]}
+                                            >
+                                                {doc.status || '-'}
                                             </TableCell>
                                         </TableRow>
-                                    </TableHead>
-                                    <TableBody>
-                                        {filteredDocs.map((doc) => (
-                                            <TableRow
-                                                key={doc.id}
-                                                hover
-                                                onClick={() => handleViewDocument(doc)}
-                                                sx={sx.documentRow}
-                                            >
-                                                <TableCell padding="checkbox">
-                                                    <Checkbox
-                                                        checked={selectedDocs.includes(doc.id)}
-                                                        onChange={(e) => {
-                                                            e.stopPropagation()
-                                                            handleSelect(doc.id)
-                                                        }}
-                                                        onClick={(e) => e.stopPropagation()}
-                                                    />
-                                                </TableCell>
-                                                <TableCell>{doc.title || 'Без названия'}</TableCell>
-                                                <TableCell>{doc.status || '-'}</TableCell>
-                                            </TableRow>
-                                        ))}
-                                    </TableBody>
-                                </React.Fragment>
+                                    ))}
+                                </TableBody>
                             )
                         })}
                     </Table>
@@ -221,9 +253,7 @@ export default function DocumentationListPage() {
             <Dialog open={Boolean(preparedEmail)} onClose={() => setPreparedEmail(null)}>
                 <DialogTitle>Отправить документацию</DialogTitle>
                 <DialogContent>
-                    <Typography>
-                        Ссылки действуют до {preparedEmail?.expiresAt.toLocaleString('ru-RU')}.
-                    </Typography>
+                    <Typography>Ссылки действуют до {preparedEmail?.expiresAt.toLocaleString('ru-RU')}.</Typography>
                 </DialogContent>
                 <DialogActions>
                     <Button onClick={() => setPreparedEmail(null)}>Отмена</Button>

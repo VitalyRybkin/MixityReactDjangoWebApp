@@ -1,9 +1,8 @@
-import React from 'react'
 import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom'
 
 import { Edit as EditIcon } from '@mui/icons-material'
 import PhoneIcon from '@mui/icons-material/Phone'
-import { Box, Stack, TableCell, TableRow, Typography } from '@mui/material'
+import { Box, Link, Stack, TableCell, TableRow, Typography } from '@mui/material'
 
 import { objectListViewRowSx as sx } from './ObjectListViewRow.styles.js'
 import { Separator } from './ui/Separator.jsx'
@@ -18,26 +17,30 @@ const ObjectListViewRow = ({ title, subtitle, address, email, phone, fileUrl, to
     const location = useLocation()
 
     return (
-        <TableRow hover onClick={() => navigate(to)} sx={sx.row}>
-            <TableCell sx={sx.titleCell}>{title || 'Без названия'}</TableCell>
+        <TableRow role="row" hover onClick={() => navigate(to)} sx={sx.row}>
+            <TableCell role="cell" sx={sx.titleCell}>
+                <Link
+                    component={RouterLink}
+                    to={to}
+                    color="inherit"
+                    underline="hover"
+                    onClick={(event) => event.stopPropagation()}
+                >
+                    {title || 'Без названия'}
+                </Link>
+            </TableCell>
 
-            <TableCell sx={sx.detailsCell}>
+            <TableCell role="cell" sx={sx.detailsCell}>
                 <Box sx={sx.details}>
-                    <Box sx={sx.detailsRow}>
-                        {subtitle && (
-                            <Typography variant="body2" sx={sx.detail}>
-                                {subtitle}
-                            </Typography>
-                        )}
+                    {(subtitle || address) && (
+                        <Box sx={sx.detailsRow}>
+                            {subtitle && <Typography variant="body2">{subtitle}</Typography>}
 
-                        {subtitle && address && <Separator />}
+                            {subtitle && address && <Separator />}
 
-                        {address && (
-                            <Typography variant="body2" sx={sx.detail}>
-                                {address}
-                            </Typography>
-                        )}
-                    </Box>
+                            {address && <Typography variant="body2">{address}</Typography>}
+                        </Box>
+                    )}
 
                     {(email || phone || fileUrl) && (
                         <Box sx={sx.detailsRow}>
@@ -60,6 +63,7 @@ const ObjectListViewRow = ({ title, subtitle, address, email, phone, fileUrl, to
 
                                     <IconAction
                                         title="Позвонить"
+                                        aria-label="Позвонить"
                                         onClick={() => {
                                             window.location.href = `tel:${phone}`
                                         }}
@@ -82,6 +86,7 @@ const ObjectListViewRow = ({ title, subtitle, address, email, phone, fileUrl, to
 
                                     <ViewAction
                                         title="Схема проезда"
+                                        aria-label="Схема проезда"
                                         onClick={() => window.open(fileUrl, '_blank', 'noopener,noreferrer')}
                                     />
                                 </Stack>
@@ -91,9 +96,10 @@ const ObjectListViewRow = ({ title, subtitle, address, email, phone, fileUrl, to
                 </Box>
             </TableCell>
 
-            <TableCell align="right" sx={sx.actionsCell} onClick={(event) => event.stopPropagation()}>
-                <Stack direction="row" spacing={1} justifyContent="flex-end">
+            <TableCell role="cell" align="right" sx={sx.actionsCell} onClick={(event) => event.stopPropagation()}>
+                <Stack direction="row" spacing={1} justifyContent="flex-end" sx={sx.actions}>
                     <EditAction
+                        aria-label="Изменить"
                         component={RouterLink}
                         to={`${to.replace(/\/$/, '')}/edit`}
                         state={{
@@ -102,7 +108,7 @@ const ObjectListViewRow = ({ title, subtitle, address, email, phone, fileUrl, to
                         icon={<EditIcon fontSize="small" />}
                     />
 
-                    <DeleteAction onClick={onDelete} disabled={!onDelete} />
+                    <DeleteAction aria-label="Удалить" onClick={onDelete} disabled={!onDelete} />
                 </Stack>
             </TableCell>
         </TableRow>
