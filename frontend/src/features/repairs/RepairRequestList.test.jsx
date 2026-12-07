@@ -14,8 +14,9 @@ import { PERMISSIONS } from '../../pages/auth/permissions.js'
 import { clientApiPaths } from '../clients/utils/clientApiPaths.js'
 
 import RepairRequestListPage from './RepairRequestList.jsx'
+import { exportRequestsToExcel } from './utils/exportRequests.js'
 import { repairRequestsApiPaths } from './utils/repairApiPaths.js'
-import { repairRequestsKeys } from './utils/repair.queries.js'
+import { fetchExportRequests, fetchRepairRequests, repairRequestsKeys } from './utils/repair.queries.js'
 
 vi.mock('../../api.js', () => ({ default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }))
 vi.mock('file-saver', () => ({ saveAs: vi.fn() }))
@@ -33,12 +34,28 @@ const LIST_URL = repairRequestsApiPaths.listCreate()
 const request = (id) => ({
     id,
     request_date: '2026-11-16',
-    construction_object: { name: `Object ${id}`, customer_name: 'Customer', address: 'Address' },
+    construction_object: { id: 8, name: `Object ${id}`, customer: 7, customer_name: 'Customer', address: 'Address' },
     status: 'open',
     location: 'site',
+    logistics_type: null,
+    rental_contract: 9,
+    repair_company: 10,
+    is_after_return: false,
     request_sum: '100.00',
     has_rebillable_items: false,
 })
+const scenarios = [
+    { ...request(1), logistics_type: 'delivery', has_rebillable_items: true },
+    { ...request(2), logistics_type: 'pickup', has_rebillable_items: true },
+    { ...request(3), has_rebillable_items: true },
+    { ...request(4), location: 'workshop', is_after_return: true, has_rebillable_items: true },
+]
+const journalPermissions = new Set([
+    PERMISSIONS.repairRequests.view,
+    PERMISSIONS.repairRequests.add,
+    PERMISSIONS.repairRequests.delete,
+    PERMISSIONS.repairRequests.export,
+])
 const deferred = () => {
     let resolve
     let reject
@@ -61,10 +78,16 @@ let respondToDetail
 let respondToClients
 let respondToExport
 
-const pageData = (page) => ({
-    count: serverRows.length,
-    results: serverRows.slice((page - 1) * 10, page * 10),
-})
+const pageData = (page, { logistics_type, location } = {}) => {
+    const filteredRows = serverRows.filter((row) =>
+        (!logistics_type || String(row.logistics_type) === logistics_type) &&
+        (!location || row.location === location)
+    )
+    return {
+        count: filteredRows.length,
+        results: filteredRows.slice((page - 1) * 10, page * 10),
+    }
+}
 const visibleIds = () => [...container.querySelectorAll('tbody tr')]
     .map((row) => Number(row.querySelector('td')?.textContent))
 const selectedPage = () => Number(container.querySelector('[aria-current="page"]')?.textContent)
@@ -77,19 +100,12 @@ const button = (label, scope = container) => {
 }
 const dialog = () => document.querySelector('[role="dialog"]')
 
+// Avoid nested async act() polling: it can leave React 19 and React Query
+// updates overlapping, leading to cascading failures after the first timeout.
 const eventually = async (assertion) => {
-    let lastError
-    for (let attempt = 0; attempt < 100; attempt += 1) {
-        try {
-            assertion()
-            return
-        } catch (error) {
-            lastError = error
-        }
-        await act(async () => new Promise((resolve) => setTimeout(resolve, 5)))
-    }
-    throw lastError
+    await vi.waitFor(assertion, { timeout: 4000, interval: 25 })
 }
+
 const click = async (element) => {
     expect(element).not.toBeNull()
     await act(async () => element.click())
@@ -98,8 +114,8 @@ function LocationProbe() {
     return <output data-testid="location">{useLocation().pathname}</output>
 }
 
-const renderList = async (count = 11, { rebillable = false } = {}) => {
-    serverRows = Array.from({ length: count }, (_, index) => ({
+const renderList = async (count = 11, { rebillable = false, rows } = {}) => {
+    serverRows = rows ?? Array.from({ length: count }, (_, index) => ({
         ...request(index + 1),
         has_rebillable_items: rebillable,
     }))
@@ -142,14 +158,15 @@ beforeEach(() => {
     vi.mocked(api.delete).mockReset()
     vi.mocked(api.post).mockReset()
     vi.mocked(saveAs).mockReset()
-    vi.mocked(useAuth).mockReturnValue({ hasPermission: () => false })
+    vi.mocked(exportRequestsToExcel).mockReset()
+    vi.mocked(useAuth).mockReturnValue({ hasPermission: (permission) => journalPermissions.has(permission) })
     globalThis.Blob = NodeBlob
     localStorage.clear()
     client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
-    respondToList = (page) => pageData(page)
+    respondToList = pageData
     respondToExport = () => []
     respondToDetail = () => ({
         ...request(1), agreement_number: null, agreement_date: null,
@@ -162,7 +179,7 @@ beforeEach(() => {
     ]
     vi.mocked(api.get).mockImplementation(async (url, config) => {
         if (url === repairRequestsApiPaths.export()) return { data: await respondToExport() }
-        if (url === LIST_URL) return { data: await respondToList(Number(config.params.page || 1)) }
+        if (url === LIST_URL) return { data: await respondToList(Number(config.params.page || 1), config.params) }
         if (url === '/api/repair/companies/') return { data: [] }
         if (url === repairRequestsApiPaths.detail(1)) return { data: await respondToDetail() }
         if (url === clientApiPaths.listCreate()) return { data: await respondToClients() }
@@ -362,7 +379,7 @@ describe('repair request pagination after concurrent changes', () => {
 
 const enablePrinting = () => {
     vi.mocked(useAuth).mockReturnValue({
-        hasPermission: (permission) => permission === PERMISSIONS.repairRequests.printClaim,
+        hasPermission: (permission) => journalPermissions.has(permission) || permission === PERMISSIONS.repairRequests.printClaim,
     })
 }
 const dateInput = () => dialog()?.querySelector('input[type="date"]')
@@ -394,6 +411,148 @@ const pdfResponse = () => ({
         'content-disposition': 'attachment; filename="repair-agreement-21.pdf"',
     },
 })
+const chooseFilter = async (id, name) => {
+    const select = container.querySelector(`#${id}[role="combobox"]`)
+    expect(select).not.toBeNull()
+    const anchorBounds = vi.spyOn(select.parentElement, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 200, 40))
+    try {
+        await act(async () => select.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })))
+        const option = [...document.querySelectorAll('[role="option"]')].find((item) => item.textContent === name)
+        await click(option)
+    } finally {
+        anchorBounds.mockRestore()
+    }
+}
+const openFilters = () => click(
+    [...container.querySelectorAll('button')].find((element) => element.textContent === 'Фильтры'),
+)
+
+describe('repair request operations in the journal and export', () => {
+    it('labels all four scenarios and limits agreement actions to regular repairs', async () => {
+        enablePrinting()
+        await renderList(4, { rows: scenarios })
+
+        const rows = [...container.querySelectorAll('tbody tr')]
+        expect(rows.map((row) => row.cells[5].textContent)).toEqual([
+            'Доставка', 'Вывоз', 'Ремонт на объекте', 'Ремонт в мастерской',
+        ])
+        expect(rows.map((row) => button('Печать соглашения', row)?.disabled)).toEqual([
+            undefined, undefined, false, false,
+        ])
+        expect(dialog()).toBeNull()
+        expect(api.post).not.toHaveBeenCalled()
+    })
+
+    it('filters by all three values, combines the regular repair filter with location, and resets', async () => {
+        await renderList(4, { rows: scenarios })
+        await openFilters()
+
+        for (const [label, value, ids] of [
+            ['Доставка', 'delivery', [1]],
+            ['Вывоз', 'pickup', [2]],
+            ['Обычный ремонт', 'null', [3, 4]],
+        ]) {
+            await chooseFilter('repair-logistics', label)
+            await click(button('Применить'))
+            await eventually(() => expect(visibleIds()).toEqual(ids))
+            expect(api.get).toHaveBeenLastCalledWith(LIST_URL, {
+                params: expect.objectContaining({ page: 1, logistics_type: value }),
+            })
+        }
+
+        await chooseFilter('repair-location', 'В мастерской')
+        await click(button('Применить'))
+        await eventually(() => expect(visibleIds()).toEqual([4]))
+        expect(api.get).toHaveBeenLastCalledWith(LIST_URL, {
+            params: expect.objectContaining({ location: 'workshop', logistics_type: 'null' }),
+        })
+
+        await click(button('Сбросить'))
+        await eventually(() => expect(visibleIds()).toEqual([1, 2, 3, 4]))
+        expect(localStorage.getItem('repair_requests_filters')).toBeNull()
+        expect(container.querySelector('#repair-logistics').parentElement.querySelector('input').value).toBe('')
+    })
+
+    it('exports the applied filter snapshot with the selected logistics value and no pagination', async () => {
+        const pickup = scenarios.find((row) => row.logistics_type === 'pickup')
+        const exportRows = [{
+            id: pickup.id,
+            request_date: pickup.request_date,
+            status: pickup.status,
+            location: pickup.location,
+            logistics_type: pickup.logistics_type,
+            customer: pickup.construction_object.customer_name,
+            construction_object: pickup.construction_object.name,
+            repair_company: 'ООО Сервис',
+            request_sum: pickup.request_sum,
+            rebillable_sum: '25.00',
+        }]
+        respondToExport = () => exportRows
+        await renderList(4, { rows: scenarios })
+        await openFilters()
+        await chooseFilter('repair-logistics', 'Вывоз')
+        await click(button('Применить'))
+        await eventually(() => expect(visibleIds()).toEqual([2]))
+        await chooseFilter('repair-logistics', 'Доставка')
+        await click(button('Экспорт в Excel'))
+
+        await eventually(() => {
+            expect(api.get).toHaveBeenLastCalledWith(repairRequestsApiPaths.export(), {
+                params: { date_from: expect.any(String), date_to: expect.any(String), logistics_type: 'pickup' },
+            })
+            expect(exportRequestsToExcel).toHaveBeenCalledExactlyOnceWith(
+                exportRows,
+                expect.objectContaining({ logisticsType: 'pickup' }),
+            )
+        })
+    })
+
+    it('hides export, add, and delete if the viewer lacks those permissions', async () => {
+        vi.mocked(useAuth).mockReturnValue({
+            hasPermission: (permission) => permission === PERMISSIONS.repairRequests.view,
+        })
+        await renderList(1)
+        expect(button('Экспорт в Excel')).toBeNull()
+        expect(button('Добавить')).toBeNull()
+        expect(button('Удалить')).toBeNull()
+    })
+
+    it('sends the existing filters alongside regular repair and keys exports by operation', async () => {
+        const filters = {
+            dateFrom: '2026-11-01',
+            dateTo: '2026-11-10',
+            status: 'closed',
+            location: 'workshop',
+            logisticsType: 'null',
+            repairCompanyId: 10,
+            customerId: 7,
+            objectId: 8,
+            page: 2,
+            pageSize: 5,
+        }
+        const filterParams = {
+            date_from: '2026-11-01',
+            date_to: '2026-11-10',
+            status: 'closed',
+            location: 'workshop',
+            logistics_type: 'null',
+            repair_company_id: 10,
+            customer_id: 7,
+            object_id: 8,
+        }
+        respondToList = () => ({ count: 0, results: [] })
+        await fetchRepairRequests(filters)
+        expect(api.get).toHaveBeenLastCalledWith(LIST_URL, {
+            params: { ...filterParams, page: 2, page_size: 5 },
+        })
+        await fetchExportRequests(filters)
+        expect(api.get).toHaveBeenLastCalledWith(repairRequestsApiPaths.export(), { params: filterParams })
+        expect(repairRequestsKeys.requests_export(filters)).not.toEqual(
+            repairRequestsKeys.requests_export({ ...filters, logisticsType: '' }),
+        )
+    })
+})
+
 const savedAgreement = (claimant = 12, name = 'Активный клиент') => ({
     ...request(1),
     agreement_number: 21,
@@ -415,6 +574,17 @@ describe('repair agreement printing from the request list', () => {
         await click(button('Печать соглашения'))
         expect(api.get).not.toHaveBeenCalledWith(repairRequestsApiPaths.detail(1))
         expect(dialog()).toBeNull()
+    })
+
+    it.each(['delivery', 'pickup'])('does not open the agreement if the fresh detail is now %s', async (logisticsType) => {
+        enablePrinting()
+        respondToDetail = () => ({ ...request(1), logistics_type: logisticsType })
+        await renderList(1, { rebillable: true })
+        await openPrint()
+        await eventually(() => expect(button('Печать соглашения').disabled).toBe(false))
+        expect(api.get).toHaveBeenCalledWith(repairRequestsApiPaths.detail(1))
+        expect(dialog()).toBeNull()
+        expect(api.post).not.toHaveBeenCalled()
     })
 
     it('keeps printing locked until Excel export finishes', async () => {

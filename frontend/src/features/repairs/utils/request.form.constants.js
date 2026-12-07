@@ -12,6 +12,7 @@ export const createEmptyRequestForm = () => ({
     closing_date: '',
     status: 'open',
     location: 'site',
+    logistics_type: null,
     customerId: '',
     construction_object: '',
     // null: suggest an active contract; '': explicitly no contract (legacy edit).
@@ -30,3 +31,5 @@ export const locationOptions = {
     site: 'На объекте',
     workshop: 'В мастерской',
 }
+
+export const isRepairAgreementEligible = (request) => request != null && request.logistics_type == null
