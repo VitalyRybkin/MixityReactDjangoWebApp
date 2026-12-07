@@ -27,6 +27,7 @@ from order.tests.factories import (
     CustomerFactory,
     RentalContractFactory,
 )
+from repairs.models import RepairCompany
 from repairs.models.repair_request import (
     RepairPart,
     RepairRequest,
@@ -303,6 +304,57 @@ class TestRepairAgreementAPI(TestLoggerMixin, APITestCase):
         self._logger_success(
             "Rebillable items", "A repair without rebillable items cannot be printed"
         )
+
+    def test_rejects_logistics_before_reserving_an_agreement_number(self) -> None:
+        self.repair.repair_company = RepairCompany.objects.create(name="Repair company")
+        with (
+            patch(
+                "repairs.services.repair_agreement.reserve_agreement_number"
+            ) as reserve,
+            patch("repairs.services.repair_agreement.render_agreement_pdf") as render,
+        ):
+            for logistics_type in RepairRequest.LogisticsType.values:
+                with self.subTest(logistics_type=logistics_type):
+                    self.repair.logistics_type = logistics_type
+                    self.repair.save(update_fields=["logistics_type", "repair_company"])
+                    response = self.client.post(
+                        self.url,
+                        self.payload,
+                        format="json",
+                        HTTP_ACCEPT="application/pdf",
+                    )
+                    self.assertEqual(response.status_code, 400, response.data)
+                    self.assertEqual(response["Content-Type"], "application/json")
+                    self.assertIn("logistics_type", response.data["errors"])
+                    self.assert_metadata_is_empty()
+            reserve.assert_not_called()
+            render.assert_not_called()
+
+    def test_agreement_preserves_zero_service_quantity_and_exact_fractional_total(
+        self,
+    ) -> None:
+        service_item = self.repair.specifications.get(service__isnull=False)
+        service_item.quantity = Decimal("0.5")
+        service_item.price_per_item = Decimal("20.00")
+        service_item.save(update_fields=["quantity", "price_per_item"])
+        RepairSpecification.objects.create(
+            repair_request=self.repair,
+            service=service_item.service,
+            quantity=0,
+            price_per_item=Decimal("20.00"),
+            is_rebillable=True,
+        )
+
+        data = _agreement_data(self.repair, AGREEMENT_DATE, self.claimant.pk)
+        self.assertEqual(
+            [
+                (line.quantity, line.amount)
+                for line in data.lines
+                if line.category == "service"
+            ],
+            [(Decimal("0.5"), Decimal("10.00")), (Decimal("0"), Decimal("0.00"))],
+        )
+        self.assertEqual(data.total, Decimal("13.33"))
 
     def test_rejects_invalid_monetary_values(self) -> None:
         """Invalid quantities, prices, and totals are rejected."""
@@ -692,6 +744,19 @@ class TestPostgresRepairAgreementPrinting(TestLoggerMixin, APITransactionTestCas
                 "SELECT last_value, is_called FROM repairs_agreement_number_seq"
             )
             return cursor.fetchone()
+
+    def test_logistics_rejections_do_not_advance_the_agreement_sequence(self) -> None:
+        before = self.sequence_state()
+        self.repair.repair_company = RepairCompany.objects.create(name="Repair company")
+        for logistics_type in RepairRequest.LogisticsType.values:
+            with self.subTest(logistics_type=logistics_type):
+                self.repair.logistics_type = logistics_type
+                self.repair.save(update_fields=["logistics_type", "repair_company"])
+                response = self.client.post(
+                    agreement_url(self.repair), self.payload, format="json"
+                )
+                self.assertEqual(response.status_code, 400, response.data)
+                self.assertEqual(self.sequence_state(), before)
 
     def print_agreement(self, repair: RepairRequest, *expected_text: str) -> int:
         """Print a repair agreement and check the response and saved number."""

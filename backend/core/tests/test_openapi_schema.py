@@ -31,6 +31,7 @@ REPAIR_FILTERS = {
     "date_to",
     "status",
     "location",
+    "logistics_type",
     "customer_id",
     "object_id",
     "repair_company_id",
