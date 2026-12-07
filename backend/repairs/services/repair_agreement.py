@@ -73,7 +73,8 @@ def _agreement_lines(repair: RepairRequest) -> list[AgreementLine]:
             source is None
             or not source.name.strip()
             or not quantity.is_finite()
-            or quantity <= 0
+            or quantity < 0
+            or (quantity == 0 and item.service_id is None)
             or price is None
             or not price.is_finite()
             or price < 0
@@ -104,6 +105,11 @@ def _agreement_lines(repair: RepairRequest) -> list[AgreementLine]:
 def _agreement_data(
     repair: RepairRequest, agreement_date: date, claimant_id: int
 ) -> AgreementData:
+    if repair.logistics_type is not None:
+        raise ValidationError(
+            {"logistics_type": "Для доставки и вывоза соглашение не формируется."}
+        )
+
     construction = repair.construction_object
     contract = repair.rental_contract
     construction_customer_id = construction.customer_id if construction else None
@@ -111,6 +117,7 @@ def _agreement_data(
     errors = repair_context_errors(
         existing=repair,
         location=repair.location,
+        logistics_type=repair.logistics_type,
         is_after_return=repair.is_after_return,
         construction_object_id=repair.construction_object_id,
         rental_contract_id=repair.rental_contract_id,

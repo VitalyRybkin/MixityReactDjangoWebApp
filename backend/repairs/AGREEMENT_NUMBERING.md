@@ -12,7 +12,7 @@ Apply both migrations before deploying code that reads the fields or uses the al
 
 The service locks the repair, validates its current data, reserves or reuses the number, and renders the PDF in one transaction. It saves the number, date, and claimant together after rendering and commits before returning the attachment. A failed first render can leave a sequence gap.
 
-Prefill the printing dialog from the repair detail response. An archived claimant can be printed again when it matches the repair's saved claimant. The list's `has_rebillable_items` value indicates whether the repair contains items to reimburse. The server verifies eligibility again for both site and workshop repairs.
+Prefill the printing dialog from the repair detail response. An archived claimant can be printed again when it matches the repair's saved claimant. The list's `has_rebillable_items` value indicates whether the request contains items to reimburse. The server verifies agreement eligibility for both site and workshop repairs. Delivery and pickup requests return a JSON validation error before the service reserves an agreement number, including when their items are rebillable.
 
 ## PostgreSQL tests
 

@@ -1,5 +1,6 @@
 from typing import Any, Protocol
 
+from django.db import transaction
 from django.db.models import (
     DecimalField,
     Exists,
@@ -59,6 +60,16 @@ class RepairRequestQuerySetMixin:
         OpenApiParameter("date_to", OpenApiTypes.DATE, OpenApiParameter.QUERY),
         OpenApiParameter("status", OpenApiTypes.STR, OpenApiParameter.QUERY),
         OpenApiParameter("location", OpenApiTypes.STR, OpenApiParameter.QUERY),
+        OpenApiParameter(
+            "logistics_type",
+            OpenApiTypes.STR,
+            OpenApiParameter.QUERY,
+            enum=[*RepairRequest.LogisticsType.values, "null"],
+            description=(
+                "Filter by delivery or pickup. Use the literal 'null' for regular "
+                "repairs at the site or workshop. Omit to include all request types."
+            ),
+        ),
         OpenApiParameter("customer_id", OpenApiTypes.INT, OpenApiParameter.QUERY),
         OpenApiParameter("object_id", OpenApiTypes.INT, OpenApiParameter.QUERY),
         OpenApiParameter(
@@ -117,6 +128,11 @@ class RepairRequestQuerySetMixin:
 
         if location := params.get("location"):
             queryset = queryset.filter(location=location)
+
+        if logistics_type := params.get("logistics_type"):
+            queryset = queryset.filter(
+                logistics_type=None if logistics_type == "null" else logistics_type
+            )
 
         if customer_id := params.get("customer_id"):
             queryset = queryset.filter(construction_object__customer_id=customer_id)
@@ -191,6 +207,7 @@ class RepairRequestRetrieveUpdateDestroyAPIView(
 
     read_serializer_class = RepairRequestReadSerializer
     write_serializer_class = RepairRequestWriteSerializer
+    schema_include_put = True
 
     serializer_class = RepairRequestWriteSerializer
 
@@ -217,6 +234,17 @@ class RepairRequestRetrieveUpdateDestroyAPIView(
         if self.request.method in ("PUT", "PATCH", "DELETE"):
             return self.write_serializer_class
         return self.read_serializer_class
+
+    def get_queryset(self) -> QuerySet[RepairRequest]:
+        queryset = super().get_queryset()
+        if self.request.method in ("PUT", "PATCH"):
+            return queryset.select_for_update(of=("self",))
+        return queryset
+
+    @transaction.atomic
+    def update(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        # Validate against the same locked row that agreement generation uses.
+        return super().update(request, *args, **kwargs)
 
     def destroy(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         instance = self.get_object()
