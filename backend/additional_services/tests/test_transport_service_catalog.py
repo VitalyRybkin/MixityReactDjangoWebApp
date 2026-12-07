@@ -19,9 +19,9 @@ from additional_services.transport_service_catalog import (
     TransportServiceCatalogSerializer,
 )
 from core.tests.utils import TestLoggerMixin
+from logistic.models import Carrier
 from order.models import RentalContract
 from order.tests.factories import ConstructionObjectFactory
-from repairs.models import RepairCompany
 
 
 class TestTransportServiceCatalog(TestLoggerMixin, APITestCase):
@@ -134,11 +134,10 @@ class TestTransportServiceCatalog(TestLoggerMixin, APITestCase):
             "Permissions", "Listing and creation require the expected permissions"
         )
 
-    def test_item_serializer_derives_name_and_enforces_matching_category(self) -> None:
+    def test_item_serializer_derives_name_and_rejects_specialist_category(self) -> None:
         self._logger_header("TRANSPORT CATALOG: ITEM SERIALIZER VALIDATION")
         transport = TransportService.objects.create(name="Доставка")
         payload = {
-            "category": "transport",
             "transport_service": transport.pk,
             "name": "Подмена",
             "quantity": "1.000",
@@ -154,15 +153,15 @@ class TestTransportServiceCatalog(TestLoggerMixin, APITestCase):
         payload["category"] = "specialist"
         serializer = AdditionalServiceItemWriteSerializer(data=payload)
         self.assertFalse(serializer.is_valid())
-        self.assertIn("transport_service", serializer.errors)
+        self.assertIn("category", serializer.errors)
 
         payload.pop("transport_service")
-        payload["category"] = "transport"
+        payload.pop("category")
         serializer = AdditionalServiceItemWriteSerializer(data=payload)
         self.assertTrue(serializer.is_valid(), serializer.errors)
         self._logger_success(
             "Item validation",
-            "Catalog name, matching category, and legacy input verified",
+            "Catalog name, obsolete category rejection, and free text verified",
         )
 
     def test_new_request_keeps_historical_transport_name_on_catalog_rename(
@@ -174,10 +173,10 @@ class TestTransportServiceCatalog(TestLoggerMixin, APITestCase):
         contract = RentalContract.objects.create(
             customer=obj.customer,
             contract_date=date(2026, 11, 27),
-            contract_number="AS-TRANSPORT-CATALOG-TEST",
+            contract_number="AS-TRANSPORT-TEST",
             is_active=True,
         )
-        company = RepairCompany.objects.create(name="Транспортный исполнитель")
+        carrier = Carrier.objects.create(name="Транспортный исполнитель")
         create_url = reverse(
             f"additional_services:{AdditionalServicesRoutes.LIST_CREATE.name}"
         )
@@ -189,12 +188,10 @@ class TestTransportServiceCatalog(TestLoggerMixin, APITestCase):
                 "direction": "delivery",
                 "construction_object": obj.pk,
                 "rental_contract": contract.pk,
-                "carrier": None,
-                "repair_company": company.pk,
+                "carrier": carrier.pk,
                 "description": "",
                 "items": [
                     {
-                        "category": "transport",
                         "name": "Подменённый текст",
                         "transport_service": transport.pk,
                         "quantity": "1.000",
@@ -220,7 +217,6 @@ class TestTransportServiceCatalog(TestLoggerMixin, APITestCase):
                 "description": "Изменено",
                 "items": [
                     {
-                        "category": "transport",
                         "name": "Манипулятор",
                         "transport_service": transport.pk,
                         "quantity": "1.000",

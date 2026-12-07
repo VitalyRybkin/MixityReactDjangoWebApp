@@ -21,7 +21,6 @@ from core.tests.utils import TestLoggerMixin
 from logistic.models import Carrier
 from order.models import ConstructionObject, RentalContract
 from order.tests.factories import ConstructionObjectFactory
-from repairs.models import RepairCompany
 
 
 class TestAdditionalServicesAPI(
@@ -56,7 +55,6 @@ class TestAdditionalServicesAPI(
         self.obj = cast(ConstructionObject, ConstructionObjectFactory())
         self.other_obj = cast(ConstructionObject, ConstructionObjectFactory())
         self.carrier = Carrier.objects.create(name="Перевозчик А")
-        self.company = RepairCompany.objects.create(name="Механики А")
         self.contract = RentalContract.objects.create(
             customer=self.obj.customer,
             contract_date=date(2026, 11, 25),
@@ -72,7 +70,6 @@ class TestAdditionalServicesAPI(
 
     def item(
         self,
-        category: str = "transport",
         name: str = "Работа манипулятора",
         quantity: str = "2.000",
         cost: str = "1000.00",
@@ -81,7 +78,6 @@ class TestAdditionalServicesAPI(
     ) -> dict[str, str | bool]:
         """Build a specification row in the API’s expected format."""
         return dict(
-            category=category,
             name=name,
             quantity=quantity,
             cost_per_unit=cost,
@@ -98,7 +94,6 @@ class TestAdditionalServicesAPI(
             construction_object=self.obj.pk,
             rental_contract=self.contract.pk,
             carrier=self.carrier.pk,
-            repair_company=None,
             description="Перестановка силосов",
             items=[self.item()],
         )
@@ -112,13 +107,32 @@ class TestAdditionalServicesAPI(
             self.client.post(self.url, self.payload(**changes), format="json"),
         )
 
+    def detail_url(self, pk: int) -> str:
+        return reverse(
+            f"additional_services:{AdditionalServicesRoutes.DETAIL.name}",
+            kwargs={"pk": pk},
+        )
+
     def test_create_carrier_only_transport(self) -> None:
         """Create a transport request and verify its totals and customer."""
         self._logger_header(f"ENDPOINT POST: {self.url}")
         response = self.create()
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
-        self.assertEqual(response.data["service_type"], "site_work_carrier")
-        self.assertEqual(response.data["composition"], "transport_only")
+        self.assertEqual(response.data["carrier"], self.carrier.pk)
+        self.assertEqual(response.data["carrier_name"], self.carrier.name)
+        self.assertEqual(response.data["construction_object"], self.obj.pk)
+        self.assertEqual(response.data["rental_contract"], self.contract.pk)
+        self.assertFalse(
+            {
+                "provider_name",
+                "provider_type",
+                "service_type",
+                "composition",
+                "repair_company",
+            }
+            & response.data.keys()
+        )
+        self.assertFalse({"category", "service"} & response.data["items"][0].keys())
         self.assertEqual(response.data["totals"]["cost"], "2000.00")
         self.assertEqual(response.data["totals"]["charge"], "1500.00")
         self.assertEqual(response.data["totals"]["margin"], "-500.00")
@@ -130,130 +144,45 @@ class TestAdditionalServicesAPI(
             "HTTP 201, customer and totals verified",
         )
 
-    def test_carrier_cannot_have_specialist_items(self) -> None:
-        """Reject specialist work assigned to a carrier."""
-        self._logger_header(f"ENDPOINT POST: {self.url}")
-        response = self.create(items=[self.item("specialist", name="Работа механика")])
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("items", response.data["errors"])
-        self.assertEqual(AdditionalServiceRequest.objects.count(), 0)
-        self._logger_success(
-            "Carrier specialist row rejected", "HTTP 400, no request saved"
-        )
-
-    def test_repair_company_can_supply_only_specialist_for_site_work(self) -> None:
-        """Accept specialist-only site work from a repair company."""
-        self._logger_header(f"ENDPOINT POST: {self.url}")
-        response = self.create(
-            carrier=None,
-            repair_company=self.company.pk,
-            items=[self.item("specialist", "Диагностика")],
-        )
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
-        self.assertEqual(response.data["composition"], "specialist_only")
-        self.assertEqual(response.data["service_type"], "site_work_repair_company")
-        self._logger_success(
-            "Repair company request created", "HTTP 201, specialist-only composition"
-        )
-
-    def test_repair_company_can_supply_only_transport_for_site_work(self) -> None:
-        """Accept transport-only site work from a repair company."""
-        self._logger_header(f"ENDPOINT POST: {self.url}")
-        response = self.create(carrier=None, repair_company=self.company.pk)
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
-        self.assertEqual(response.data["composition"], "transport_only")
-        self._logger_success(
-            "Repair company request created", "HTTP 201, transport-only composition"
-        )
-
-    def test_company_can_supply_both_blocks_and_charge_independently(self) -> None:
-        """Total both categories while charging only rebillable work."""
-        self._logger_header(f"ENDPOINT POST: {self.url}")
-        response = self.create(
-            carrier=None,
-            repair_company=self.company.pk,
-            items=[
-                self.item(),
-                self.item("specialist", "Диагностика", "2.005", "100.00", "300.25"),
-                self.item(
-                    "specialist", "Монтаж", "1.000", "2000.00", "3500.00", rebill=False
-                ),
-                self.item(quantity="3.000", cost="25.12", amount="88.88", rebill=False),
-            ],
-        )
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
-        self.assertEqual(response.data["composition"], "both")
-        totals = response.data["totals"]
-        self.assertEqual(totals["cost"], "4275.86")
-        self.assertEqual(totals["charge"], "1800.25")
-        self.assertEqual(totals["margin"], "-2475.61")
-        self.assertEqual(
-            totals["by_category"],
-            {
-                "transport": {
-                    "cost": "2075.36",
-                    "charge": "1500.00",
-                    "margin": "-575.36",
-                    "count": 2,
-                },
-                "specialist": {
-                    "cost": "2200.50",
-                    "charge": "300.25",
-                    "margin": "-1900.25",
-                    "count": 2,
-                },
-            },
-        )
-        self.assertEqual(
-            [row["rebill_amount"] for row in response.data["items"]],
-            ["1500.00", "300.25", "0.00", "0.00"],
-        )
-        self.assertEqual(
-            list(
-                AdditionalServiceItem.objects.filter(
-                    request_id=response.data["id"], is_rebillable=False
-                ).values_list("rebill_amount", flat=True)
-            ),
-            [Decimal("0.00"), Decimal("0.00")],
-        )
-        self._logger_success(
-            "Both categories included in totals", "Only rebillable work charged"
-        )
-
-    def test_delivery_and_return_require_transport_even_for_repair_company(
-        self,
-    ) -> None:
-        """Require a transport row for both delivery and return requests."""
-        self._logger_header(f"ENDPOINT POST: {self.url}")
+    def test_delivery_and_return_require_items(self) -> None:
         for direction in ("delivery", "return"):
             with self.subTest(direction=direction):
-                response = self.create(
-                    direction=direction,
-                    carrier=None,
-                    repair_company=self.company.pk,
-                    items=[self.item("specialist")],
-                )
+                response = self.create(direction=direction, items=[])
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
                 self.assertIn("items", response.data["errors"])
-        self._logger_success(
-            "Delivery and return without transport rejected",
-            "HTTP 400 for both directions",
-        )
 
-    def test_carrier_requires_exactly_one_provider(self) -> None:
-        """Reject requests with either zero or two providers."""
-        self._logger_header(f"ENDPOINT POST: {self.url}")
-        for providers in (
-            {"carrier": None, "repair_company": None},
-            {"carrier": self.carrier.pk, "repair_company": self.company.pk},
+    def test_carrier_is_required_and_must_exist(self) -> None:
+        missing = self.payload()
+        del missing["carrier"]
+        for payload in (
+            missing,
+            self.payload(carrier=None),
+            self.payload(carrier=999999),
         ):
-            with self.subTest(providers=providers):
-                response = self.create(**providers)
+            with self.subTest(carrier=payload.get("carrier")):
+                response = self.client.post(self.url, payload, format="json")
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self._logger_success(
-            "Invalid provider combinations rejected",
-            "HTTP 400 for zero or two providers",
+                self.assertIn("carrier", response.data["errors"])
+
+    def test_repair_company_and_specialist_fields_are_rejected(self) -> None:
+        rejected_request = self.create(repair_company=1)
+        self.assertEqual(rejected_request.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("repair_company", rejected_request.data["errors"])
+
+        for field, value in (("category", "specialist"), ("service", 1)):
+            with self.subTest(field=field):
+                response = self.create(items=[{**self.item(), field: value}])
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn(field, response.data["errors"]["items"][0])
+
+        self.assertFalse(AdditionalServiceRequest.objects.exists())
+
+    def test_old_carrier_payload_can_send_empty_repair_fields(self) -> None:
+        response = self.create(
+            repair_company=None,
+            items=[{**self.item(), "category": "transport", "service": None}],
         )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
 
     def test_contract_must_match_construction_object_customer(self) -> None:
         """Reject a rental contract belonging to another customer."""
@@ -273,50 +202,131 @@ class TestAdditionalServicesAPI(
         self.assertIn("rental_contract", response.data["errors"])
         self._logger_success("Contract required", "HTTP 400")
 
-    def test_missing_items_and_zero_quantity_rejected(self) -> None:
-        """Reject empty specifications and rows with zero quantity."""
-        self._logger_header(f"ENDPOINT POST: {self.url}")
-        self.assertEqual(self.create(items=[]).status_code, status.HTTP_400_BAD_REQUEST)
-        response = self.create(items=[self.item(quantity="0.000")])
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("items", response.data["errors"])
-        self._logger_success(
-            "Invalid specifications rejected",
-            "HTTP 400 for empty items and zero quantity",
+    def test_missing_or_empty_items_are_rejected(self) -> None:
+        payload = self.payload()
+        del payload["items"]
+        for data in (payload, self.payload(items=[])):
+            response = self.client.post(self.url, data, format="json")
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn("items", response.data["errors"])
+
+    def test_zero_and_fractional_quantities_preserve_cost_and_line_charges(
+        self,
+    ) -> None:
+        response = self.create(
+            items=[
+                self.item(quantity="0", cost="99.99", amount="2.50"),
+                self.item(quantity="0.5", cost="35.11", amount="20.00"),
+                self.item(quantity="1", cost="1.00", amount="99.00", rebill=False),
+                self.item(quantity="1.5", cost="0.00", amount="3.00"),
+                self.item(quantity="12.700", cost="0.00", amount="4.00"),
+            ],
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(
+            [row["quantity"] for row in response.data["items"]],
+            ["0.000", "0.500", "1.000", "1.500", "12.700"],
+        )
+        self.assertEqual(
+            response.data["totals"],
+            {
+                "cost": "18.56",
+                "charge": "29.50",
+                "margin": "10.94",
+                "by_category": {
+                    "transport": {
+                        "cost": "18.56",
+                        "charge": "29.50",
+                        "margin": "10.94",
+                        "count": 5,
+                    },
+                },
+            },
+        )
+        self.assertEqual(
+            list(
+                AdditionalServiceItem.objects.filter(
+                    request_id=response.data["id"]
+                ).values_list("quantity", "rebill_amount")
+            ),
+            [
+                (Decimal("0"), Decimal("2.50")),
+                (Decimal("0.5"), Decimal("20.00")),
+                (Decimal("1"), Decimal("0.00")),
+                (Decimal("1.5"), Decimal("3.00")),
+                (Decimal("12.7"), Decimal("4.00")),
+            ],
+        )
+
+    def test_invalid_quantity_is_reported_at_the_item(self) -> None:
+        for quantity in ("-0.1", "0.55", "1.25", "0.5001", "10000000", "invalid"):
+            with self.subTest(quantity=quantity):
+                response = self.create(items=[self.item(quantity=quantity)])
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn("quantity", response.data["errors"]["items"][0])
+        self.assertFalse(AdditionalServiceRequest.objects.exists())
+
+    def test_json_number_keeps_all_digits_until_validation(self) -> None:
+        payload = self.payload(items=[self.item(quantity="quantity-token")])
+        body = json.dumps(payload)
+
+        rejected = self.client.post(
+            self.url,
+            body.replace('"quantity-token"', "0.50000000000000001"),
+            content_type="application/json",
+        )
+        self.assertEqual(rejected.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("quantity", rejected.data["errors"]["items"][0])
+        self.assertFalse(AdditionalServiceRequest.objects.exists())
+
+        accepted = self.client.post(
+            self.url,
+            body.replace('"quantity-token"', "0.5"),
+            content_type="application/json",
+        )
+        self.assertEqual(accepted.status_code, status.HTTP_201_CREATED, accepted.data)
+        self.assertEqual(accepted.data["items"][0]["quantity"], "0.500")
+
+    def test_partial_item_replacement_requires_quantity(self) -> None:
+        created = self.create()
+        item = self.item()
+        del item["quantity"]
+        response = self.client.patch(
+            self.detail_url(created.data["id"]), {"items": [item]}, format="json"
+        )
+        self.assertEqual(
+            response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+        )
+        self.assertIn("quantity", response.data["errors"]["items"][0])
+        self.assertEqual(
+            AdditionalServiceItem.objects.get(request_id=created.data["id"]).quantity,
+            Decimal("2.000"),
         )
 
     def test_rebill_amount_requires_a_nonnegative_value_in_cents(self) -> None:
         self._logger_header("REBILL AMOUNT: INVALID VALUES")
-        for category in ("transport", "specialist"):
-            for amount in (None, "-0.01", "1.001", "invalid"):
-                with self.subTest(category=category, amount=amount):
-                    item = self.item(category)
-                    if amount is None:
-                        del item["rebill_amount"]
-                    else:
-                        item["rebill_amount"] = amount
-                    response = self.create(
-                        carrier=None, repair_company=self.company.pk, items=[item]
-                    )
-                    self.assertEqual(
-                        response.status_code, status.HTTP_400_BAD_REQUEST, response.data
-                    )
-                    self.assertIn("rebill_amount", response.data["errors"]["items"][0])
+        for amount in (None, "-0.01", "1.001", "invalid"):
+            with self.subTest(amount=amount):
+                item = self.item()
+                if amount is None:
+                    del item["rebill_amount"]
+                else:
+                    item["rebill_amount"] = amount
+                response = self.create(items=[item])
+                self.assertEqual(
+                    response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+                )
+                self.assertIn("rebill_amount", response.data["errors"]["items"][0])
         self.assertFalse(AdditionalServiceRequest.objects.exists())
-        self._logger_success(
-            "HTTP 400", "Invalid amounts rejected in both item categories"
-        )
 
     def test_rebill_amount_accepts_zero_when_enabled_and_omission_when_disabled(
         self,
     ) -> None:
         self._logger_header("REBILL AMOUNT: ZERO AND OMITTED VALUES")
         enabled = self.item(amount="0.00")
-        disabled = self.item("specialist", rebill=False)
+        disabled = self.item(rebill=False)
         del disabled["rebill_amount"]
         response = self.create(
-            carrier=None,
-            repair_company=self.company.pk,
             items=[enabled, disabled],
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
@@ -385,7 +395,7 @@ class TestAdditionalServicesAPI(
             service_request.refresh_from_db()
             self.assertEqual(service_request.description, updated_description)
             self.assertFalse(items.exists())
-            replacements[0].quantity = Decimal("0")
+            replacements[0].quantity = Decimal("-0.1")
             return bulk_create(replacements)
 
         self._logger_header(f"PATCH {url}: specification replacement rollback")
@@ -437,93 +447,93 @@ class TestAdditionalServicesAPI(
             "Specification preserved", "HTTP 200, original item and cost retained"
         )
 
-    def test_cannot_switch_company_to_carrier_with_specialist_remaining(self) -> None:
-        """Require replacement of specialist rows when switching to a carrier."""
-        record = self.create(
-            carrier=None,
-            repair_company=self.company.pk,
-            items=[self.item("specialist")],
-        )
-        self.assertEqual(record.status_code, status.HTTP_201_CREATED)
-        url = reverse(
-            f"additional_services:{AdditionalServicesRoutes.DETAIL.name}",
-            kwargs={"pk": record.data["id"]},
-        )
-        self._logger_header(f"ENDPOINT PATCH: {url}")
-        invalid = self.client.patch(
+    def test_put_updates_carrier_and_customer_context_together(self) -> None:
+        request = self.create()
+        self.assertEqual(request.status_code, status.HTTP_201_CREATED)
+        pk = request.data["id"]
+        other_carrier = Carrier.objects.create(name="Перевозчик Б")
+        url = self.detail_url(pk)
+
+        response = self.client.put(
             url,
-            {
-                "carrier": self.carrier.pk,
-                "repair_company": None,
-            },
+            self.payload(
+                carrier=other_carrier.pk,
+                direction="return",
+                status="closed",
+                closing_date="2026-11-28",
+                construction_object=self.other_obj.pk,
+                rental_contract=self.other_contract.pk,
+                items=[self.item(quantity="0.5", cost="22.00", amount="30.00")],
+            ),
             format="json",
         )
-        self.assertEqual(invalid.status_code, status.HTTP_400_BAD_REQUEST)
-        valid = cast(
-            Response,
-            self.client.patch(
-                url,
-                {
-                    "carrier": self.carrier.pk,
-                    "repair_company": None,
-                    "items": [self.item()],
-                },
-                format="json",
-            ),
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["carrier"], other_carrier.pk)
+        self.assertEqual(response.data["carrier_name"], other_carrier.name)
+        self.assertEqual(response.data["direction"], "return")
+        self.assertEqual(response.data["status"], "closed")
+        self.assertEqual(response.data["closing_date"], "2026-11-28")
+        self.assertEqual(response.data["customer"], self.other_obj.customer_id)
+        self.assertEqual(response.data["rental_contract"], self.other_contract.pk)
+        self.assertEqual(response.data["totals"]["cost"], "11.00")
+        self.assertEqual(response.data["totals"]["charge"], "30.00")
+
+        invalid = self.client.patch(
+            url, {"construction_object": self.obj.pk}, format="json"
         )
-        self.assertEqual(valid.status_code, status.HTTP_200_OK, valid.data)
-        self.assertEqual(valid.data["provider_type"], "carrier")
-        self._logger_success(
-            "Provider switch validated",
-            "HTTP 400 with specialist rows, HTTP 200 after replacement",
+        self.assertEqual(invalid.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("rental_contract", invalid.data["errors"])
+        self.assertEqual(
+            AdditionalServiceRequest.objects.get(pk=pk).construction_object_id,
+            self.other_obj.pk,
         )
 
-    def test_filter_exact_type_direction_provider_and_composition(self) -> None:
-        """Verify repeated filters and matching by service and item attributes."""
+    def test_filter_directions_and_item_name(self) -> None:
         self._logger_header(f"ENDPOINT GET: {self.url}")
-        a = self.create(direction="delivery")
-        b = self.create(direction="return")
-        c = self.create(
-            carrier=None,
-            repair_company=self.company.pk,
-            items=[self.item("specialist", name="Диагностика")],
-        )
+        crane = self.item(name="Crane transport")
+        delivery = self.create(direction="delivery", items=[crane])
+        returned = self.create(direction="return", items=[crane])
+        site = self.create(items=[self.item(name="Кран для объекта")])
         self.assertTrue(
-            all(x.status_code == status.HTTP_201_CREATED for x in (a, b, c))
+            all(
+                row.status_code == status.HTTP_201_CREATED
+                for row in (delivery, returned, site)
+            )
         )
+        a, b, c = (row.data["id"] for row in (delivery, returned, site))
         for query, expected in (
-            ("direction=delivery", [a.data["id"]]),
-            ("provider_type=carrier", [a.data["id"], b.data["id"]]),
-            ("composition=specialist_only", [c.data["id"]]),
-            ("item_category=specialist", [c.data["id"]]),
-            ("item_name=манипулятора", [a.data["id"], b.data["id"]]),
-            ("service_type=site_work_repair_company", [c.data["id"]]),
-            ("direction=delivery&direction=return", [a.data["id"], b.data["id"]]),
-            (
-                "service_type=delivery_carrier&service_type=return_carrier",
-                [a.data["id"], b.data["id"]],
-            ),
+            ("direction=delivery", [a]),
+            ("direction=delivery,return", [a, b]),
+            ("direction=delivery&direction=return", [a, b]),
+            ("item_name=CRANE", [a, b]),
+            ("item_name=Кран", [c]),
+            ("direction=site_work&item_name=Кран", [c]),
+            ("direction=return&item_name=Кран", []),
         ):
             with self.subTest(query=query):
-                response = cast(Response, self.client.get(f"{self.url}?{query}"))
+                response = self.client.get(f"{self.url}?{query}")
                 self.assertEqual(
                     response.status_code, status.HTTP_200_OK, response.data
                 )
                 self.assertEqual(
                     {row["id"] for row in response.data["results"]}, set(expected)
                 )
-        self._logger_success(
-            "Service filters returned the expected requests",
-            "Individual and repeated filters verified",
-        )
 
-    def test_rejects_invalid_filter(self) -> None:
-        """Return a field error for an unknown filter value."""
-        self._logger_header(f"ENDPOINT GET: {self.url}")
-        response = cast(Response, self.client.get(f"{self.url}?composition=invalid"))
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("composition", response.data["errors"])
-        self._logger_success("Unknown composition rejected", "HTTP 400")
+    def test_rejects_retired_filters_on_list_and_export(self) -> None:
+        for field, value in (
+            ("provider_type", "carrier"),
+            ("service_type", "delivery_carrier"),
+            ("composition", "transport_only"),
+            ("item_category", "transport"),
+            ("repair_company_id", "1"),
+        ):
+            with self.subTest(field=field):
+                listed = self.client.get(self.url, {field: value})
+                exported = self.client.get(self.export_url, {field: value})
+                self.assertEqual(listed.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn(field, listed.data["errors"])
+                self.assertEqual(exported.status_code, listed.status_code)
+                self.assertEqual(exported.data, listed.data)
 
     def test_post_without_add_permission_returns_403(self) -> None:
         """Require add permission to create a service request."""
@@ -538,6 +548,7 @@ class TestAdditionalServicesAPI(
 
     def test_export_matches_list_filters_without_pagination(self) -> None:
         self._logger_header("EXPORT: FILTER PARITY AND PAGINATION")
+        other_carrier = Carrier.objects.create(name="Перевозчик Б")
         delivery = self.create(direction="delivery", service_date="2026-11-23")
         returned = self.create(
             direction="return",
@@ -546,14 +557,13 @@ class TestAdditionalServicesAPI(
             rental_contract=self.other_contract.pk,
             service_date="2026-11-26",
         )
-        repair = self.create(
-            carrier=None,
-            repair_company=self.company.pk,
-            items=[self.item("specialist", name="Диагностика")],
+        site = self.create(
+            carrier=other_carrier.pk,
+            items=[self.item(name="Работа крана")],
         )
-        for response in (delivery, returned, repair):
+        for response in (delivery, returned, site):
             self.assertEqual(response.status_code, 201, response.data)
-        a, b, c = (response.data["id"] for response in (delivery, returned, repair))
+        a, b, c = (response.data["id"] for response in (delivery, returned, site))
         for query, expected in (
             ("date_from=2026-11-24&date_to=2026-11-25", [c]),
             ("status=closed", [b]),
@@ -561,37 +571,33 @@ class TestAdditionalServicesAPI(
             (f"object_id={self.other_obj.pk}", [b]),
             (f"rental_contract_id={self.contract.pk}", [c, a]),
             (f"carrier_id={self.carrier.pk}", [b, a]),
-            (f"repair_company_id={self.company.pk}", [c]),
+            (f"carrier_id={other_carrier.pk}", [c]),
             ("direction=delivery,return&direction=site_work", [c, b, a]),
             ("direction=return&direction=site_work", [c, b]),
-            ("provider_type=carrier", [b, a]),
-            ("provider_type=carrier&provider_type=repair_company", [c, b, a]),
-            (
-                "service_type=delivery_carrier,return_carrier"
-                "&service_type=site_work_repair_company",
-                [c, b, a],
-            ),
-            (
-                "service_type=delivery_carrier&service_type=site_work_repair_company",
-                [c, a],
-            ),
-            ("composition=specialist_only", [c]),
-            ("composition=specialist_only,transport_only", [c, b, a]),
-            ("item_category=specialist", [c]),
-            ("item_name=ности", [c]),
+            ("item_name=крана", [c]),
             ("item_name=missing", []),
+            (f"carrier_id={self.carrier.pk}&status=closed&direction=return", [b]),
         ):
             with self.subTest(query=query):
-                listed = cast(Response, self.client.get(f"{self.url}?{query}"))
-                exported = cast(
-                    Response, self.client.get(f"{self.export_url}?{query}&page_size=1")
+                listed = self.client.get(f"{self.url}?{query}")
+                exported = self.client.get(f"{self.export_url}?{query}&page_size=1")
+                self.assertEqual(listed.status_code, status.HTTP_200_OK, listed.data)
+                self.assertEqual(
+                    exported.status_code, status.HTTP_200_OK, exported.data
                 )
-                self.assertEqual(listed.status_code, 200, listed.data)
-                self.assertEqual(exported.status_code, 200, exported.data)
                 self.assertEqual([row["id"] for row in exported.data], expected)
                 self.assertEqual(
                     {row["id"] for row in listed.data["results"]}, set(expected)
                 )
+
+        first_page = self.client.get(self.url, {"page_size": 1})
+        self.assertEqual(first_page.status_code, status.HTTP_200_OK, first_page.data)
+        self.assertEqual(first_page.data["count"], 3)
+        self.assertEqual([row["id"] for row in first_page.data["results"]], [b])
+        self.assertIsNotNone(first_page.data["next"])
+        second_page = self.client.get(self.url, {"page_size": 1, "page": 2})
+        self.assertEqual(second_page.status_code, status.HTTP_200_OK, second_page.data)
+        self.assertEqual([row["id"] for row in second_page.data["results"]], [c])
         self._logger_success(
             "HTTP 200", "Export matches list filters and returns all matching rows"
         )
@@ -606,12 +612,7 @@ class TestAdditionalServicesAPI(
             "object_id=bad",
             "rental_contract_id=-1",
             "carrier_id=bad",
-            "repair_company_id=bad",
             "direction=delivery,bad",
-            "provider_type=bad",
-            "service_type=bad",
-            "composition=bad",
-            "item_category=bad",
         ):
             with self.subTest(query=query):
                 listed = cast(Response, self.client.get(f"{self.url}?{query}"))
@@ -623,35 +624,29 @@ class TestAdditionalServicesAPI(
             "HTTP 400", "Export and list return the same validation errors"
         )
 
-    def test_export_totals_and_nullable_provider_fields(self) -> None:
-        self._logger_header("EXPORT: FINANCIAL TOTALS AND PROVIDERS")
-        carrier = self.create(
-            items=[self.item(cost="0.00", amount="0.00", rebill=False)]
-        )
-        repair = self.create(
-            carrier=None,
-            repair_company=self.company.pk,
+    def test_export_totals_match_detail_with_large_amounts(self) -> None:
+        self._logger_header("EXPORT: CARRIER FINANCIAL TOTALS")
+        zero = self.create(items=[self.item(cost="0.00", amount="0.00", rebill=False)])
+        large = self.create(
             items=[
-                self.item(quantity="0.335", cost="1.00", amount="90000000000000000.00"),
-                self.item(quantity="0.335", cost="1.00", amount="90000000000000000.00"),
-                self.item("specialist", cost="0.00", amount="10.25"),
-                self.item("specialist", cost="0.00", amount="0.00", rebill=False),
+                self.item(quantity="0.5", cost="0.67", amount="90000000000000000.00"),
+                self.item(quantity="0.5", cost="0.67", amount="90000000000000000.00"),
+                self.item(cost="0.00", amount="10.25"),
+                self.item(cost="0.00", amount="0.00", rebill=False),
             ],
         )
-        for response in (carrier, repair):
-            self.assertEqual(response.status_code, 201, response.data)
+        for response in (zero, large):
+            self.assertEqual(
+                response.status_code, status.HTTP_201_CREATED, response.data
+            )
         # Simulate stored data that predates write-time rebill validation.
         AdditionalServiceItem.objects.filter(
-            request_id=repair.data["id"], is_rebillable=False
+            request_id=large.data["id"], is_rebillable=False
         ).update(rebill_amount=Decimal("123.45"))
-        detail_url = reverse(
-            f"additional_services:{AdditionalServicesRoutes.DETAIL.name}",
-            kwargs={"pk": repair.data["id"]},
-        )
-        detail = cast(Response, self.client.get(detail_url))
+        detail = self.client.get(self.detail_url(large.data["id"]))
         with self.assertNumQueries(2):
-            exported = cast(Response, self.client.get(self.export_url))
-        self.assertEqual(exported.status_code, 200, exported.data)
+            exported = self.client.get(self.export_url)
+        self.assertEqual(exported.status_code, status.HTTP_200_OK, exported.data)
         self.assertEqual(
             json.loads(exported.content),
             [
@@ -662,25 +657,22 @@ class TestAdditionalServicesAPI(
                     "direction": "site_work",
                     "status": "open",
                     "customer": self.obj.customer.name,
-                    "carrier": carrier_name,
-                    "repair_company": company_name,
+                    "carrier": self.carrier.name,
                     "construction_object": self.obj.name,
                     "construction_object_address": self.obj.address,
                     "additional_service_sum": cost,
                     "additional_service_rebill_sum": charge,
                 }
-                for response, carrier_name, company_name, cost, charge in (
-                    (repair, None, self.company.name, "0.68", "180000000000000010.25"),
-                    (carrier, self.carrier.name, None, "0.00", "0.00"),
+                for response, cost, charge in (
+                    (large, "0.68", "180000000000000010.25"),
+                    (zero, "0.00", "0.00"),
                 )
             ],
         )
-        self.assertEqual(detail.status_code, 200, detail.data)
+        self.assertEqual(detail.status_code, status.HTTP_200_OK, detail.data)
         totals = detail.data["totals"]
         self.assertEqual(exported.data[0]["additional_service_sum"], totals["cost"])
         self.assertEqual(
             exported.data[0]["additional_service_rebill_sum"], totals["charge"]
         )
-        self._logger_success(
-            "HTTP 200", "Detail totals and both provider shapes verified in two queries"
-        )
+        self._logger_success("HTTP 200", "Detail and export totals agree")

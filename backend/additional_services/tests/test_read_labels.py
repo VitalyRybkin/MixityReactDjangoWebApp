@@ -37,12 +37,12 @@ class TestAdditionalServiceReadLabels(TestLoggerMixin, APITestCase):
         )
         response = self.client.get(url)
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.assertEqual(response.data["provider_name"], self.carrier.name)
+        self.assertEqual(response.data["carrier_name"], self.carrier.name)
         self.assertEqual(response.data["object_name"], self.obj.name)
         self.assertEqual(response.data["customer_name"], self.obj.customer.name)
         self._logger_success(
             "HTTP 200",
-            "Provider, object, and customer names returned",
+            "Carrier, object, and customer names returned",
         )
 
     def test_list_includes_related_names(self) -> None:
@@ -55,6 +55,6 @@ class TestAdditionalServiceReadLabels(TestLoggerMixin, APITestCase):
         row = next(
             item for item in response.data["results"] if item["id"] == self.record.pk
         )
-        self.assertEqual(row["provider_name"], self.carrier.name)
+        self.assertEqual(row["carrier_name"], self.carrier.name)
         self.assertEqual(row["object_name"], self.obj.name)
-        self._logger_success("HTTP 200", "Provider and object names returned")
+        self._logger_success("HTTP 200", "Carrier and object names returned")
