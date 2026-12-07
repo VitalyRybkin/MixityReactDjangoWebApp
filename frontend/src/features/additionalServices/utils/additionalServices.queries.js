@@ -14,16 +14,15 @@ import {
 import { makeFilterParams } from './additionalServices.logic.js'
 
 const all = ['additionalServices']
+const filterKey = (filters) =>
+    Object.fromEntries(Object.entries(makeFilterParams(filters)).map(([key, value]) => [key, String(value)]))
+
 export const additionalServiceKeys = {
     all,
-    list: (filters, page) => [...all, 'list', filters, page],
+    list: (filters, page) => [...all, 'list', filterKey(filters), page],
     detail: (id) => [...all, 'detail', String(id)],
-    providers: (providerType) => [...all, 'providers', providerType],
-    services_export: (filters) => {
-        const params = makeFilterParams(filters)
-        const keyParams = Object.fromEntries(Object.entries(params).map(([key, value]) => [key, String(value)]))
-        return [...all, 'services_export', keyParams]
-    },
+    providers: () => [...all, 'providers'],
+    services_export: (filters) => [...all, 'services_export', filterKey(filters)],
 }
 
 export const useAdditionalServices = (filters, page) =>
@@ -39,12 +38,11 @@ export const useAdditionalService = (id) =>
         enabled: Boolean(id),
     })
 
-export const useAdditionalServiceProviders = (providerType) =>
+export const useAdditionalServiceProviders = () =>
     useQuery({
-        queryKey: additionalServiceKeys.providers(providerType),
-        queryFn: () => getAdditionalServiceProviders(providerType),
+        queryKey: additionalServiceKeys.providers(),
+        queryFn: getAdditionalServiceProviders,
         staleTime: 5 * 60 * 1000,
-        enabled: Boolean(providerType),
     })
 
 const useWriteMutation = (mutationFn) => {

@@ -10,19 +10,18 @@ vi.mock('../../../pages/auth/context/useAuth.js', () => ({
     useAuth: () => ({ hasPermission: () => false }),
 }))
 vi.mock('../utils/additionalServices.serviceCatalog.js', () => ({
-    useAdditionalRepairServices: () => ({}),
     useAdditionalTransportServices: () => ({}),
-    useCreateAdditionalRepairService: () => ({}),
     useCreateAdditionalTransportService: () => ({}),
 }))
 
-function Specification({ category, disabled }) {
-    const [items, setItems] = useState(() => [emptyItem(category)])
+function Specification({ disabled }) {
+    const [items, setItems] = useState(() => [emptyItem()])
 
     return (
         <AdditionalServiceItems
             items={items}
-            providerType={category === 'specialist' ? 'repair_company' : 'carrier'}
+            onAdd={() => setItems((current) => [...current, emptyItem()])}
+            onRemove={(id) => setItems((current) => current.filter((item) => item.localId !== id))}
             onChange={(id, fields) => {
                 setItems((current) => current.map((item) => (item.localId === id ? { ...item, ...fields } : item)))
             }}
@@ -45,6 +44,8 @@ afterEach(async () => {
     container.remove()
 })
 
+const plainMoney = (value) => String(value).replace(/[\s\u00a0\u202f]/g, '').replace(',', '.')
+
 function inputFor(label) {
     const element = [...container.querySelectorAll('label')]
         .find((element) => element.textContent.replace(/\s*\*$/, '') === label)
@@ -60,9 +61,9 @@ async function changeValue(input, value) {
     })
 }
 
-describe.each(['transport', 'specialist'])('%s rebilling field', (category) => {
-    it('initializes on check, preserves amounts during cost changes, and resets on uncheck', async () => {
-        await act(async () => root.render(<Specification category={category} />))
+describe('transport rebilling field', () => {
+    it('fills from expenses, preserves manually edited amounts and resets on uncheck', async () => {
+        await act(async () => root.render(<Specification />))
         const checkbox = inputFor('Перевыставить')
         const amount = inputFor('К перевыставлению, ₽')
         const quantity = inputFor('Кол-во')
@@ -70,39 +71,47 @@ describe.each(['transport', 'specialist'])('%s rebilling field', (category) => {
 
         expect(checkbox.checked).toBe(false)
         expect(amount.disabled).toBe(true)
-        expect(amount.value).toBe('0,00')
-        await changeValue(quantity, '2.005')
+        await changeValue(quantity, '2')
         await changeValue(cost, '1.00')
-        expect(amount.value).toBe('0,00')
 
         await act(async () => checkbox.click())
         expect(checkbox.checked).toBe(true)
         expect(amount.disabled).toBe(false)
-        expect(amount.value).toBe('2,01')
+        expect(plainMoney(amount.value)).toBe('2.00')
 
         await changeValue(quantity, '3')
-        expect(amount.value).toBe('2,01')
-        await changeValue(amount, '1250,75')
+        expect(plainMoney(amount.value)).toBe('2.00')
+        await changeValue(amount, '9.75')
         await changeValue(quantity, '4')
         await changeValue(cost, '2.25')
-        expect(amount.value).toBe('1\u00a0250,75')
-        expect(container.textContent).toContain('Заказчику: 1 250,75 ₽')
+        expect(plainMoney(amount.value)).toBe('9.75')
 
         await act(async () => checkbox.click())
         expect(checkbox.checked).toBe(false)
         expect(amount.disabled).toBe(true)
-        expect(amount.value).toBe('0,00')
-        expect(container.textContent).toContain('Заказчику: 0,00 ₽')
+        expect(plainMoney(amount.value)).toBe('0.00')
 
         await act(async () => checkbox.click())
         expect(checkbox.checked).toBe(true)
-        expect(amount.disabled).toBe(false)
-        expect(amount.value).toBe('9,00')
+        expect(plainMoney(amount.value)).toBe('9.00')
 
-        await act(async () => root.render(<Specification category={category} disabled />))
+        await act(async () => root.render(<Specification disabled />))
         expect(checkbox.checked).toBe(true)
         expect(checkbox.disabled).toBe(true)
         expect(amount.disabled).toBe(true)
-        expect(amount.value).toBe('9,00')
+        expect(plainMoney(amount.value)).toBe('9.00')
+    })
+
+    it('allows positive manual customer charge at zero quantity', async () => {
+        await act(async () => root.render(<Specification />))
+        const checkbox = inputFor('Перевыставить')
+        const amount = inputFor('К перевыставлению, ₽')
+        await changeValue(inputFor('Кол-во'), '0')
+        await changeValue(inputFor('Цена'), '15.00')
+        await act(async () => checkbox.click())
+        expect(plainMoney(amount.value)).toBe('0.00')
+        await changeValue(amount, '125.50')
+        expect(plainMoney(amount.value)).toBe('125.50')
+        expect(checkbox.checked).toBe(true)
     })
 })

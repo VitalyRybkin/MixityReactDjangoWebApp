@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
     costInCents,
     formatCents,
-    makeParams,
+    formTotals,
     previewTotals,
     toForm,
     toPayload,
@@ -11,10 +11,10 @@ import {
 } from './additionalServices.logic.js'
 
 const row = (overrides = {}) => ({
-    category: 'transport',
     name: 'Манипулятор',
-    quantity: '0.333',
-    cost_per_unit: '1.00',
+    transport_service: '4',
+    quantity: '0,5',
+    cost_per_unit: '1.01',
     rebill_amount: '2.00',
     is_rebillable: true,
     ...overrides,
@@ -27,202 +27,93 @@ const form = (overrides = {}) => ({
     customerId: '1',
     construction_object: '2',
     rental_contract: '8',
-    providerType: 'carrier',
-    providerId: '3',
+    carrier: '3',
     description: '',
     items: [row()],
     ...overrides,
 })
 
-describe('additional services form and filter helpers', () => {
-    it('supports grouped multi-select and exact service type filtering', () => {
-        expect(
-            makeParams(
-                {
-                    directions: ['delivery', 'site_work'],
-                    providers: ['carrier'],
-                    types: ['site_work_carrier'],
-                    compositions: ['transport_only', 'both'],
-                    itemName: 'манипулятор',
-                },
-                3,
-            ),
-        ).toMatchObject({
-            page: 3,
-            direction: 'delivery,site_work',
-            provider_type: 'carrier',
-            service_type: 'site_work_carrier',
-            composition: 'both,transport_only',
-            item_name: 'манипулятор',
-        })
-    })
+const saved = {
+    ...form(),
+    id: 91,
+    customer: 1,
+    construction_object: 2,
+    rental_contract: 8,
+    carrier: 3,
+    carrier_name: 'Транспорт Север',
+    items: [{ id: 17, sort_order: 0, ...row({ transport_service: 4, quantity: '0.500' }) }],
+    totals: { cost: '0.51', charge: '2.00', margin: '1.49' },
+}
 
-    it('rounds expenses per row and adds customer amounts directly', () => {
-        const totals = previewTotals([row(), row()])
-        expect(totals.cost).toBe(66n)
-        expect(totals.charge).toBe(400n)
-        expect(totals.margin).toBe(334n)
-        expect(formatCents(totals.margin)).toBe('3,34 ₽')
-        expect(costInCents(row({ quantity: '2.005' }))).toBe(201n)
-    })
-
-    it('keeps specialist and transport financial totals separate', () => {
-        const totals = previewTotals([
-            row({ quantity: '2.000', cost_per_unit: '1000.00', rebill_amount: '1500.00' }),
-            row({
-                category: 'specialist',
-                quantity: '3.000',
-                cost_per_unit: '400.00',
-                rebill_amount: '600.00',
-            }),
-            row({
-                category: 'specialist',
-                quantity: '2.000',
-                cost_per_unit: '400.00',
-                rebill_amount: '600.00',
-                is_rebillable: false,
-            }),
-        ])
-        expect(totals).toEqual({
-            cost: 400000n,
-            charge: 210000n,
-            margin: -190000n,
-            by_category: {
-                transport: { cost: 200000n, charge: 150000n, margin: -50000n },
-                specialist: { cost: 200000n, charge: 60000n, margin: -140000n },
-            },
-        })
-    })
-
-    it.each(['transport', 'specialist'])('validates and serializes %s line amounts', (category) => {
-        const item = row({ category, transport_service: '4', quantity: '2.000', rebill_amount: '90071992547409925,01' })
-        const state = form({ providerType: 'repair_company', items: [item] })
+describe('Additional Services form and financial logic', () => {
+    it.each(['0', '0.00', '0,5', '1', '1.5', '.5', '1,5000'])('accepts quantity %s exactly', (quantity) => {
+        const state = form({ items: [row({ quantity })] })
         expect(validateForm(state)).toEqual([])
-        expect(toPayload(state).items[0]).toMatchObject({ rebill_amount: '90071992547409925.01' })
+        expect(Number(toPayload(state).items[0].quantity)).toBe(Number(quantity.replace(',', '.')))
+    })
+
+    it.each(['', '-0.1', '0.01', '1,05', '0.500001', '10000000'])('rejects invalid quantity %s', (quantity) => {
+        expect(validateForm(form({ items: [row({ quantity })] })).join(' ')).toContain('с шагом 0,1')
+    })
+
+    it('sums half-up rounded line expenses with independent customer charges', () => {
+        const totals = previewTotals([row(), row(), row({ quantity: '0', rebill_amount: '10.75' })])
+        expect(totals).toEqual({ cost: 102n, charge: 1475n, margin: 1373n })
+        expect(formatCents(totals.margin)).toBe('13,73 ₽')
+        expect(costInCents(row({ quantity: '9999999.9', cost_per_unit: '9999999999.99' })))
+            .toBe(9999999899990000000n)
+    })
+
+    it('preserves the full decimal range of customer charges including zero and resets unchecked amounts', () => {
+        const item = row({ rebill_amount: '90071992547409925,01' })
+        const state = form({ items: [item] })
+        expect(validateForm(state)).toEqual([])
+        expect(toPayload(state).items[0].rebill_amount).toBe('90071992547409925.01')
         expect(previewTotals(state.items).charge).toBe(9007199254740992501n)
 
         for (const invalid of ['-1', '0.001', '100000000000000000.00', '']) {
-            expect(validateForm({ ...state, items: [{ ...item, rebill_amount: invalid }] })).not.toEqual([])
+            expect(validateForm(form({ items: [row({ rebill_amount: invalid })] }))).not.toEqual([])
         }
-
-        const zero = { ...state, items: [{ ...item, rebill_amount: '0' }] }
-        expect(validateForm(zero)).toEqual([])
-        const unchecked = { ...state, items: [{ ...item, is_rebillable: false, rebill_amount: '' }] }
+        expect(validateForm(form({ items: [row({ rebill_amount: '0' })] }))).toEqual([])
+        const unchecked = form({ items: [row({ is_rebillable: false, rebill_amount: '30.00' })] })
         expect(validateForm(unchecked)).toEqual([])
         expect(toPayload(unchecked).items[0]).toMatchObject({ is_rebillable: false, rebill_amount: '0.00' })
     })
 
-    it('keeps migrated amounts and historical names when editing quantities', () => {
-        const original = {
-            id: 91,
-            customer: 1,
-            construction_object: 2,
-            rental_contract: 8,
-            repair_company: 3,
-            status: 'open',
-            direction: 'site_work',
-            service_date: '2026-11-25',
-            items: [
-                { ...row({ id: 1, name: 'Прежний транспорт', quantity: '3.000', rebill_amount: '56.78' }) },
-                { ...row({ id: 2, category: 'specialist', name: 'Прежний специалист', service: 5, rebill_amount: '12.34' }) },
-            ],
-        }
-        const state = toForm(original)
-        expect(state.items.map((item) => item.rebill_amount)).toEqual(['56.78', '12.34'])
-        state.items[0].quantity = '5.000'
-        expect(validateForm(state)).toEqual([])
-        expect(toPayload(state, original).items).toEqual([
-            expect.objectContaining({ name: 'Прежний транспорт', quantity: '5.000', rebill_amount: '56.78' }),
-            expect.objectContaining({ name: 'Прежний специалист', service: 5, rebill_amount: '12.34' }),
-        ])
+    it('preserves server decimal text and stable row identities on an unchanged specification PATCH', () => {
+        const state = toForm(saved)
+        expect(state.carrier).toBe('3')
+        expect(state.items[0]).toMatchObject({
+            localId: 'existing-17', quantity: '0.500', cost_per_unit: '1.01', rebill_amount: '2.00',
+        })
+
+        const payload = toPayload({
+            ...state,
+            description: 'Перенести силос',
+            items: [row({ localId: 'existing-17', quantity: '0,5', rebill_amount: '2' })],
+        }, saved)
+        expect(payload).not.toHaveProperty('construction_object')
+        expect(payload).not.toHaveProperty('rental_contract')
+        expect(payload).not.toHaveProperty('carrier')
+        expect(payload).not.toHaveProperty('items')
+        expect(payload.description).toBe('Перенести силос')
     })
 
-    it('rejects specialist rows with Carrier, but does not silently delete them', () => {
-        const state = form({ items: [row({ category: 'specialist' })] })
-        expect(validateForm(state).join(' ')).toMatch(/Перевозчик/)
-        expect(toPayload(state).items).toHaveLength(1)
-    })
-
-    it('requires transport for delivery and return even when RepairCompany supplies the work', () => {
-        for (const direction of ['delivery', 'return']) {
-            const state = form({ providerType: 'repair_company', direction, items: [row({ category: 'specialist' })] })
-            expect(validateForm(state).join(' ')).toMatch(/транспортная позиция/)
+    it('uses the saved financial totals until the specification changes', () => {
+        const historical = {
+            ...saved,
+            items: [{ ...saved.items[0], quantity: '0.125' }],
+            totals: { cost: '0.13', charge: '2.00', margin: '1.87' },
         }
-    })
+        const state = toForm(historical)
+        expect(validateForm({ ...state, description: 'Уточнение' }, historical)).toEqual([])
+        expect(toPayload({ ...state, description: 'Уточнение' }, historical)).not.toHaveProperty('items')
+        expect(formTotals(state.items, historical)).toEqual({ cost: 13n, charge: 200n, margin: 187n })
 
-    it('allows specialist-only site work by RepairCompany', () => {
-        expect(
-            validateForm(form({ providerType: 'repair_company', items: [row({ category: 'specialist' })] })),
-        ).toEqual([])
-    })
+        const changedAmount = [{ ...state.items[0], rebill_amount: '3.00' }]
+        expect(validateForm({ ...state, items: changedAmount }, historical).join(' ')).toContain('с шагом 0,1')
 
-    it('keeps a selected archived object and contract when only the description changes', () => {
-        const original = {
-            id: 91,
-            customer: 5,
-            construction_object: 45,
-            rental_contract: 9,
-            carrier: 7,
-            repair_company: null,
-            status: 'open',
-            direction: 'site_work',
-            service_date: '2026-11-25',
-            description: '',
-            items: [{ id: 19, ...row() }],
-        }
-        const patch = toPayload({ ...toForm(original), description: 'Перенести силос' }, original)
-        expect(patch.construction_object).toBeUndefined()
-        expect(patch.rental_contract).toBeUndefined()
-        expect(patch.items).toBeUndefined()
-        expect(patch.description).toBe('Перенести силос')
-    })
-
-    it('sends specialist row removal when changing RepairCompany to Carrier', () => {
-        const original = {
-            customer: 1,
-            construction_object: 2,
-            rental_contract: 8,
-            carrier: null,
-            repair_company: 4,
-            status: 'open',
-            direction: 'site_work',
-            service_date: '2026-11-25',
-            description: '',
-            items: [{ id: 19, ...row({ category: 'specialist' }) }],
-        }
-        const next = {
-            ...toForm(original),
-            providerType: 'carrier',
-            providerId: '3',
-            items: [row({ transport_service: '77' })],
-        }
-        const patch = toPayload(next, original)
-        expect(patch.carrier).toBe(3)
-        expect(patch.repair_company).toBeNull()
-        expect(patch.items).toEqual([expect.objectContaining({ category: 'transport' })])
-        expect(validateForm(next)).toEqual([])
-    })
-
-    it('does not replace unchanged specification or archived relations on PATCH', () => {
-        const original = {
-            construction_object: 2,
-            rental_contract: 8,
-            carrier: 3,
-            repair_company: null,
-            status: 'open',
-            direction: 'site_work',
-            service_date: '2026-11-25',
-            description: '',
-            customer: 1,
-            items: [{ id: 12, ...row() }],
-        }
-        const current = toForm(original)
-        const patch = toPayload({ ...current, status: 'closed' }, original)
-        expect(patch.items).toBeUndefined()
-        expect(patch.construction_object).toBeUndefined()
-        expect(patch.rental_contract).toBeUndefined()
-        expect(patch.carrier).toBeUndefined()
-        expect(patch.repair_company).toBeUndefined()
-        expect(patch.status).toBe('closed')
+        const edited = [{ ...state.items[0], quantity: '0' }]
+        expect(formTotals(edited, historical)).toEqual({ cost: 0n, charge: 200n, margin: 200n })
     })
 })

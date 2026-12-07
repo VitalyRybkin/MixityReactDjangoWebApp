@@ -28,8 +28,9 @@ export const createAdditionalService = async (payload) => {
     return data
 }
 
-export const updateAdditionalService = async ({ id, payload }) => {
-    const { data } = await api.patch(additionalServicePaths.detail(id), payload)
+export const updateAdditionalService = async ({ id, payload, method = 'patch' }) => {
+    const url = additionalServicePaths.detail(id)
+    const { data } = method === 'put' ? await api.put(url, payload) : await api.patch(url, payload)
     return data
 }
 
@@ -38,10 +39,8 @@ export const deleteAdditionalService = async (id) => {
     return id
 }
 
-export const getAdditionalServiceProviders = async (providerType) => {
-    const { data } = await api.get(additionalServicePaths.providers, {
-        params: { type: providerType },
-    })
+export const getAdditionalServiceProviders = async () => {
+    const { data } = await api.get(additionalServicePaths.providers)
     return data
 }
 

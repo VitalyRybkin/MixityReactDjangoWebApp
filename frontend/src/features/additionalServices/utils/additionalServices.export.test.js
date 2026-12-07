@@ -29,7 +29,8 @@ describe('additional services export', () => {
             providers: ['repair_company', 'carrier'],
             types: ['site_work_repair_company', 'return_carrier', 'return_carrier'],
             compositions: ['transport_only', 'both'],
-            itemCategory: 'transport',
+            itemCategory: 'transport', // obsolete field must be ignored
+            carrierId: 8,
             itemName: '  доставка  ',
         }
         const originalFilters = structuredClone(filters)
@@ -41,10 +42,7 @@ describe('additional services export', () => {
             object_id: 3,
             rental_contract_id: 6,
             direction: 'delivery,site_work',
-            provider_type: 'carrier,repair_company',
-            service_type: 'return_carrier,site_work_repair_company',
-            composition: 'both,transport_only',
-            item_category: 'transport',
+            carrier_id: 8,
             item_name: 'доставка',
         }
         const rows = [{ id: 21 }, { id: 15 }]
@@ -105,7 +103,7 @@ describe('additional services export', () => {
         })
         expect(api.get.mock.calls).toEqual([
             [exportPath, {
-                params: { date_from: '2026-11-01', direction: 'return', object_id: 4, repair_company_id: 5, carrier_id: 6 },
+                params: { date_from: '2026-11-01', direction: 'return', object_id: 4, carrier_id: 6 },
             }],
             [exportPath, { params: { date_from: '2026-11-10', direction: 'delivery', object_id: 3 } }],
         ])
@@ -122,7 +120,8 @@ describe('additional services export', () => {
         }))
         expect(key({ direction: 'return', constructionObjectId: 4 }))
             .toEqual(key({ directions: ['return'], objectId: 4 }))
-        expect(key(filters)).not.toEqual(key({ ...filters, providers: ['carrier'] }))
+        expect(key(filters)).toEqual(key({ ...filters, providers: ['carrier'] }))
+        expect(key(filters)).not.toEqual(key({ ...filters, carrierId: 8 }))
         expect(key(filters)).not.toEqual(key({ ...filters, objectId: 4 }))
         expect(key(filters)).not.toEqual(key({ ...filters, itemName: 'монтаж' }))
     })

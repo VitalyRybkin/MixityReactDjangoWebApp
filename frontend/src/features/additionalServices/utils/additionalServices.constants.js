@@ -4,44 +4,23 @@ export const DIRECTIONS = {
     site_work: 'Работы на объекте',
 }
 
-export const PROVIDERS = {
-    carrier: 'Перевозчик',
-    repair_company: 'Ремонтирующая компания',
-}
-
-export const COMPOSITIONS = {
-    transport_only: 'Только транспорт / спецтехника',
-    specialist_only: 'Только специалист',
-    both: 'Транспорт и специалист',
-}
-
 export const STATUSES = {
     open: 'Открыта',
     closed: 'Закрыта',
 }
 
 export const DIRECTION_OPTIONS = Object.entries(DIRECTIONS).map(([id, name]) => ({ id, name }))
-export const PROVIDER_OPTIONS = Object.entries(PROVIDERS).map(([id, name]) => ({ id, name }))
-export const COMPOSITION_OPTIONS = Object.entries(COMPOSITIONS).map(([id, name]) => ({ id, name }))
 export const STATUS_OPTIONS = Object.entries(STATUSES).map(([id, name]) => ({ id, name }))
-
-export const SERVICE_TYPES = Object.entries(DIRECTIONS).flatMap(([direction, title]) =>
-    Object.entries(PROVIDERS).map(([provider, providerTitle]) => ({
-        id: `${direction}_${provider}`,
-        name: `${title} · ${providerTitle}`,
-    })),
-)
 
 export const INITIAL_FILTERS = {
     dateFrom: '',
     dateTo: '',
     directions: [],
-    providers: [],
-    types: [],
-    compositions: [],
     status: '',
     customerId: '',
     objectId: '',
+    rentalContractId: '',
+    carrierId: '',
     itemName: '',
 }
 
@@ -54,11 +33,9 @@ export const localISODate = () => {
     ].join('-')
 }
 
-export const emptyItem = (category) => ({
+export const emptyItem = () => ({
     localId: `${Date.now()}_${Math.random().toString(36).slice(2)}`,
-    category,
     name: '',
-    service: '',
     transport_service: '',
     quantity: '',
     cost_per_unit: '',
@@ -74,8 +51,7 @@ export const emptyForm = () => ({
     customerId: '',
     construction_object: '',
     rental_contract: '',
-    providerType: 'carrier',
-    providerId: '',
+    carrier: '',
     description: '',
     items: [],
 })
