@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from django.db.models import QuerySet
+from django.db.models import Exists, OuterRef, Q, QuerySet
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter
 from rest_framework import generics, status
@@ -24,7 +24,8 @@ from core.openapi.base_views import (
 )
 
 from .filters import filter_additional_services
-from .models import AdditionalServiceRequest
+from .models import AdditionalServiceItem, AdditionalServiceRequest
+from .parsers import REQUEST_PARSERS
 from .permissions import AdditionalServicesExportPermission
 from .serializers import (
     AdditionalServiceExportSerializer,
@@ -63,24 +64,6 @@ COMMON_PARAMETERS = [
         description="delivery, return, site_work; comma-separated or repeated",
     ),
     OpenApiParameter(
-        "provider_type",
-        OpenApiTypes.STR,
-        description="carrier, repair_company; comma-separated or repeated",
-    ),
-    OpenApiParameter(
-        "service_type",
-        OpenApiTypes.STR,
-        description="Exact pairs, e.g. site_work_repair_company; comma-separated or repeated",
-    ),
-    OpenApiParameter(
-        "composition",
-        OpenApiTypes.STR,
-        description="transport_only, specialist_only, both; comma-separated or repeated",
-    ),
-    OpenApiParameter(
-        "item_category", OpenApiTypes.STR, description="transport or specialist"
-    ),
-    OpenApiParameter(
         "item_name",
         OpenApiTypes.STR,
         description="Case-insensitive substring of item name",
@@ -89,30 +72,43 @@ COMMON_PARAMETERS = [
     OpenApiParameter("object_id", OpenApiTypes.INT),
     OpenApiParameter("rental_contract_id", OpenApiTypes.INT),
     OpenApiParameter("carrier_id", OpenApiTypes.INT),
-    OpenApiParameter("repair_company_id", OpenApiTypes.INT),
     OpenApiParameter("date_from", OpenApiTypes.DATE),
     OpenApiParameter("date_to", OpenApiTypes.DATE),
     OpenApiParameter("status", OpenApiTypes.STR),
 ]
 
 
-class FilteredAdditionalServicesView(generics.GenericAPIView[AdditionalServiceRequest]):
-    """Load and filter service requests for the REST endpoints."""
-
-    queryset = AdditionalServiceRequest.objects.all()
-
-    def get_queryset(self) -> QuerySet[AdditionalServiceRequest]:
-        """Return filtered requests with their related records and items loaded."""
-        base = AdditionalServiceRequest.objects.select_related(
+def _transport_requests() -> QuerySet[AdditionalServiceRequest]:
+    """Keep historical repair-company requests and specialist rows out of transport CRUD."""
+    legacy_items = AdditionalServiceItem.objects.filter(
+        request_id=OuterRef("pk")
+    ).filter(
+        ~Q(category=AdditionalServiceItem.Category.TRANSPORT) | Q(service__isnull=False)
+    )
+    return (
+        AdditionalServiceRequest.objects.filter(carrier__isnull=False)
+        .filter(~Exists(legacy_items))
+        .select_related(
             "construction_object",
             "construction_object__customer",
             "rental_contract",
             "carrier",
-            "repair_company",
-        ).prefetch_related("items")
-        return filter_additional_services(base, self.request.query_params).order_by(
-            "-service_date", "-id"
         )
+        .prefetch_related("items")
+    )
+
+
+class FilteredAdditionalServicesView(generics.GenericAPIView[AdditionalServiceRequest]):
+    """Load and filter carrier transport requests for the REST endpoints."""
+
+    queryset = _transport_requests()
+    parser_classes = REQUEST_PARSERS
+
+    def get_queryset(self) -> QuerySet[AdditionalServiceRequest]:
+        """Return filtered requests with their related records and items loaded."""
+        return filter_additional_services(
+            super().get_queryset(), self.request.query_params
+        ).order_by("-service_date", "-id")
 
 
 class AdditionalServiceListCreateAPIView(
@@ -208,17 +204,7 @@ class AdditionalServiceDetailAPIView(
 
 def _read_instance(pk: int) -> AdditionalServiceRequest:
     """Reload a saved request and its specification by primary key."""
-    return (
-        AdditionalServiceRequest.objects.select_related(
-            "construction_object",
-            "construction_object__customer",
-            "rental_contract",
-            "carrier",
-            "repair_company",
-        )
-        .prefetch_related("items")
-        .get(pk=pk)
-    )
+    return _transport_requests().get(pk=pk)
 
 
 class AdditionalServiceExportView(FilteredAdditionalServicesView, BaseListAPIView):

@@ -1,9 +1,5 @@
-"""Restricted ID/name references for creating additional service requests.
+"""Restricted carrier ID and name references for Additional Services."""
 
-No rights to the Carrier or RepairCompany CRUD API are granted to users.
-"""
-
-from django.db.models import QuerySet
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import serializers
@@ -13,8 +9,8 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from core.openapi import ERRORS_FILTERED_READ
 from logistic.models import Carrier
-from repairs.models import RepairCompany
 
 
 class ProviderOptionSerializer(serializers.Serializer):
@@ -28,16 +24,17 @@ class AdditionalServiceProviderOptionsAPIView(APIView):
     @extend_schema(
         tags=["Additional Services"],
         operation_id="listAdditionalServiceProviderOptions",
+        summary="List carriers for transport requests",
         parameters=[
             OpenApiParameter(
                 name="type",
                 type=OpenApiTypes.STR,
                 location=OpenApiParameter.QUERY,
-                required=True,
-                enum=["carrier", "repair_company"],
+                enum=["carrier"],
+                description="Optional compatibility parameter. Defaults to carrier.",
             ),
         ],
-        responses={200: ProviderOptionSerializer(many=True)},
+        responses={200: ProviderOptionSerializer(many=True), **ERRORS_FILTERED_READ},
     )
     def get(self, request: Request) -> Response:
         user = request.user
@@ -47,13 +44,8 @@ class AdditionalServiceProviderOptionsAPIView(APIView):
         ):
             raise PermissionDenied("Нет доступа к дополнительным услугам.")
 
-        provider_type = request.query_params.get("type")
-        qs: QuerySet[Carrier] | QuerySet[RepairCompany]
-        if provider_type == "carrier":
-            qs = Carrier.objects.all()
-        elif provider_type == "repair_company":
-            qs = RepairCompany.objects.active()
-        else:
-            raise ValidationError({"type": "Выберите carrier или repair_company."})
+        if request.query_params.get("type", "carrier") != "carrier":
+            raise ValidationError({"type": "Доступны только перевозчики (carrier)."})
 
-        return Response(list(qs.order_by("name", "pk").values("id", "name")))
+        carriers = Carrier.objects.order_by("name", "pk").values("id", "name")
+        return Response(list(carriers))
