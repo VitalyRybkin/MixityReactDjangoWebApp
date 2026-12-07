@@ -1,12 +1,13 @@
 """Preserve numeric precision when parsing transport request payloads."""
 
 import codecs
+from collections.abc import Mapping, Sequence
 from decimal import Decimal, InvalidOperation
-from typing import Any, BinaryIO
+from typing import IO, Any, cast
 
 from django.conf import settings
 from rest_framework.exceptions import ParseError
-from rest_framework.parsers import JSONParser
+from rest_framework.parsers import BaseParser, JSONParser
 from rest_framework.settings import api_settings
 from rest_framework.utils import json
 
@@ -14,14 +15,14 @@ from rest_framework.utils import json
 class AdditionalServiceJSONParser(JSONParser):
     def parse(
         self,
-        stream: BinaryIO,
+        stream: IO[Any],
         media_type: str | None = None,
-        parser_context: dict[str, Any] | None = None,
+        parser_context: Mapping[str, Any] | None = None,
     ) -> Any:
         encoding = (parser_context or {}).get("encoding", settings.DEFAULT_CHARSET)
         try:
-            return json.load(
-                codecs.getreader(encoding)(stream),
+            return json.loads(
+                codecs.getreader(encoding)(stream).read(),
                 parse_float=Decimal,
                 parse_constant=json.strict_constant if self.strict else None,
             )
@@ -29,7 +30,8 @@ class AdditionalServiceJSONParser(JSONParser):
             raise ParseError(f"JSON parse error - {error}") from error
 
 
+# DRF resolves parser import paths to classes when API settings are accessed.
 REQUEST_PARSERS = [
     AdditionalServiceJSONParser if parser is JSONParser else parser
-    for parser in api_settings.DEFAULT_PARSER_CLASSES
+    for parser in cast(Sequence[type[BaseParser]], api_settings.DEFAULT_PARSER_CLASSES)
 ]

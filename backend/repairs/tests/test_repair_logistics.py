@@ -1,6 +1,7 @@
 from datetime import date
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.test import SimpleTestCase, TestCase
@@ -8,12 +9,20 @@ from drf_spectacular.generators import SchemaGenerator
 from rest_framework.test import APIClient
 
 from core.tests.utils import TestLoggerMixin
+from order.models import ConstructionObject, RentalContract
 from order.tests.factories import ConstructionObjectFactory, RentalContractFactory
 from repairs.models import RepairCompany
 from repairs.models.repair_request import RepairPart, RepairRequest, RepairService
 
 
 class TestRepairLogistics(TestCase, TestLoggerMixin):
+    user: User
+    company: RepairCompany
+    inactive_company: RepairCompany
+    construction_object: ConstructionObject
+    contract: RentalContract
+    other_contract: RentalContract
+
     list_url = "/api/repair/requests/"
 
     @classmethod
@@ -242,7 +251,7 @@ class TestRepairLogistics(TestCase, TestLoggerMixin):
             request_date=date(2026, 12, 7),
         )
         pickup = RepairRequest.objects.create(**self.context, logistics_type="pickup")
-        cases = (
+        cases: tuple[tuple[dict[str, str | int], set[int]], ...] = (
             ({}, {site.pk, workshop.pk, delivery.pk, pickup.pk}),
             ({"logistics_type": "delivery"}, {delivery.pk}),
             ({"logistics_type": "pickup"}, {pickup.pk}),

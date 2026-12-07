@@ -7,15 +7,17 @@ from rest_framework.test import APITestCase
 
 from additional_services.models import AdditionalServiceItem, AdditionalServiceRequest
 from additional_services.routes import AdditionalServicesRoutes
+from core.tests.utils import TestLoggerMixin
 from logistic.models import Carrier
 from order.tests.factories import ConstructionObjectFactory
 from repairs.models import RepairCompany, RepairService
 
 
-class TestLegacyRequestVisibility(APITestCase):
+class TestLegacyRequestVisibility(TestLoggerMixin, APITestCase):
     def test_transport_endpoints_hide_legacy_requests_without_changing_them(
         self,
     ) -> None:
+        self._logger_header("ADDITIONAL SERVICES: LEGACY REQUEST VISIBILITY")
         user = get_user_model().objects.create_superuser(username="carrier-api-admin")
         self.client.force_authenticate(user)
         construction_object = ConstructionObjectFactory.create()
@@ -93,7 +95,14 @@ class TestLegacyRequestVisibility(APITestCase):
                 with self.subTest(pk=pk, method=method):
                     response = getattr(self.client, method)(detail)
                     self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+                    self._logger_success(
+                        method.upper(), f"Legacy request {pk} returned HTTP 404"
+                    )
         self.assertEqual(
             list(legacy_requests.order_by("pk").values()), original_requests
         )
         self.assertEqual(list(legacy_items.order_by("pk").values()), original_items)
+        self._logger_success(
+            "Legacy records",
+            "List and export excluded them and stored data was preserved",
+        )

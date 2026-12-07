@@ -151,7 +151,9 @@ class RepairRequest(models.Model):
         )
         construction_object = self.construction_object
         rental_contract = self.rental_contract
-        repair_company = self.repair_company if self.logistics_type is not None else None
+        repair_company = (
+            self.repair_company if self.logistics_type is not None else None
+        )
         errors = repair_context_errors(
             existing=previous,
             location=self.location,
@@ -184,7 +186,9 @@ class RepairRequest(models.Model):
             models.CheckConstraint(
                 condition=(
                     models.Q(logistics_type__isnull=True)
-                    | models.Q(location="site", logistics_type__in=("delivery", "pickup"))
+                    | models.Q(
+                        location="site", logistics_type__in=("delivery", "pickup")
+                    )
                 ),
                 name="repair_request_logistics_at_site",
             ),

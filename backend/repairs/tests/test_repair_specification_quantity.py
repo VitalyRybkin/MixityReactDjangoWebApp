@@ -20,6 +20,11 @@ from repairs.services.specification_items import sync_specification_items
 
 
 class TestRepairSpecificationQuantity(TestCase, TestLoggerMixin):
+    company: RepairCompany
+    service: RepairService
+    part: RepairPart
+    repair: RepairRequest
+
     @classmethod
     def setUpTestData(cls) -> None:
         cls.company = RepairCompany.objects.create(name="Repair company")

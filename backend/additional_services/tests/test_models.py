@@ -29,7 +29,9 @@ class TestAdditionalServiceRequestModel(TestCase, TestLoggerMixin):
         self._logger_success("Request without a provider rejected", "IntegrityError")
 
 
-class TestAdditionalServiceItemModel(TestCase):
+class TestAdditionalServiceItemModel(TestCase, TestLoggerMixin):
+    request: AdditionalServiceRequest
+
     @classmethod
     def setUpTestData(cls) -> None:
         cls.request = AdditionalServiceRequest.objects.create(
@@ -47,6 +49,7 @@ class TestAdditionalServiceItemModel(TestCase):
         )
 
     def test_quantity_validation_accepts_tenths_and_zero(self) -> None:
+        self._logger_header("MODEL: ADDITIONAL SERVICE ITEM ACCEPTS ZERO AND TENTHS")
         for quantity in (Decimal("0"), Decimal("0.5000"), Decimal("12.7")):
             with self.subTest(quantity=quantity):
                 item = self.item(quantity)
@@ -55,14 +58,23 @@ class TestAdditionalServiceItemModel(TestCase):
                 item.refresh_from_db()
                 self.assertEqual(item.quantity, quantity)
                 self.assertEqual(item.category, "transport")
+                self._logger_success(
+                    "quantity", f"Saved {quantity} on a transport item"
+                )
 
     def test_quantity_validation_rejects_negative_and_off_step_values(self) -> None:
+        self._logger_header("MODEL: ADDITIONAL SERVICE ITEM QUANTITY VALIDATION")
         for quantity in (Decimal("-0.1"), Decimal("0.55")):
             with self.subTest(quantity=quantity):
                 with self.assertRaises(ValidationError) as raised:
                     self.item(quantity).full_clean()
                 self.assertIn("quantity", raised.exception.message_dict)
+                self._logger_success(
+                    "quantity", f"Model validation rejected {quantity}"
+                )
 
     def test_database_rejects_negative_quantity(self) -> None:
+        self._logger_header("MODEL: ADDITIONAL SERVICE ITEM QUANTITY CONSTRAINT")
         with self.assertRaises(IntegrityError), transaction.atomic():
             self.item(Decimal("-0.1")).save()
+        self._logger_success("quantity", "Database rejected a negative quantity")

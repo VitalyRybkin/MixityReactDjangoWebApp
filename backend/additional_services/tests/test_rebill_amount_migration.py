@@ -184,6 +184,7 @@ class TestAdditionalServiceRebillAmountMigration(TestLoggerMixin, APISimpleTestC
         )
 
     def test_preserves_carrier_precision_and_guards_reverse_after_zero(self) -> None:
+        self._logger_header("REBILL MIGRATION: CARRIER PRECISION AND REVERSAL GUARD")
         old_apps = self.migrate(PRE_TRANSPORT_ONLY)
         customer = old_apps.get_model("order", "Customer").objects.create(name="Клиент")
         construction_object = old_apps.get_model(
@@ -245,3 +246,7 @@ class TestAdditionalServiceRebillAmountMigration(TestLoggerMixin, APISimpleTestC
         with self.assertRaisesMessage(RuntimeError, "zero-quantity"):
             self.migrate(PRE_TRANSPORT_ONLY)
         self.assertEqual(item.objects.get(pk=zero.pk).quantity, Decimal("0"))
+        self._logger_success(
+            "quantity",
+            "Migration kept carrier precision and refused to reverse with zero",
+        )

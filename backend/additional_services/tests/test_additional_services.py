@@ -145,13 +145,16 @@ class TestAdditionalServicesAPI(
         )
 
     def test_delivery_and_return_require_items(self) -> None:
+        self._logger_header("TRANSPORT ITEMS: DELIVERY AND RETURN")
         for direction in ("delivery", "return"):
             with self.subTest(direction=direction):
                 response = self.create(direction=direction, items=[])
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
                 self.assertIn("items", response.data["errors"])
+                self._logger_success(direction, "HTTP 400, items required")
 
     def test_carrier_is_required_and_must_exist(self) -> None:
+        self._logger_header("TRANSPORT CARRIER: REQUIRED AND EXISTING")
         missing = self.payload()
         del missing["carrier"]
         for payload in (
@@ -163,26 +166,34 @@ class TestAdditionalServicesAPI(
                 response = self.client.post(self.url, payload, format="json")
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
                 self.assertIn("carrier", response.data["errors"])
+                self._logger_success(
+                    "carrier", f"HTTP 400 for {payload.get('carrier', 'missing')!r}"
+                )
 
     def test_repair_company_and_specialist_fields_are_rejected(self) -> None:
+        self._logger_header("TRANSPORT REQUEST: RETIRED REPAIR FIELDS")
         rejected_request = self.create(repair_company=1)
         self.assertEqual(rejected_request.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("repair_company", rejected_request.data["errors"])
+        self._logger_success("repair_company", "HTTP 400, field rejected")
 
         for field, value in (("category", "specialist"), ("service", 1)):
             with self.subTest(field=field):
                 response = self.create(items=[{**self.item(), field: value}])
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
                 self.assertIn(field, response.data["errors"]["items"][0])
+                self._logger_success(field, "HTTP 400, retired item field rejected")
 
         self.assertFalse(AdditionalServiceRequest.objects.exists())
 
     def test_old_carrier_payload_can_send_empty_repair_fields(self) -> None:
+        self._logger_header("TRANSPORT REQUEST: LEGACY CARRIER PAYLOAD")
         response = self.create(
             repair_company=None,
             items=[{**self.item(), "category": "transport", "service": None}],
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self._logger_success("HTTP 201", "Empty repair fields accepted")
 
     def test_contract_must_match_construction_object_customer(self) -> None:
         """Reject a rental contract belonging to another customer."""
@@ -203,16 +214,19 @@ class TestAdditionalServicesAPI(
         self._logger_success("Contract required", "HTTP 400")
 
     def test_missing_or_empty_items_are_rejected(self) -> None:
+        self._logger_header("TRANSPORT ITEMS: MISSING AND EMPTY SPECIFICATIONS")
         payload = self.payload()
         del payload["items"]
         for data in (payload, self.payload(items=[])):
             response = self.client.post(self.url, data, format="json")
             self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
             self.assertIn("items", response.data["errors"])
+        self._logger_success("HTTP 400", "Missing and empty items rejected")
 
     def test_zero_and_fractional_quantities_preserve_cost_and_line_charges(
         self,
     ) -> None:
+        self._logger_header("TRANSPORT QUANTITY: ZERO AND FRACTIONAL VALUES")
         response = self.create(
             items=[
                 self.item(quantity="0", cost="99.99", amount="2.50"),
@@ -257,16 +271,20 @@ class TestAdditionalServicesAPI(
                 (Decimal("12.7"), Decimal("4.00")),
             ],
         )
+        self._logger_success("HTTP 201", "Quantities, costs, and line charges verified")
 
     def test_invalid_quantity_is_reported_at_the_item(self) -> None:
+        self._logger_header("TRANSPORT QUANTITY: ITEM VALIDATION")
         for quantity in ("-0.1", "0.55", "1.25", "0.5001", "10000000", "invalid"):
             with self.subTest(quantity=quantity):
                 response = self.create(items=[self.item(quantity=quantity)])
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
                 self.assertIn("quantity", response.data["errors"]["items"][0])
+                self._logger_success("quantity", f"HTTP 400 for {quantity!r}")
         self.assertFalse(AdditionalServiceRequest.objects.exists())
 
     def test_json_number_keeps_all_digits_until_validation(self) -> None:
+        self._logger_header("TRANSPORT QUANTITY: JSON DECIMAL PRECISION")
         payload = self.payload(items=[self.item(quantity="quantity-token")])
         body = json.dumps(payload)
 
@@ -286,8 +304,12 @@ class TestAdditionalServicesAPI(
         )
         self.assertEqual(accepted.status_code, status.HTTP_201_CREATED, accepted.data)
         self.assertEqual(accepted.data["items"][0]["quantity"], "0.500")
+        self._logger_success(
+            "quantity", "Accepted 0.5 and rejected 0.50000000000000001"
+        )
 
     def test_partial_item_replacement_requires_quantity(self) -> None:
+        self._logger_header("TRANSPORT ITEMS: QUANTITY REQUIRED ON REPLACEMENT")
         created = self.create()
         item = self.item()
         del item["quantity"]
@@ -301,6 +323,9 @@ class TestAdditionalServicesAPI(
         self.assertEqual(
             AdditionalServiceItem.objects.get(request_id=created.data["id"]).quantity,
             Decimal("2.000"),
+        )
+        self._logger_success(
+            "HTTP 400", "Missing quantity rejected and original item preserved"
         )
 
     def test_rebill_amount_requires_a_nonnegative_value_in_cents(self) -> None:
@@ -317,6 +342,7 @@ class TestAdditionalServicesAPI(
                     response.status_code, status.HTTP_400_BAD_REQUEST, response.data
                 )
                 self.assertIn("rebill_amount", response.data["errors"]["items"][0])
+                self._logger_success("rebill_amount", f"HTTP 400 for {amount!r}")
         self.assertFalse(AdditionalServiceRequest.objects.exists())
 
     def test_rebill_amount_accepts_zero_when_enabled_and_omission_when_disabled(
@@ -448,6 +474,7 @@ class TestAdditionalServicesAPI(
         )
 
     def test_put_updates_carrier_and_customer_context_together(self) -> None:
+        self._logger_header("TRANSPORT REQUEST: UPDATE CARRIER AND CUSTOMER CONTEXT")
         request = self.create()
         self.assertEqual(request.status_code, status.HTTP_201_CREATED)
         pk = request.data["id"]
@@ -487,6 +514,9 @@ class TestAdditionalServicesAPI(
             AdditionalServiceRequest.objects.get(pk=pk).construction_object_id,
             self.other_obj.pk,
         )
+        self._logger_success(
+            "PUT and PATCH", "Carrier and customer updated, contract mismatch rejected"
+        )
 
     def test_filter_directions_and_item_name(self) -> None:
         self._logger_header(f"ENDPOINT GET: {self.url}")
@@ -518,8 +548,10 @@ class TestAdditionalServicesAPI(
                 self.assertEqual(
                     {row["id"] for row in response.data["results"]}, set(expected)
                 )
+                self._logger_success(query, "HTTP 200, expected requests returned")
 
     def test_rejects_retired_filters_on_list_and_export(self) -> None:
+        self._logger_header("TRANSPORT FILTERS: RETIRED LIST AND EXPORT PARAMETERS")
         for field, value in (
             ("provider_type", "carrier"),
             ("service_type", "delivery_carrier"),
@@ -534,6 +566,7 @@ class TestAdditionalServicesAPI(
                 self.assertIn(field, listed.data["errors"])
                 self.assertEqual(exported.status_code, listed.status_code)
                 self.assertEqual(exported.data, listed.data)
+                self._logger_success(field, "HTTP 400 on list and export")
 
     def test_post_without_add_permission_returns_403(self) -> None:
         """Require add permission to create a service request."""
