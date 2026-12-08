@@ -192,17 +192,6 @@ class RepairRequest(models.Model):
                 ),
                 name="repair_request_logistics_at_site",
             ),
-            models.CheckConstraint(
-                condition=(
-                    models.Q(logistics_type__isnull=True)
-                    | models.Q(
-                        agreement_number__isnull=True,
-                        agreement_date__isnull=True,
-                        agreement_claimant__isnull=True,
-                    )
-                ),
-                name="repair_request_logistics_no_agreement",
-            ),
         ]
         indexes = [
             models.Index(

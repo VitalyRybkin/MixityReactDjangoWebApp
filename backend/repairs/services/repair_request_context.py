@@ -100,10 +100,6 @@ def repair_context_errors(
     if logistics_type is not None:
         if logistics_type not in ("delivery", "pickup"):
             errors["logistics_type"] = "Выберите доставку или вывоз."
-        elif has_agreement_metadata:
-            errors["logistics_type"] = (
-                "Нельзя изменить тип заявки с оформленным соглашением."
-            )
         elif location != "site":
             errors["logistics_type"] = "Доставка и вывоз выполняются на объекте."
 

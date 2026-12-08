@@ -151,7 +151,7 @@ class RepairRequestQuerySetMixin:
         if repair_company_id := params.get("repair_company_id"):
             queryset = queryset.filter(repair_company_id=int(repair_company_id))
 
-        return queryset.order_by(self.ordering)
+        return queryset.order_by(self.ordering, "-id")
 
 
 class CustomPagination(PageNumberPagination):
@@ -176,7 +176,7 @@ class RepairRequestListAPIView(RepairRequestQuerySetMixin, BaseListCreateAPIView
     write_serializer_class = RepairRequestWriteSerializer
     pagination_class = CustomPagination
 
-    ordering = "-id"
+    ordering = "-request_date"
     include_rebillable = True
 
     query_parameters = RepairRequestQuerySetMixin.filter_parameters
