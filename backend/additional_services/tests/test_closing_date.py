@@ -49,11 +49,9 @@ class TestAdditionalServiceClosingDate(TestLoggerMixin, APITestCase):
             "construction_object": self.object.pk,
             "rental_contract": self.contract.pk,
             "carrier": self.carrier.pk,
-            "repair_company": None,
             "description": "Перестановка силоса",
             "items": [
                 {
-                    "category": "transport",
                     "name": "Работа манипулятора",
                     "quantity": "1.000",
                     "cost_per_unit": "1000.00",

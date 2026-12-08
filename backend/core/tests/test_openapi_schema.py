@@ -31,6 +31,7 @@ REPAIR_FILTERS = {
     "date_to",
     "status",
     "location",
+    "logistics_type",
     "customer_id",
     "object_id",
     "repair_company_id",
@@ -43,12 +44,7 @@ ADDITIONAL_SERVICE_FILTERS = {
     "object_id",
     "rental_contract_id",
     "carrier_id",
-    "repair_company_id",
     "direction",
-    "provider_type",
-    "service_type",
-    "composition",
-    "item_category",
     "item_name",
 }
 
@@ -213,30 +209,32 @@ class OpenApiSchemaTests(TestLoggerMixin, SimpleTestCase):
                 if paginated:
                     expected = expected | PAGINATION_PARAMETERS
                 parameters = self._assert_query_parameters(operation, expected, context)
-                for name in (
-                    "direction",
-                    "provider_type",
-                    "service_type",
-                    "composition",
-                ):
-                    parameter = parameters[name]
-                    self.assertFalse(parameter.get("required", False), context)
-                    self.assertEqual(parameter["schema"].get("type"), "string", context)
-                    self.assertIn(
-                        "comma-separated or repeated",
-                        parameter.get("description", ""),
-                        f"{context}: {name}",
-                    )
+                direction = parameters["direction"]
+                self.assertFalse(direction.get("required", False), context)
+                self.assertEqual(direction["schema"].get("type"), "string", context)
+                self.assertIn(
+                    "comma-separated or repeated", direction["description"], context
+                )
+                self.assertIn("site_work", direction["description"], context)
 
                 self._response_schema(operation, context, code="400")
                 item = self._assert_collection_response(
                     operation, context, item_component, paginated=paginated
                 )
-                if route == AdditionalServicesRoutes.EXPORT.name:
-                    properties = item["properties"]
-                    for name in ("carrier", "repair_company"):
-                        self.assertIn(name, properties, context)
-                        self.assertIs(properties[name].get("nullable"), True, context)
+                properties = item["properties"]
+                self.assertIn("carrier", properties, context)
+                for name in (
+                    "repair_company",
+                    "provider_name",
+                    "provider_type",
+                    "service_type",
+                    "composition",
+                ):
+                    self.assertNotIn(name, properties, context)
+                if paginated:
+                    self.assertIn("carrier_name", properties, context)
+                else:
+                    self.assertEqual(properties["carrier"]["type"], "string", context)
                     for name in (
                         "additional_service_sum",
                         "additional_service_rebill_sum",
@@ -289,6 +287,41 @@ class OpenApiSchemaTests(TestLoggerMixin, SimpleTestCase):
         self.assertNotIn("201", operation["responses"], context)
         self._logger_success(context, "Request and response media types documented")
 
+    def test_additional_service_transport_routes_and_write_contract(self) -> None:
+        self._logger_header("OPENAPI SCHEMA: CARRIER TRANSPORT REQUESTS")
+        paths = self.document["paths"]
+        self.assertNotIn("/api/additional_services/services/", paths)
+        context, carrier_options = self._operation(
+            f"additional_services:{AdditionalServicesRoutes.CARRIERS.name}"
+        )
+        self._assert_query_parameters(carrier_options, set(), context)
+        carrier_item = self._assert_collection_response(
+            carrier_options, context, "CarrierOption"
+        )
+        self.assertEqual(set(carrier_item["properties"]), {"id", "name"}, context)
+        self._operation(
+            f"additional_services:{AdditionalServicesRoutes.TRANSPORT_SERVICES.name}"
+        )
+
+        detail = paths["/api/additional_services/{id}/"]
+        self._response_schema(detail["get"], "retrieve transport request")
+        for operation, method in (
+            (paths["/api/additional_services/"]["post"], "POST"),
+            (detail["put"], "PUT"),
+            (detail["patch"], "PATCH"),
+        ):
+            with self.subTest(method=method):
+                schema = operation["requestBody"]["content"]["application/json"][
+                    "schema"
+                ]
+                request = self._component(schema, method)
+                self.assertIn("carrier", request["properties"], method)
+                self.assertNotIn("repair_company", request["properties"], method)
+                if method != "PATCH":
+                    self.assertIn("carrier", request["required"], method)
+
+        self._logger_success(context, "Carriers and transport-only writes documented")
+
     def test_additional_service_items_document_the_line_rebill_amount(self) -> None:
         self._logger_header("OPENAPI SCHEMA: ADDITIONAL SERVICES ITEM AMOUNTS")
         schemas = self.document["components"]["schemas"]
@@ -296,6 +329,8 @@ class OpenApiSchemaTests(TestLoggerMixin, SimpleTestCase):
             with self.subTest(component=name):
                 self.assertIn(name, schemas)
                 properties = schemas[name]["properties"]
+                self.assertNotIn("service", properties)
+                self.assertNotIn("category", properties)
                 self.assertNotIn("price_per_unit", properties)
                 self.assertEqual(
                     properties["rebill_amount"]["title"], "К перевыставлению, ₽"

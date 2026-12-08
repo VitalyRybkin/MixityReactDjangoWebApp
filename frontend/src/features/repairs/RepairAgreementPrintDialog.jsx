@@ -23,10 +23,15 @@ import { firstError } from '../../utils/apiError.js'
 import { useGetClients } from '../clients/utils/clients.queries.js'
 
 import { usePrintRepairAgreement } from './utils/repair.queries.js'
+import { isRepairAgreementEligible } from './utils/request.form.constants.js'
 
 const dialogPaddingX = { xs: 3, sm: 5 }
 
-export default function RepairAgreementPrintDialog({ request, onClose, onPrinted }) {
+export default function RepairAgreementPrintDialog(props) {
+    return isRepairAgreementEligible(props.request) && <RegularRepairAgreementDialog {...props} />
+}
+
+function RegularRepairAgreementDialog({ request, onClose, onPrinted }) {
     const formId = useId()
     const savedClaimantId = request.agreement_claimant == null ? '' : String(request.agreement_claimant)
     const [agreementDate, setAgreementDate] = useState(() => request.agreement_date || formatDate(new Date()))

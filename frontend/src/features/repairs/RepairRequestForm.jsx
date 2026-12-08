@@ -63,6 +63,11 @@ const clearRebillableFlags = (items) =>
         ))
         : items
 
+const formatPrice = (value) => {
+    const [whole, cents] = value.split('.')
+    return `${BigInt(whole).toLocaleString('ru-RU')},${cents}`
+}
+
 export default function RepairRequestFormPage() {
     const { id } = useParams()
     const isEdit = Boolean(id)
@@ -205,19 +210,20 @@ export default function RepairRequestFormPage() {
         toPayload: (form) =>
             toRepairRequestPayload(
                 form,
-                buildSpecificationsPayload(specifications),
+                !isEdit || specificationsChanged ? buildSpecificationsPayload(specifications) : undefined,
                 isEdit ? repairRequest : null,
                 selectedContractIdRef.current,
             ),
 
-        validate: validateSpecifications,
+        // PATCH replaces the entire specification when supplied.
+        validate: () => (isEdit && !specificationsChanged) || validateSpecifications(),
         onSuccess: () => {
             rentalContextDraftRef.current = null
             markCleanRef.current?.()
         },
     })
 
-    const { isDirty, markClean } = useRepairRequestFormData({
+    const { isDirty, specificationsChanged, markClean } = useRepairRequestFormData({
         isEdit,
         repairRequest,
         isLoadingPage,
@@ -253,6 +259,9 @@ export default function RepairRequestFormPage() {
         getRepairRelationId(repairRequest?.construction_object) || getRepairRelationId(repairRequest?.rental_contract),
     )
     const contextWillBeCleared = isEdit && isRegulatory && originalHadRentalContext
+    const isLogistics = form.location === 'site' && form.logistics_type != null
+    const hasAgreement = repairRequest?.agreement_number != null ||
+        repairRequest?.agreement_date != null || repairRequest?.agreement_claimant != null
     const needContract = form.location === 'site' || Boolean(form.is_after_return)
     const missingObject = needContract && !getRepairRelationId(form.construction_object)
     const originalObjectId = getRepairRelationId(repairRequest?.construction_object)
@@ -261,6 +270,8 @@ export default function RepairRequestFormPage() {
     const objectChanged = String(currentObjectId ?? '') !== String(originalObjectId ?? '')
     const isUnchangedLegacySite =
         isEdit &&
+        !isLogistics &&
+        repairRequest?.logistics_type == null &&
         repairRequest?.location === 'site' &&
         !repairRequest?.rental_contract &&
         !customerChanged &&
@@ -291,6 +302,7 @@ export default function RepairRequestFormPage() {
         if (
             field === 'rental_contract' ||
             field === 'location' ||
+            field === 'logistics_type' ||
             field === 'is_after_return' ||
             field === 'construction_object'
         ) {
@@ -314,14 +326,15 @@ export default function RepairRequestFormPage() {
         setForm(nextForm)
     }
 
-    // ExecutionFields can use either onChange('location') or onSelectChange.
-    const handleExecutionChange = (field) =>
-        field === 'location' ? (event) => handleSelectChange(field, event.target.value) : onChange(field)
-
     const handleSubmit = (event) => {
-        if (isRegulatory && buildSpecificationsPayload(specifications).some((item) => Boolean(item.is_rebillable))) {
+        if (isRegulatory && specifications.some((item) => item.is_rebillable)) {
             event.preventDefault()
             setError('Для регламентного ремонта отключите перевыставление расходов во всех позициях.')
+            return
+        }
+        if (isLogistics && !getRepairRelationId(form.repair_company)) {
+            event.preventDefault()
+            setError('Выберите ремонтирующую компанию.')
             return
         }
         if (contractValidationMessage) {
@@ -356,12 +369,6 @@ export default function RepairRequestFormPage() {
     useLoadingError(setError, {
         loadRequestError,
     })
-
-    const formatPrice = (value) =>
-        Number(value || 0).toLocaleString('ru-RU', {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-        })
 
     return (
         <Box sx={listSx.page}>
@@ -430,8 +437,9 @@ export default function RepairRequestFormPage() {
 
                             <RepairRequestExecutionFields
                                 form={form}
+                                hasAgreement={hasAgreement}
                                 onAfterReturnChange={(value) => handleSelectChange('is_after_return', value)}
-                                onChange={handleExecutionChange}
+                                onChange={onChange}
                                 onSelectChange={handleSelectChange}
                                 requestId={id}
                                 closingFiles={closingFiles}

@@ -74,6 +74,10 @@ class RepairAgreementPrintAPIView(GenericAPIView):
         tags=["Repair Request"],
         operation_id="printRepairAgreement",
         summary="Generate a repair expense reimbursement agreement",
+        description=(
+            "Available for eligible repair requests. Delivery and pickup requests "
+            "return a JSON validation error even when they contain rebillable items."
+        ),
         parameters=[
             OpenApiParameter(
                 "Content-Disposition",

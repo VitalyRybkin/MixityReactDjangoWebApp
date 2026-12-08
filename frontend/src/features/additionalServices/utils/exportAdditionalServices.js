@@ -22,7 +22,7 @@ const columns = [
     { header: 'Контрагент', key: 'customer', width: 28 },
     { header: 'Объект', key: 'construction_object', width: 28 },
     { header: 'Адрес объекта', key: 'construction_object_address', width: 36 },
-    { header: 'Исполнитель', key: 'provider', width: 30 },
+    { header: 'Перевозчик', key: 'carrier', width: 30 },
     { header: 'Сумма услуг, ₽', key: 'additional_service_sum', width: 22, style: amountStyle },
     { header: 'К перевыставлению, ₽', key: 'additional_service_rebill_sum', width: 24, style: amountStyle },
 ]
@@ -44,7 +44,6 @@ export async function exportAdditionalServicesToExcel(rows, filters = {}) {
         closing_date: excelDate(row.closing_date),
         direction: DIRECTIONS[row.direction] ?? row.direction,
         status: STATUSES[row.status] ?? row.status,
-        provider: row.carrier ?? row.repair_company,
         additional_service_sum: excelAmount(row.additional_service_sum),
         additional_service_rebill_sum: excelAmount(row.additional_service_rebill_sum),
     }))

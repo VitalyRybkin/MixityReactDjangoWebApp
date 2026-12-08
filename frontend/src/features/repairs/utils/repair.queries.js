@@ -44,6 +44,7 @@ export const repairRequestsKeys = {
             dateTo: filters.dateTo || '',
             status: filters.status || '',
             location: filters.location || '',
+            logisticsType: filters.logisticsType || '',
             repairCompanyId: filters.repairCompanyId || '',
             customerId: filters.customerId || '',
             objectId: filters.objectId || filters.constructionObjectId || '',
@@ -81,44 +82,36 @@ export const deleteRepairCompany = async (id) => {
 
 // --- API FUNCTIONS FOR REPAIR REQUESTS ---
 
-export const fetchRepairRequests = async (filters = {}) => {
+const getRepairRequestFilterParams = ({
+    dateFrom,
+    dateTo,
+    status,
+    location,
+    logisticsType,
+    repairCompanyId,
+    customerId,
+    objectId,
+    constructionObjectId,
+} = {}) => {
     const params = {}
 
-    if (filters.page) {
-        params.page = filters.page
-    }
+    if (dateFrom) params.date_from = dateFrom
+    if (dateTo) params.date_to = dateTo
+    if (status) params.status = status
+    if (location) params.location = location
+    if (logisticsType) params.logistics_type = logisticsType
+    if (customerId) params.customer_id = customerId
+    if (objectId || constructionObjectId) params.object_id = objectId || constructionObjectId
+    if (repairCompanyId) params.repair_company_id = repairCompanyId
 
-    if (filters.dateFrom) {
-        params.date_from = filters.dateFrom
-    }
+    return params
+}
 
-    if (filters.dateTo) {
-        params.date_to = filters.dateTo
-    }
+export const fetchRepairRequests = async (filters = {}) => {
+    const params = getRepairRequestFilterParams(filters)
 
-    if (filters.status) {
-        params.status = filters.status
-    }
-
-    if (filters.location) {
-        params.location = filters.location
-    }
-
-    if (filters.customerId) {
-        params.customer_id = filters.customerId
-    }
-
-    if (filters.objectId) {
-        params.object_id = filters.objectId
-    }
-
-    if (filters.repairCompanyId) {
-        params.repair_company_id = filters.repairCompanyId
-    }
-
-    if (filters.pageSize) {
-        params.page_size = filters.pageSize
-    }
+    if (filters.page) params.page = filters.page
+    if (filters.pageSize) params.page_size = filters.pageSize
 
     const response = await api.get(repairRequestsApiPaths.listCreate(), { params })
 
@@ -211,27 +204,8 @@ export const printRepairAgreement = async ({ id, payload }) => {
     return { blob, filename: filename ?? `repair-request-${id}-agreement.pdf` }
 }
 
-export const fetchExportRequests = async ({
-    dateFrom,
-    dateTo,
-    status,
-    location,
-    repairCompanyId,
-    customerId,
-    objectId,
-    constructionObjectId,
-} = {}) => {
-    const params = {}
-
-    if (dateFrom) params.date_from = dateFrom
-    if (dateTo) params.date_to = dateTo
-    if (status) params.status = status
-    if (location) params.location = location
-    if (customerId) params.customer_id = customerId
-    if (repairCompanyId) params.repair_company_id = repairCompanyId
-    if (objectId || constructionObjectId) params.object_id = objectId || constructionObjectId
-
-    const res = await api.get(repairRequestsApiPaths.export(), { params })
+export const fetchExportRequests = async (filters = {}) => {
+    const res = await api.get(repairRequestsApiPaths.export(), { params: getRepairRequestFilterParams(filters) })
     return unwrapList(res.data)
 }
 

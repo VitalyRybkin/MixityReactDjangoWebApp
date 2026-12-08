@@ -35,7 +35,7 @@ import ConfirmDialog from '../../components/ui/feedback/ConfirmDialog.jsx'
 import { useFilters } from '../../hooks/useFilters.js'
 import { useAuth } from '../../pages/auth/context/useAuth.js'
 import { PERMISSIONS } from '../../pages/auth/permissions.js'
-import { formatFilteringDate } from '../../pages/utils/exportOrders.js'
+import { formatFilteringDate } from '../../utils/excelExport.js'
 import { formatDate } from '../../pages/utils/orders.date-filters.js'
 import { filteriSummarySx as sx } from '../../styles/filterSummary.styles.js'
 import { formatDateYear } from '../../utils/DateTimeFormatting.js'
@@ -53,7 +53,8 @@ import {
     useGetRepairCompanies,
     useGetRepairRequests,
 } from './utils/repair.queries.js'
-import { locationOptions, statusOptions } from './utils/request.form.constants.js'
+import { getRepairScenarioLabel, repairLogisticsFilterOptions } from './utils/repair.request.presentation.js'
+import { isRepairAgreementEligible, locationOptions, statusOptions } from './utils/request.form.constants.js'
 
 const PAGE_SIZE = 10
 const STORAGE_KEY = 'repair_requests_filters'
@@ -67,6 +68,7 @@ const initialDefaults = {
     objectId: '',
     status: '',
     location: '',
+    logisticsType: '',
     repairCompanyId: '',
 }
 
@@ -80,6 +82,9 @@ export default function RepairRequestListPage() {
     const navigate = useNavigate()
     const queryClient = useQueryClient()
     const { hasPermission } = useAuth()
+    const canAdd = hasPermission(PERMISSIONS.repairRequests.add)
+    const canDelete = hasPermission(PERMISSIONS.repairRequests.delete)
+    const canExport = hasPermission(PERMISSIONS.repairRequests.export)
     const canPrint = hasPermission(PERMISSIONS.repairRequests.printClaim)
     const location = useLocation()
     const entity = location.state?.entity
@@ -180,12 +185,12 @@ export default function RepairRequestListPage() {
     }
     const handleDeleteClick = (event, request) => {
         event.stopPropagation()
-        if (exportInProgress.current) return
+        if (!canDelete || exportInProgress.current) return
         setDeleteTarget(request)
     }
 
     const handleConfirmDelete = async () => {
-        if (!deleteTarget || deleteRepairRequest.isPending || exportInProgress.current) {
+        if (!canDelete || !deleteTarget || deleteRepairRequest.isPending || exportInProgress.current) {
             return
         }
 
@@ -219,7 +224,15 @@ export default function RepairRequestListPage() {
 
     const handlePrintClaim = async (event, request) => {
         event.stopPropagation()
-        if (!canPrint || !request.has_rebillable_items || exportInProgress.current || agreementLoading.current) return
+        if (
+            !canPrint ||
+            !isRepairAgreementEligible(request) ||
+            !request.has_rebillable_items ||
+            exportInProgress.current ||
+            agreementLoading.current
+        ) {
+            return
+        }
 
         agreementLoading.current = true
         setLoadingAgreementId(request.id)
@@ -229,7 +242,7 @@ export default function RepairRequestListPage() {
                 queryFn: () => fetchRepairRequestDetail(request.id),
                 staleTime: 0,
             })
-            if (!exportInProgress.current) setAgreementRequest(detail)
+            if (!exportInProgress.current && isRepairAgreementEligible(detail)) setAgreementRequest(detail)
         } catch (error) {
             showSnackbar(firstError(error), 'error')
         } finally {
@@ -250,10 +263,11 @@ export default function RepairRequestListPage() {
         ? customerObjects.find((object) => object.id === filters.objectId)?.name || '-'
         : '-'
     const locationInputValue = locationOptions[filters.location] || '-'
+    const logisticsInputValue = repairLogisticsFilterOptions[filters.logisticsType] || '-'
     const statusInputValue = statusOptions[filters.status] || '-'
 
     const handleExport = async () => {
-        if (exportInProgress.current) return
+        if (!canExport || exportInProgress.current) return
 
         exportInProgress.current = true
         setIsExporting(true)
@@ -291,24 +305,28 @@ export default function RepairRequestListPage() {
                 title="Ремонт"
                 actions={
                     <>
-                        <DownloadAction
-                            title="Экспорт в Excel"
-                            onClick={handleExport}
-                            disabled={loadingRepairRequests || isExporting}
-                            loading={loadingRepairRequests || isExporting}
-                        />
-                        <AddAction
-                            onClick={() => {
-                                if (exportInProgress.current) return
-                                navigate('/repair/requests/create', {
-                                    state: {
-                                        from: location.pathname,
-                                    },
-                                })
-                            }}
-                            disabled={loadingRepairRequests || isExporting}
-                            loading={loadingRepairRequests}
-                        />
+                        {canExport && (
+                            <DownloadAction
+                                title="Экспорт в Excel"
+                                onClick={handleExport}
+                                disabled={loadingRepairRequests || isExporting}
+                                loading={loadingRepairRequests || isExporting}
+                            />
+                        )}
+                        {canAdd && (
+                            <AddAction
+                                onClick={() => {
+                                    if (exportInProgress.current) return
+                                    navigate('/repair/requests/create', {
+                                        state: {
+                                            from: location.pathname,
+                                        },
+                                    })
+                                }}
+                                disabled={loadingRepairRequests || isExporting}
+                                loading={loadingRepairRequests}
+                            />
+                        )}
                     </>
                 }
             />
@@ -354,6 +372,11 @@ export default function RepairRequestListPage() {
                         label: 'Место',
                         value: locationInputValue,
                     },
+                    {
+                        key: 'logistics',
+                        label: 'Операция',
+                        value: logisticsInputValue,
+                    },
                 ]}
             />
 
@@ -362,7 +385,7 @@ export default function RepairRequestListPage() {
                 sx={{ pointerEvents: isExporting ? 'none' : 'auto', opacity: isExporting ? 0.6 : 1 }}
             >
                 <AppSelectField
-                    id="repair-customer"
+                    id="repair-company"
                     label="Ремонтирующая компания"
                     value={draftFilters.repairCompanyId}
                     options={repairCompanies}
@@ -370,7 +393,7 @@ export default function RepairRequestListPage() {
                     disabled={isExporting}
                     searchable
                     fullWidth
-                    sx={{ width: '420px', mt: 1 }}
+                    sx={{ maxWidth: 420, mt: 1 }}
                 />
 
                 <Box sx={sx.filters}>
@@ -426,6 +449,16 @@ export default function RepairRequestListPage() {
                             disabled={isExporting}
                             fullWidth
                         />
+
+                        <AppSelectField
+                            id="repair-logistics"
+                            label="Операция"
+                            value={draftFilters.logisticsType}
+                            options={toSelectOptions(repairLogisticsFilterOptions)}
+                            onChange={(value) => handleFilterChange('logisticsType', value)}
+                            disabled={isExporting}
+                            fullWidth
+                        />
                     </Box>
                 </Box>
 
@@ -461,7 +494,7 @@ export default function RepairRequestListPage() {
                             <TableCell sx={headerCellSx}>Контрагент</TableCell>
                             <TableCell sx={headerCellSx}>Объект</TableCell>
                             <TableCell sx={headerCellSx}>Статус</TableCell>
-                            <TableCell sx={headerCellSx}>Место</TableCell>
+                            <TableCell sx={headerCellSx}>Вид заявки</TableCell>
                             <TableCell sx={headerCellSx}>Сумма</TableCell>
                             <TableCell sx={headerCellSx}>Действия</TableCell>
                         </TableRow>
@@ -492,7 +525,7 @@ export default function RepairRequestListPage() {
 
                                 <TableCell>{statusOptions[request.status] ?? request.status}</TableCell>
 
-                                <TableCell>{locationOptions[request.location] ?? request.location}</TableCell>
+                                <TableCell>{getRepairScenarioLabel(request)}</TableCell>
 
                                 <TableCell>{request.request_sum} руб.</TableCell>
 
@@ -503,23 +536,25 @@ export default function RepairRequestListPage() {
                                             gap: 2,
                                         }}
                                     >
-                                        {canPrint && (
+                                        {canPrint && isRepairAgreementEligible(request) && (
                                             <PrintAction
                                                 title="Печать соглашения"
                                                 aria-label="Печать соглашения"
                                                 disabled={
-                                                isExporting || !request.has_rebillable_items || loadingAgreementId !== null
-                                            }
+                                                    isExporting || !request.has_rebillable_items || loadingAgreementId !== null
+                                                }
                                                 loading={loadingAgreementId === request.id}
                                                 onClick={(event) => handlePrintClaim(event, request)}
                                             />
                                         )}
 
-                                        <DeleteAction
-                                            disabled={isExporting}
-                                            loading={deleteRepairRequest.isPending && deleteTarget?.id === request.id}
-                                            onClick={(event) => handleDeleteClick(event, request)}
-                                        />
+                                        {canDelete && (
+                                            <DeleteAction
+                                                disabled={isExporting}
+                                                loading={deleteRepairRequest.isPending && deleteTarget?.id === request.id}
+                                                onClick={(event) => handleDeleteClick(event, request)}
+                                            />
+                                        )}
                                     </Box>
                                 </TableCell>
                             </TableRow>

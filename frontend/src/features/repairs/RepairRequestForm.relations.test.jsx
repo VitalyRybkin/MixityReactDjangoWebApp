@@ -19,9 +19,6 @@ vi.mock('../orders/hooks/useUnsavedGuard.js', () => ({
     useUnsavedGuard: () => ({ confirmOpen: false }),
 }))
 vi.mock('./components/RepairFilesSection.jsx', () => ({ default: () => null }))
-vi.mock('./components/RepairRequestExecutionFields.jsx', () => ({ default: () => null }))
-vi.mock('./components/RepairSpecificationPartsList.jsx', () => ({ default: () => null }))
-vi.mock('./components/RepairSpecificationServicesList.jsx', () => ({ default: () => null }))
 vi.mock('./components/RepairRequestDescription.jsx', () => ({
     default: ({ form, onChange }) => {
         currentForm = form
@@ -37,15 +34,21 @@ vi.mock('./utils/repair.queries.js', () => ({
 }))
 vi.mock('../customers/utils/customers.queries.js', () => ({
     useGetCustomers: () => ({ data: customers }),
-    useGetCustomerObjects: (customerId) => ({ data: customerId ? objects : [] }),
+    useGetCustomerObjects: (customerId) => ({ data: objects.filter((object) => object.customer === customerId) }),
     useGetCustomerContracts: (customerId) => ({
-        data: customerId ? contracts : [],
+        data: contracts.filter((contract) => contract.customer === customerId),
         isLoading: false,
         isError: false,
     }),
 }))
-vi.mock('./utils/repair.parts.queries.js', () => ({ useGetSpareParts: () => ({ data: [] }) }))
-vi.mock('./utils/repair.services.queries.js', () => ({ useGetRepairServices: () => ({ data: [] }) }))
+vi.mock('./utils/repair.parts.queries.js', () => ({
+    useGetSpareParts: () => ({ data: [PART] }),
+    useCreateSparePart: () => ({ isPending: false }),
+}))
+vi.mock('./utils/repair.services.queries.js', () => ({
+    useGetRepairServices: () => ({ data: [SERVICE, ZERO_SERVICE] }),
+    useCreateRepairService: () => ({ isPending: false }),
+}))
 vi.mock('./utils/repair.files.queries.js', () => {
     const mutation = { isPending: false }
     return {
@@ -68,8 +71,11 @@ const ARCHIVED_OBJECT = {
     customer_name: CUSTOMER.name,
 }
 const COMPANY_LABEL = 'Ремонтирующая компания № 7'
-const ACTIVE_CONTRACT = { id: 71, contract_number: '71/26', contract_date: '2026-11-01', is_active: true }
+const ACTIVE_CONTRACT = { id: 71, customer: 3, contract_number: '71/26', contract_date: '2026-11-01', is_active: true }
 const CONTRACT_LABEL = '№ 71/26 от 01.11.2026 · Действующий'
+const SERVICE = { id: 18, name: 'Диагностика электрооборудования' }
+const ZERO_SERVICE = { id: 11, name: 'Осмотр' }
+const PART = { id: 27, name: 'Выключатель' }
 let container
 let root
 let request
@@ -93,7 +99,14 @@ const renderForm = async ({ create = false } = {}) => {
     ))
 }
 const input = (name) => {
-    const label = { company: 'Ремонтирующая компания', customer: 'Контрагент', object: 'Объект', contract: 'Договор аренды' }[name]
+    const label = {
+        company: 'Ремонтирующая компания',
+        customer: 'Контрагент',
+        object: 'Объект',
+        contract: 'Договор аренды',
+        service: 'Услуга',
+        part: 'Запчасть',
+    }[name]
     const autocomplete = [...container.querySelectorAll('.MuiAutocomplete-root')]
         .find((element) => element.querySelector('label')?.textContent === label)
     return autocomplete?.querySelector('input[role="combobox"]') ?? null
@@ -111,6 +124,20 @@ const select = async (name, label) => {
     const option = (await openSelect(name)).find((element) => element.textContent === label)
     expect(option).toBeDefined()
     await act(async () => option.click())
+}
+const selectMenuOption = async (id, label) => {
+    const field = container.querySelector(`#${id}`)
+    expect(field).not.toBeNull()
+    await act(async () => field.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true })))
+    const option = [...document.querySelectorAll('[role="option"]')].find((item) => item.textContent === label)
+    expect(option).toBeDefined()
+    await act(async () => option.click())
+}
+const setInput = async (input, value) => {
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
 }
 const clear = async (name) => {
     const button = input(name).closest('.MuiAutocomplete-root').querySelector('button[aria-label="Clear"]')
@@ -142,6 +169,7 @@ beforeEach(() => {
         closing_date: null,
         status: 'open',
         location: 'site',
+        logistics_type: null,
         repair_company: 7,
         construction_object: { ...ARCHIVED_OBJECT },
         description: 'Original description',
@@ -272,5 +300,208 @@ describe('repair edits with historical company and object relations', () => {
             construction_object: 10,
             rental_contract: '71',
         })
+    })
+})
+
+describe('repair location and logistics', () => {
+    it.each([
+        ['Ремонт', null],
+        ['Доставка', 'delivery'],
+        ['Вывоз', 'pickup'],
+    ])('creates %s on site with a scoped rental contract', async (operation, logisticsType) => {
+        await renderForm({ create: true })
+        await selectMenuOption('repair-logistics-type', operation)
+        await select('company', ACTIVE_COMPANY.name)
+        await select('customer', CUSTOMER.name)
+        await select('object', ACTIVE_OBJECT.name)
+        await submit()
+
+        expect(createRequest).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+            location: 'site',
+            logistics_type: logisticsType,
+            repair_company: 8,
+            construction_object: 10,
+            rental_contract: '71',
+            is_after_return: false,
+        }))
+        expect(createRequest.mock.calls[0][0]).not.toHaveProperty('request_type')
+    })
+
+    it('clears delivery and rental relations when switching to workshop maintenance', async () => {
+        await renderForm({ create: true })
+        await selectMenuOption('repair-logistics-type', 'Доставка')
+        await select('company', ACTIVE_COMPANY.name)
+        await select('customer', CUSTOMER.name)
+        await select('object', ACTIVE_OBJECT.name)
+        await selectMenuOption('repair-location', 'В мастерской')
+        expect(container.querySelector('#repair-logistics-type')).toBeNull()
+        expect(input('object')).toBeNull()
+        expect(input('contract')).toBeNull()
+        await submit()
+
+        expect(createRequest).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+            location: 'workshop',
+            logistics_type: null,
+            construction_object: null,
+            rental_contract: null,
+            is_after_return: false,
+        }))
+    })
+
+    it('keeps workshop after-return behavior when switching from a pickup', async () => {
+        await renderForm({ create: true })
+        await selectMenuOption('repair-logistics-type', 'Вывоз')
+        await select('company', ACTIVE_COMPANY.name)
+        await select('customer', CUSTOMER.name)
+        await select('object', ACTIVE_OBJECT.name)
+        await selectMenuOption('repair-location', 'В мастерской')
+        const afterReturn = container.querySelector('input[type="checkbox"]')
+        await act(async () => afterReturn.click())
+        expect(input('object').value).toBe(ACTIVE_OBJECT.name)
+        expect(input('contract').value).toBe(CONTRACT_LABEL)
+
+        await selectMenuOption('repair-location', 'На объекте')
+        expect(container.querySelector('#repair-logistics-type').textContent).toBe('Ремонт')
+        expect(container.querySelector('input[type="checkbox"]')).toBeNull()
+
+        await selectMenuOption('repair-location', 'В мастерской')
+        await act(async () => container.querySelector('input[type="checkbox"]').click())
+        await submit()
+
+        expect(createRequest).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+            location: 'workshop',
+            logistics_type: null,
+            construction_object: 10,
+            rental_contract: '71',
+            is_after_return: true,
+        }))
+    })
+
+    it('requires a company, then an object and a contract for logistics', async () => {
+        contracts = []
+        await renderForm({ create: true })
+        await selectMenuOption('repair-logistics-type', 'Доставка')
+        await submit()
+        expect(container.textContent).toContain('Выберите ремонтирующую компанию.')
+        await select('company', ACTIVE_COMPANY.name)
+        await submit()
+        expect(container.textContent).toContain('Выберите объект ремонта.')
+        await select('customer', CUSTOMER.name)
+        await select('object', ACTIVE_OBJECT.name)
+        await submit()
+        expect(container.textContent).toContain('Выберите договор аренды выбранного контрагента.')
+        expect(createRequest).not.toHaveBeenCalled()
+    })
+
+    it('clears a pickup contract when switching to another customer', async () => {
+        const otherCustomer = { id: 21, name: 'Other customer' }
+        const otherObject = { id: 22, customer: 21, name: 'Other construction object' }
+        customers.push(otherCustomer)
+        objects.push(otherObject)
+        await renderForm({ create: true })
+        await selectMenuOption('repair-logistics-type', 'Вывоз')
+        await select('company', ACTIVE_COMPANY.name)
+        await select('customer', CUSTOMER.name)
+        await select('object', ACTIVE_OBJECT.name)
+        expect(input('contract').value).toBe(CONTRACT_LABEL)
+        await select('customer', otherCustomer.name)
+        await select('object', otherObject.name)
+        expect(input('contract').value).toBe('')
+        await submit()
+        expect(container.textContent).toContain('Выберите договор аренды выбранного контрагента.')
+        expect(createRequest).not.toHaveBeenCalled()
+    })
+
+    it('requires a contract when converting a previously incomplete site repair to pickup', async () => {
+        await renderForm()
+        await select('company', ACTIVE_COMPANY.name)
+        await selectMenuOption('repair-logistics-type', 'Вывоз')
+        await submit()
+
+        expect(updateRequest).not.toHaveBeenCalled()
+        expect(container.textContent).toContain('Выберите договор аренды выбранного контрагента.')
+    })
+
+    it('disables the operation selector once a reimbursement agreement exists', async () => {
+        request = { ...request, agreement_number: 14, agreement_date: '2026-11-18', agreement_claimant: 23 }
+        await renderForm()
+
+        expect(container.querySelector('#repair-logistics-type').getAttribute('aria-disabled')).toBe('true')
+    })
+})
+
+describe('repair specifications with decimal quantities', () => {
+    beforeEach(() => {
+        request = {
+            ...request,
+            logistics_type: 'delivery',
+            repair_company: ACTIVE_COMPANY.id,
+            construction_object: ACTIVE_OBJECT,
+            rental_contract: ACTIVE_CONTRACT.id,
+            rental_contract_number: ACTIVE_CONTRACT.contract_number,
+            rental_contract_date: ACTIVE_CONTRACT.contract_date,
+            specifications: [
+                { id: 77, service: SERVICE, part: null, quantity: '0.50', price_per_item: '0.20', is_rebillable: true },
+                { id: 78, service: ZERO_SERVICE, part: null, quantity: '0.00', price_per_item: '8.00', is_rebillable: false },
+                { id: 79, service: null, part: PART, quantity: '1.25', price_per_item: '0.08', is_rebillable: false },
+            ],
+        }
+    })
+
+    const quantities = () => [...container.querySelectorAll('input')].filter((field) => field.labels?.[0]?.textContent.includes('Кол-во'))
+
+    it('renders exact saved decimal strings, prices and transport mode and leaves specification IDs intact for unrelated edits', async () => {
+        await renderForm()
+
+        expect(container.querySelector('#repair-logistics-type').textContent).toBe('Доставка')
+        expect(input('service').value).toBe(SERVICE.name)
+        expect(input('part').value).toBe(PART.name)
+        expect(quantities().map((field) => field.value)).toEqual(['0.50', '0.00', '1.25'])
+        expect(container.textContent).toContain('0,20 руб.')
+        expect(container.textContent).toContain('в том числе клиенту: 0,10 руб.')
+
+        await editDescription()
+        await submit()
+        const payload = updatePayload()
+        expect(payload).toMatchObject({ location: 'site', logistics_type: 'delivery', is_after_return: false })
+        expect(payload).not.toHaveProperty('specifications')
+    })
+
+    it('accepts comma decimals and zero while preserving service and part pricing and rebilling', async () => {
+        await renderForm()
+        await setInput(quantities()[0], '1,50')
+        await setInput(quantities()[1], '0')
+        await selectMenuOption('repair-logistics-type', 'Вывоз')
+        expect(container.textContent).toContain('0,40 руб.')
+        expect(container.textContent).toContain('в том числе клиенту: 0,30 руб.')
+        await submit()
+
+        expect(updatePayload()).toMatchObject({
+            logistics_type: 'pickup',
+            specifications: [
+                { service: SERVICE.id, part: null, quantity: '1.5', price_per_item: '0.2', is_rebillable: true },
+                { service: ZERO_SERVICE.id, part: null, quantity: '0', price_per_item: '8', is_rebillable: false },
+                { service: null, part: PART.id, quantity: '1.25', price_per_item: '0.08', is_rebillable: false },
+            ],
+        })
+    })
+
+    it.each(['-0.1', '0,51', ''])('rejects invalid service quantity %j without rounding or saving', async (value) => {
+        await renderForm()
+        await setInput(quantities()[0], value)
+        await submit()
+
+        expect(quantities()[0].value).toBe(value)
+        expect(container.textContent).toContain('Укажите количество от 0 с шагом 0,1.')
+        expect(updateRequest).not.toHaveBeenCalled()
+    })
+
+    it('still requires each repair part quantity to be at least one', async () => {
+        await renderForm()
+        await setInput(quantities()[2], '0.50')
+        await submit()
+
+        expect(container.textContent).toContain('Количество должно быть не меньше 1')
+        expect(updateRequest).not.toHaveBeenCalled()
     })
 })

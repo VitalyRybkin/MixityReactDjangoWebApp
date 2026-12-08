@@ -9,17 +9,10 @@ import {
     styleExcelHeader,
 } from '../../../utils/excelExport.js'
 
+import { getRepairScenarioLabel } from './repair.request.presentation.js'
+import { locationOptions, statusOptions } from './request.form.constants.js'
+
 export { formatFilteringDate }
-
-const STATUS_LABELS = {
-    open: 'Открыта',
-    closed: 'Закрыта',
-}
-
-const LOCATION_LABELS = {
-    site: 'На объекте',
-    workshop: 'В мастерской',
-}
 
 export async function exportRequestsToExcel(requests, filters = {}) {
     const jsonData = requireExcelRows(requests)
@@ -38,8 +31,9 @@ export async function exportRequestsToExcel(requests, filters = {}) {
         'Перевыставлено': request.rebillable_sum != null
             ? Number(request.rebillable_sum)
             : null,
-        'Статус': STATUS_LABELS[request.status] ?? request.status ?? '',
-        'Место ремонта': LOCATION_LABELS[request.location] ?? request.location ?? '',
+        'Статус': statusOptions[request.status] ?? request.status ?? '',
+        'Место ремонта': locationOptions[request.location] ?? request.location ?? '',
+        'Вид заявки': getRepairScenarioLabel(request),
         'Запрос на ремонт': request.description ?? '',
         'Результат выезда': request.inspection_description ?? '',
         'Закрытие заявки': request.closing_description ?? '',
@@ -57,6 +51,7 @@ export async function exportRequestsToExcel(requests, filters = {}) {
         'Перевыставлено',
         'Статус',
         'Место ремонта',
+        'Вид заявки',
         'Запрос на ремонт',
         'Результат выезда',
         'Закрытие заявки',

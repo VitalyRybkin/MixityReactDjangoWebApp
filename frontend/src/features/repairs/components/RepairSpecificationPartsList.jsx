@@ -6,12 +6,14 @@ import PriceField from '../../../components/ui/PriceField.jsx'
 import AddAction from '../../../components/ui/buttons/AddAction.jsx'
 import DeleteAction from '../../../components/ui/buttons/DeleteAction.jsx'
 import ReferenceItemCreateDialog from '../../../components/ui/dialogs/ReferenceItemCreateDialog.jsx'
+import { withCurrentRepairOption } from '../utils/repair.form.mappers.js'
 import { useCreateSparePart } from '../utils/repair.parts.queries.js'
 
 import { repairSpecificationListSx as sx } from './RepairSpecificationList.styles.js'
 
 export default function RepairSpecificationPartsList({
     rows,
+    disableRebillable = false,
     partErrors = {},
     partsList,
     onChange,
@@ -32,7 +34,8 @@ export default function RepairSpecificationPartsList({
             )}
 
             {rows.map((row) => {
-                const selectedPart = partsList.find((part) => part.id === row.partId) || null
+                const options = withCurrentRepairOption(partsList, row.partId, row.part, 'Запчасть')
+                const selectedPart = options.find((part) => part.id === row.partId) || null
 
                 const rowErrors = partErrors[row.id] || {}
 
@@ -42,7 +45,7 @@ export default function RepairSpecificationPartsList({
                             <Autocomplete
                                 fullWidth
                                 size="small"
-                                options={partsList}
+                                options={options}
                                 value={selectedPart}
                                 getOptionLabel={(option) => option?.name || ''}
                                 isOptionEqualToValue={(option, value) => option.id === value.id}
@@ -86,7 +89,7 @@ export default function RepairSpecificationPartsList({
                                 helperText={rowErrors.quantity || ''}
                                 slotProps={{
                                     htmlInput: {
-                                        min: 0,
+                                        min: 1,
                                         step: 'any',
                                     },
                                 }}
@@ -112,6 +115,7 @@ export default function RepairSpecificationPartsList({
                                 control={
                                     <Checkbox
                                         checked={Boolean(row.is_rebillable)}
+                                        disabled={disableRebillable && !row.is_rebillable}
                                         onChange={(e) =>
                                             onChange(row.id, {
                                                 is_rebillable: e.target.checked,

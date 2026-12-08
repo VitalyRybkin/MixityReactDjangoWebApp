@@ -1,12 +1,22 @@
+from collections.abc import Iterable
+from contextlib import nullcontext
+from decimal import Decimal, InvalidOperation
+from typing import cast
+
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import FileExtensionValidator
-from django.db import models
+from django.db import models, router, transaction
+from django.db.models.base import ModelBase
 from django.utils import timezone
 
 from repairs.services.repair_request_context import (
     is_maintenance,
     repair_context_errors,
+)
+from repairs.services.specification_quantity import (
+    normalize_service_quantity,
+    validate_service_quantity,
 )
 
 
@@ -20,6 +30,10 @@ class RepairRequest(models.Model):
     class Location(models.TextChoices):
         SITE = "site", "На объекте"
         WORKSHOP = "workshop", "В мастерской"
+
+    class LogisticsType(models.TextChoices):
+        DELIVERY = "delivery", "Доставка"
+        PICKUP = "pickup", "Вывоз"
 
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="Дата создания")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="Дата обновления")
@@ -70,6 +84,14 @@ class RepairRequest(models.Model):
         default=Location.SITE,
         verbose_name="Место выполнения",
     )
+    logistics_type = models.CharField(
+        max_length=10,
+        choices=LogisticsType.choices,
+        null=True,
+        blank=True,
+        default=None,
+        verbose_name="Логистическая операция",
+    )
     construction_object = models.ForeignKey(
         "order.ConstructionObject",
         on_delete=models.PROTECT,
@@ -111,6 +133,14 @@ class RepairRequest(models.Model):
         verbose_name="Описание при закрытии",
     )
 
+    @property
+    def has_agreement_metadata(self) -> bool:
+        return (
+            self.agreement_number is not None
+            or self.agreement_date is not None
+            or self.agreement_claimant_id is not None
+        )
+
     def clean(self) -> None:
         """Keep business rules consistent with the write serializer and admin."""
         super().clean()
@@ -121,10 +151,19 @@ class RepairRequest(models.Model):
         )
         construction_object = self.construction_object
         rental_contract = self.rental_contract
+        repair_company = (
+            self.repair_company if self.logistics_type is not None else None
+        )
         errors = repair_context_errors(
             existing=previous,
             location=self.location,
+            logistics_type=self.logistics_type,
             is_after_return=self.is_after_return,
+            has_active_repair_company=bool(repair_company and repair_company.is_active),
+            has_agreement_metadata=(
+                self.has_agreement_metadata
+                or (previous is not None and previous.has_agreement_metadata)
+            ),
             construction_object_id=self.construction_object_id,
             rental_contract_id=self.rental_contract_id,
             construction_customer_id=(
@@ -143,6 +182,28 @@ class RepairRequest(models.Model):
         verbose_name = "Заявка на ремонт"
         verbose_name_plural = "Заявки на ремонт"
         ordering = ["-request_date"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(logistics_type__isnull=True)
+                    | models.Q(
+                        location="site", logistics_type__in=("delivery", "pickup")
+                    )
+                ),
+                name="repair_request_logistics_at_site",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(logistics_type__isnull=True)
+                    | models.Q(
+                        agreement_number__isnull=True,
+                        agreement_date__isnull=True,
+                        agreement_claimant__isnull=True,
+                    )
+                ),
+                name="repair_request_logistics_no_agreement",
+            ),
+        ]
         indexes = [
             models.Index(
                 fields=[
@@ -300,13 +361,44 @@ class RepairSpecification(models.Model):
         default=False, verbose_name="Перевыставить арендатору для возмещения"
     )
 
+    def clean_fields(self, exclude: Iterable[str] | None = None) -> None:
+        exclude = set(exclude or ())
+        if self.service_id is not None and "quantity" not in exclude:
+            try:
+                quantity = Decimal(str(self.quantity))
+            except InvalidOperation:
+                pass  # The model field reports invalid input.
+            else:
+                self.quantity = normalize_service_quantity(quantity)
+        super().clean_fields(exclude=exclude)
+
+    @classmethod
+    def _clean_service_quantity(cls, value: Decimal | float | int | str) -> Decimal:
+        try:
+            quantity = normalize_service_quantity(Decimal(str(value)))
+        except InvalidOperation as error:
+            raise ValidationError({"quantity": "Введите корректное число."}) from error
+        try:
+            validate_service_quantity(quantity)
+            field = cast(models.DecimalField, cls._meta.get_field("quantity"))
+            field.run_validators(quantity)
+        except ValidationError as error:
+            raise ValidationError({"quantity": error.messages}) from error
+        return quantity
+
+    def validate_service_quantity(self) -> None:
+        if self.service_id is not None and self.quantity is not None:
+            self.quantity = self._clean_service_quantity(self.quantity)
+
     def clean(self) -> None:
         super().clean()
+        self.validate_service_quantity()
         if not self.is_rebillable or not self.repair_request_id:
             return
         request = self.repair_request
         if is_maintenance(
             location=request.location,
+            logistics_type=request.logistics_type,
             is_after_return=request.is_after_return,
             construction_object_id=request.construction_object_id,
             rental_contract_id=request.rental_contract_id,
@@ -314,6 +406,80 @@ class RepairSpecification(models.Model):
             raise ValidationError(
                 {"is_rebillable": "Регламентный ремонт не перевыставляется заказчику."}
             )
+
+    def save(
+        self,
+        force_insert: bool | tuple[ModelBase, ...] = False,
+        force_update: bool = False,
+        using: str | None = None,
+        update_fields: Iterable[str] | None = None,
+    ) -> None:
+        using = using or router.db_for_write(type(self), instance=self)
+        if update_fields is not None:
+            update_fields = frozenset(update_fields)
+        elif not force_insert and using == self._state.db:
+            deferred = self.get_deferred_fields()
+            if deferred:
+                # Match Django's implicit update_fields for instances loaded with only().
+                update_fields = (
+                    frozenset(
+                        field.attname
+                        for field in self._meta.concrete_fields
+                        if not field.primary_key and field.attname not in deferred
+                    )
+                    or None
+                )
+        writes_service = update_fields is None or not update_fields.isdisjoint(
+            {"service", "service_id"}
+        )
+        writes_quantity = update_fields is None or "quantity" in update_fields
+        partial_quantity_write = (
+            writes_service != writes_quantity and not self._state.adding
+        )
+        with (
+            transaction.atomic(using=using) if partial_quantity_write else nullcontext()
+        ):
+            if writes_service or writes_quantity:
+                self._validate_quantity_for_save(writes_service, writes_quantity, using)
+            super().save(
+                force_insert=force_insert,
+                force_update=force_update,
+                using=using,
+                update_fields=update_fields,
+            )
+
+    def _validate_quantity_for_save(
+        self, writes_service: bool, writes_quantity: bool, using: str | None
+    ) -> None:
+        stored = (
+            type(self)
+            ._default_manager.using(using)
+            .filter(pk=self.pk)
+            .values_list("service_id", "quantity")
+        )
+        service_id = self.service_id if writes_service else None
+        quantity = self.quantity if writes_quantity else None
+        previous = None
+        if writes_service != writes_quantity and not self._state.adding:
+            previous = stored.select_for_update().first()
+            if previous is not None:
+                previous_service_id, previous_quantity = previous
+                service_id = service_id if writes_service else previous_service_id
+                quantity = quantity if writes_quantity else previous_quantity
+
+        if service_id is not None and quantity is not None:
+            try:
+                normalized = self._clean_service_quantity(quantity)
+            except ValidationError:
+                # Keep historical quantities when the effective item values are unchanged.
+                if self._state.adding or (previous or stored.first()) != (
+                    service_id,
+                    quantity,
+                ):
+                    raise
+            else:
+                if writes_quantity:
+                    self.quantity = normalized
 
     class Meta:
         verbose_name = "Позиция спецификации"

@@ -10,6 +10,7 @@ from django.db.models import ProtectedError
 from django.test import TestCase, TransactionTestCase
 from rest_framework.test import APIClient
 
+from core.tests.utils import TestLoggerMixin
 from order.models import Client, ConstructionObject, RentalContract
 from order.tests.factories import (
     ClientFactory,
@@ -28,7 +29,7 @@ from repairs.services.agreement_numbering import reserve_agreement_number
 AGREEMENT_DATE = date(2026, 12, 1)
 
 
-class TestRepairAgreementMetadata(TestCase):
+class TestRepairAgreementMetadata(TestCase, TestLoggerMixin):
     claimant: Client
     company: RepairCompany
     construction_object: ConstructionObject
@@ -92,14 +93,17 @@ class TestRepairAgreementMetadata(TestCase):
         return (47, AGREEMENT_DATE, self.claimant.pk)
 
     def test_existing_request_with_no_metadata_is_valid(self) -> None:
+        self._logger_header("REPAIR AGREEMENT: EXISTING REQUEST WITHOUT METADATA")
         self.repair.full_clean()
         self.assert_metadata((None, None, None))
         response = self.api.get(self.detail_url)
         self.assertEqual(response.status_code, 200, response.data)
         for field in (*self.metadata, "agreement_claimant_name"):
             self.assertIsNone(response.data[field])
+        self._logger_success("agreement metadata", "Missing metadata is valid")
 
     def test_new_request_and_multiple_null_numbers(self) -> None:
+        self._logger_header("REPAIR AGREEMENT: MULTIPLE REQUESTS WITHOUT NUMBERS")
         response = self.api.post(self.list_url, self.payload, format="json")
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(
@@ -107,13 +111,17 @@ class TestRepairAgreementMetadata(TestCase):
         )
         for field in self.metadata:
             self.assertIsNone(response.data[field])
+        self._logger_success("agreement_number", "Multiple null numbers accepted")
 
     def test_database_enforces_number_uniqueness(self) -> None:
+        self._logger_header("REPAIR AGREEMENT: UNIQUE NUMBERS")
         self.store_agreement_fixture()
         with self.assertRaises(IntegrityError), transaction.atomic():
             RepairRequest.objects.create(agreement_number=47)
+        self._logger_success("agreement_number", "Duplicate number rejected")
 
     def test_write_serializer_marks_metadata_read_only(self) -> None:
+        self._logger_header("REPAIR AGREEMENT: READ-ONLY METADATA")
         serializer = RepairRequestWriteSerializer(
             data={**self.payload, **self.metadata}
         )
@@ -121,16 +129,20 @@ class TestRepairAgreementMetadata(TestCase):
         for field in self.metadata:
             self.assertTrue(serializer.fields[field].read_only)
             self.assertNotIn(field, serializer.validated_data)
+        self._logger_success("agreement metadata", "Write serializer ignores metadata")
 
     def test_post_cannot_assign_agreement_metadata(self) -> None:
+        self._logger_header("REPAIR AGREEMENT: METADATA ON REQUEST CREATION")
         response = self.api.post(
             self.list_url, {**self.payload, **self.metadata}, format="json"
         )
         self.assertEqual(response.status_code, 201, response.data)
         self.repair = RepairRequest.objects.get(pk=response.data["id"])
         self.assert_metadata((None, None, None))
+        self._logger_success("agreement metadata", "POST leaves metadata unset")
 
     def test_patch_and_put_cannot_change_or_clear_metadata(self) -> None:
+        self._logger_header("REPAIR AGREEMENT: METADATA ON REQUEST UPDATES")
         expected = self.store_agreement_fixture()
         patch = self.api.patch(
             self.detail_url,
@@ -155,8 +167,52 @@ class TestRepairAgreementMetadata(TestCase):
         self.assertEqual(put.status_code, 200, put.data)
         self.assert_metadata(expected)
         self.assertEqual(self.repair.description, "PUT description")
+        self._logger_success("agreement metadata", "PATCH and PUT preserve metadata")
+
+    def test_patch_and_put_cannot_convert_a_repair_with_an_agreement(self) -> None:
+        self._logger_header("REPAIR AGREEMENT: CONVERSION TO LOGISTICS")
+        expected = self.store_agreement_fixture()
+        for logistics_type in RepairRequest.LogisticsType.values:
+            for method in (self.api.patch, self.api.put):
+                with self.subTest(
+                    logistics_type=logistics_type, method=method.__name__
+                ):
+                    response = method(
+                        self.detail_url,
+                        {
+                            **self.payload,
+                            **dict.fromkeys(self.metadata),
+                            "logistics_type": logistics_type,
+                        },
+                        format="json",
+                    )
+                    self.assertEqual(response.status_code, 400, response.data)
+                    self.assertIn("logistics_type", response.data["errors"])
+                    self.assert_metadata(expected)
+                    self.assertIsNone(self.repair.logistics_type)
+        self._logger_success(
+            "logistics_type", "PATCH and PUT reject conversion of an issued repair"
+        )
+
+    def test_database_rejects_each_agreement_metadata_field_for_logistics(self) -> None:
+        self._logger_header("REPAIR AGREEMENT: DATABASE CONSTRAINT FOR LOGISTICS")
+        for logistics_type in RepairRequest.LogisticsType.values:
+            for field, value in (
+                ("agreement_number", 47),
+                ("agreement_date", AGREEMENT_DATE),
+                ("agreement_claimant", self.claimant.pk),
+            ):
+                with self.subTest(logistics_type=logistics_type, field=field):
+                    with self.assertRaises(IntegrityError), transaction.atomic():
+                        RepairRequest.objects.filter(pk=self.repair.pk).update(
+                            logistics_type=logistics_type, **{field: value}
+                        )
+        self._logger_success(
+            "agreement metadata", "Database rejects each metadata field for logistics"
+        )
 
     def test_stale_ordinary_update_preserves_all_agreement_metadata(self) -> None:
+        self._logger_header("REPAIR AGREEMENT: UPDATE FROM A STALE INSTANCE")
         expected = self.store_agreement_fixture()
         serializer = RepairRequestWriteSerializer(
             self.repair, data={"description": "Ordinary update"}, partial=True
@@ -165,10 +221,12 @@ class TestRepairAgreementMetadata(TestCase):
         self.assertEqual(serializer.save().agreement_number, expected[0])
         self.assert_metadata(expected)
         self.assertEqual(self.repair.description, "Ordinary update")
+        self._logger_success("agreement metadata", "Stale update preserves metadata")
 
     def test_unchecking_deleting_and_reenabling_rebilling_preserve_metadata(
         self,
     ) -> None:
+        self._logger_header("REPAIR AGREEMENT: METADATA AFTER REBILLING CHANGES")
         expected = self.store_agreement_fixture()
         service = RepairService.objects.create(name="Repair service")
         RepairSpecification.objects.create(
@@ -205,8 +263,10 @@ class TestRepairAgreementMetadata(TestCase):
                     response.data["results"][0]["has_rebillable_items"],
                     has_rebillable_items,
                 )
+        self._logger_success("agreement metadata", "Rebilling preserves metadata")
 
     def test_archived_claimant_is_readable_and_protected(self) -> None:
+        self._logger_header("REPAIR AGREEMENT: ARCHIVED CLAIMANT")
         self.store_agreement_fixture()
         self.claimant.is_active = False
         self.claimant.save(update_fields=["is_active"])
@@ -216,12 +276,15 @@ class TestRepairAgreementMetadata(TestCase):
         self.assertEqual(response.data["agreement_claimant_name"], self.claimant.name)
         with self.assertRaises(ProtectedError):
             self.claimant.delete()
+        self._logger_success(
+            "agreement_claimant", "Archived claimant is readable and protected"
+        )
 
 
 @skipUnless(
     connection.vendor == "postgresql", "Requires PostgreSQL sequences and row locks"
 )
-class TestPostgresAgreementNumbering(TransactionTestCase):
+class TestPostgresAgreementNumbering(TransactionTestCase, TestLoggerMixin):
     def store_metadata(
         self, repair: RepairRequest, number: int, claimant: Client
     ) -> None:
@@ -233,11 +296,14 @@ class TestPostgresAgreementNumbering(TransactionTestCase):
         )
 
     def test_reservation_requires_an_atomic_block(self) -> None:
+        self._logger_header("REPAIR AGREEMENT: ATOMIC NUMBER RESERVATION")
         repair = RepairRequest.objects.create()
         with self.assertRaisesRegex(RuntimeError, "atomic transaction"):
             reserve_agreement_number(repair.pk)
+        self._logger_success("agreement_number", "Reservation requires a transaction")
 
     def test_number_cannot_be_changed_cleared_or_reused_after_deletion(self) -> None:
+        self._logger_header("REPAIR AGREEMENT: NUMBER IMMUTABILITY AND DELETION")
         repair = RepairRequest.objects.create()
         claimant = ClientFactory.create()
         with transaction.atomic():
@@ -255,8 +321,12 @@ class TestPostgresAgreementNumbering(TransactionTestCase):
         with transaction.atomic():
             _, next_number = reserve_agreement_number(another.pk)
         self.assertGreater(next_number, number)
+        self._logger_success(
+            "agreement_number", "Issued number is immutable and cannot be reused"
+        )
 
     def test_rollback_discards_metadata_and_consumes_sequence_value(self) -> None:
+        self._logger_header("REPAIR AGREEMENT: FIRST RESERVATION ROLLBACK")
         repair = RepairRequest.objects.create()
         claimant = ClientFactory.create()
         with self.assertRaisesRegex(ValueError, "rollback"), transaction.atomic():
@@ -271,10 +341,14 @@ class TestPostgresAgreementNumbering(TransactionTestCase):
         with transaction.atomic():
             _, next_number = reserve_agreement_number(repair.pk)
         self.assertGreater(next_number, number)
+        self._logger_success(
+            "agreement_number", "Rollback clears metadata and consumes the number"
+        )
 
     def test_concurrent_transactions_reserve_distinct_numbers_for_distinct_repairs(
         self,
     ) -> None:
+        self._logger_header("REPAIR AGREEMENT: CONCURRENT RESERVATIONS ACROSS REPAIRS")
         repairs = [RepairRequest.objects.create() for _ in range(4)]
         barrier = Barrier(len(repairs))
 
@@ -291,8 +365,10 @@ class TestPostgresAgreementNumbering(TransactionTestCase):
         with ThreadPoolExecutor(max_workers=len(repairs)) as executor:
             numbers = list(executor.map(reserve, [repair.pk for repair in repairs]))
         self.assertEqual(len(set(numbers)), len(repairs))
+        self._logger_success("agreement_number", "Each repair receives a unique number")
 
     def test_rollback_of_repeated_reservation_preserves_saved_metadata(self) -> None:
+        self._logger_header("REPAIR AGREEMENT: REPEATED RESERVATION ROLLBACK")
         repair = RepairRequest.objects.create()
         claimant = ClientFactory.create()
         with transaction.atomic():
@@ -311,8 +387,10 @@ class TestPostgresAgreementNumbering(TransactionTestCase):
         self.assertEqual(repair.agreement_number, number)
         self.assertEqual(repair.agreement_date, AGREEMENT_DATE)
         self.assertEqual(repair.agreement_claimant_id, claimant.pk)
+        self._logger_success("agreement metadata", "Rollback preserves saved metadata")
 
     def test_concurrent_transactions_reuse_the_number_for_the_same_repair(self) -> None:
+        self._logger_header("REPAIR AGREEMENT: CONCURRENT RESERVATIONS FOR ONE REPAIR")
         repair = RepairRequest.objects.create()
         claimant = ClientFactory.create()
         barrier = Barrier(2)
@@ -333,3 +411,4 @@ class TestPostgresAgreementNumbering(TransactionTestCase):
             self.assertEqual(first.result(), second.result())
         repair.refresh_from_db()
         self.assertEqual(repair.agreement_number, first.result())
+        self._logger_success("agreement_number", "Both transactions use one number")

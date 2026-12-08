@@ -17,6 +17,7 @@ vi.mock('../../components/AppBreadcrumbs.jsx', () => ({ default: () => null }))
 vi.mock('../customers/utils/customers.queries.js', () => ({
     useGetCustomers: () => ({ data: [] }),
     useGetCustomerObjects: () => ({ data: [] }),
+    useGetCustomerContracts: () => ({ data: [] }),
 }))
 vi.mock('./utils/exportAdditionalServices.js', () => ({ exportAdditionalServicesToExcel: vi.fn() }))
 
@@ -89,6 +90,7 @@ beforeEach(() => {
     vi.mocked(api.get).mockReset().mockImplementation(async (url, config) => {
         if (url === additionalServicePaths.list) return { data: { count: 11, results: [listRow] } }
         if (url === additionalServicePaths.export) return fetchExport(config.params)
+        if (url === additionalServicePaths.providers) return { data: [] }
         throw new Error(`Unexpected GET ${url}`)
     })
 })
@@ -124,8 +126,11 @@ describe('Additional Services list export', () => {
             customerId: 7,
             objectId: 3,
             directions: ['delivery', 'return'],
-            providers: ['carrier'],
+            carrierId: 8,
+            rentalContractId: 6,
             itemName: 'доставка',
+            // Old persisted filters are ignored when hydrating the current UI.
+            providers: ['carrier'],
             types: ['site_work_repair_company'],
             compositions: ['both'],
         }
@@ -163,7 +168,8 @@ describe('Additional Services list export', () => {
             customer_id: 7,
             object_id: 3,
             direction: 'delivery,return',
-            provider_type: 'carrier',
+            carrier_id: 8,
+            rental_contract_id: 6,
             item_name: 'доставка',
         })
         expect(container.querySelector('[role="progressbar"]')).not.toBeNull()
@@ -183,7 +189,17 @@ describe('Additional Services list export', () => {
         await act(async () => request.resolve({ data: exportedRows }))
         expect(exportAdditionalServicesToExcel).toHaveBeenCalledExactlyOnceWith(
             exportedRows,
-            { ...savedFilters, types: [], compositions: [] },
+            {
+                dateFrom: savedFilters.dateFrom,
+                dateTo: savedFilters.dateTo,
+                status: savedFilters.status,
+                customerId: savedFilters.customerId,
+                objectId: savedFilters.objectId,
+                directions: savedFilters.directions,
+                carrierId: savedFilters.carrierId,
+                rentalContractId: savedFilters.rentalContractId,
+                itemName: savedFilters.itemName,
+            },
         )
         expect(button('Go to page 1').disabled).toBe(true)
 

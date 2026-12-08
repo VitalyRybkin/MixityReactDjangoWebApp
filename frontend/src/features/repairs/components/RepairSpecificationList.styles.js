@@ -14,16 +14,15 @@ export const repairSpecificationListSx = {
     fields: {
         display: 'grid',
         gridTemplateColumns: {
-            xs: '1fr',
-            sm: '1fr',
-            md: 'minmax(280px, 1fr) 48px 140px 160px auto 48px',
+            xs: 'minmax(0, 1fr)',
+            md: 'minmax(0, 1fr) 40px minmax(76px, 0.35fr) minmax(100px, 0.45fr) auto 48px',
         },
         gap: 0.75,
         alignItems: 'center',
         minWidth: 0,
     },
 
-    partField: {
+    itemField: {
         minWidth: 0,
         width: '100%',
     },

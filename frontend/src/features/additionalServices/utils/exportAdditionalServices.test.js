@@ -17,7 +17,7 @@ const HEADERS = [
     'Контрагент',
     'Объект',
     'Адрес объекта',
-    'Исполнитель',
+    'Перевозчик',
     'Сумма услуг, ₽',
     'К перевыставлению, ₽',
 ]
@@ -55,7 +55,6 @@ describe('Additional Services Excel workbook', () => {
                 status: 'closed',
                 customer: 'ООО Миксити',
                 carrier: 'Транспорт Север',
-                repair_company: null,
                 construction_object: 'Объект А',
                 construction_object_address: 'Санкт-Петербург, Невский проспект',
                 additional_service_sum: '1234.56',
@@ -68,8 +67,7 @@ describe('Additional Services Excel workbook', () => {
                 direction: 'site_work',
                 status: 'open',
                 customer: 'ООО Заказчик',
-                carrier: null,
-                repair_company: 'Ремонтная компания',
+                carrier: 'Перевозчик Б',
                 construction_object: 'Объект Б',
                 construction_object_address: '',
                 additional_service_sum: '10000000000000.01',
@@ -98,7 +96,7 @@ describe('Additional Services Excel workbook', () => {
         expect(worksheet.getCell('G2').value).toBe('Объект А')
         expect(worksheet.getCell('H2').value).toBe('Санкт-Петербург, Невский проспект')
         expect(worksheet.getCell('I2').value).toBe('Транспорт Север')
-        expect(worksheet.getCell('I3').value).toBe('Ремонтная компания')
+        expect(worksheet.getCell('I3').value).toBe('Перевозчик Б')
         expect(['', null]).toContain(worksheet.getCell('H3').value)
 
         // Dates are actual Excel date cells, with the expected display format.
@@ -153,7 +151,6 @@ describe('Additional Services Excel workbook', () => {
             status: 'open',
             customer: null,
             carrier: null,
-            repair_company: null,
             construction_object: null,
             construction_object_address: null,
             additional_service_sum: '0.00',

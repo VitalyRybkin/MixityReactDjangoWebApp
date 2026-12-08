@@ -43,10 +43,11 @@ import { filteriSummarySx as sx } from '../../styles/filterSummary.styles.js'
 import { formatDateYear } from '../../utils/DateTimeFormatting.js'
 import { firstError } from '../../utils/apiError.js'
 import { formatFilteringDate } from '../../utils/excelExport.js'
-import { useGetCustomerObjects, useGetCustomers } from '../customers/utils/customers.queries.js'
+import { useGetCustomerContracts, useGetCustomerObjects, useGetCustomers } from '../customers/utils/customers.queries.js'
 
-import { DIRECTIONS, INITIAL_FILTERS, PROVIDERS, STATUSES } from './utils/additionalServices.constants.js'
+import { DIRECTIONS, INITIAL_FILTERS, STATUS_OPTIONS, STATUSES } from './utils/additionalServices.constants.js'
 import {
+    useAdditionalServiceProviders,
     useAdditionalServices,
     useDeleteAdditionalService,
     useExportAdditionalServices,
@@ -73,6 +74,11 @@ const getSelectedName = (items, id) => {
     if (!id) return '-'
     return items.find((item) => String(item.id) === String(id))?.name || '-'
 }
+
+const toContractOptions = (contracts) => contracts.map((contract) => ({
+    id: contract.id,
+    name: `№ ${contract.contract_number || contract.id}`,
+}))
 
 const isPageOutOfRange = (error) => error?.response?.status === 404
 
@@ -131,10 +137,11 @@ export default function AdditionalServicesList() {
     const { data: customers = [] } = useGetCustomers()
     const { data: customerObjects = [] } = useGetCustomerObjects(draftFilters.customerId)
     const { data: appliedObjects = [] } = useGetCustomerObjects(filters.customerId)
+    const { data: customerContracts = [] } = useGetCustomerContracts(draftFilters.customerId)
+    const { data: appliedContracts = [] } = useGetCustomerContracts(filters.customerId)
+    const { data: carriers = [] } = useAdditionalServiceProviders()
 
-    // Previously saved filters must not silently constrain the simplified list.
-    const effectiveFilters = { ...filters, types: [], compositions: [] }
-    const listing = useAdditionalServices(effectiveFilters, page)
+    const listing = useAdditionalServices(filters, page)
     const deletion = useDeleteAdditionalService()
 
     const rows = listing.error ? [] : (listing.data?.results ?? [])
@@ -167,7 +174,7 @@ export default function AdditionalServicesList() {
 
     const handleExport = () => {
         if (isBusy || deleteTarget) return
-        return runExport(effectiveFilters)
+        return runExport(filters)
     }
 
     const updateDraft = (field, value) => {
@@ -175,6 +182,7 @@ export default function AdditionalServicesList() {
         handleDraftFilterChange(field, value)
         if (field === 'customerId') {
             handleDraftFilterChange('objectId', '')
+            handleDraftFilterChange('rentalContractId', '')
         }
     }
 
@@ -247,14 +255,15 @@ export default function AdditionalServicesList() {
             label: 'Направление',
             value: selectedLabels(filters.directions, DIRECTIONS),
         },
-        ...(filters.providers?.length
-            ? [
-                  {
-                      key: 'providers',
-                      label: 'Исполнитель',
-                      value: selectedLabels(filters.providers, PROVIDERS),
-                  },
-              ]
+        ...(filters.carrierId
+            ? [{ key: 'carrier', label: 'Перевозчик', value: getSelectedName(carriers, filters.carrierId) }]
+            : []),
+        ...(filters.rentalContractId
+            ? [{
+                  key: 'contract',
+                  label: 'Договор аренды',
+                  value: getSelectedName(toContractOptions(appliedContracts), filters.rentalContractId),
+              }]
             : []),
         ...(filters.itemName ? [{ key: 'itemName', label: 'Наименование услуги', value: filters.itemName }] : []),
     ]
@@ -351,7 +360,7 @@ export default function AdditionalServicesList() {
                             id="as-status"
                             label="Статус"
                             value={draftFilters.status}
-                            options={Object.entries(STATUSES).map(([id, name]) => ({ id, name }))}
+                            options={STATUS_OPTIONS}
                             onChange={(value) => updateDraft('status', value)}
                             fullWidth
                         />
@@ -368,12 +377,26 @@ export default function AdditionalServicesList() {
 
                 <Box sx={sx.filters}>
                     <Box sx={sx.filterColumn}>
-                        <MultiFilter
-                            id="as-provider"
-                            label="Тип исполнителя"
-                            value={draftFilters.providers}
-                            choices={toOptions(PROVIDERS)}
-                            onChange={(value) => updateDraft('providers', value)}
+                        <AppSelectField
+                            id="as-carrier"
+                            label="Перевозчик"
+                            value={draftFilters.carrierId}
+                            options={carriers}
+                            onChange={(value) => updateDraft('carrierId', value)}
+                            searchable
+                            fullWidth
+                        />
+                    </Box>
+                    <Box sx={sx.filterColumn}>
+                        <AppSelectField
+                            id="as-contract"
+                            label="Договор аренды"
+                            value={draftFilters.rentalContractId}
+                            options={toContractOptions(customerContracts)}
+                            onChange={(value) => updateDraft('rentalContractId', value)}
+                            disabled={!draftFilters.customerId}
+                            searchable
+                            fullWidth
                         />
                     </Box>
                     <Box sx={sx.filterColumn}>
@@ -415,7 +438,7 @@ export default function AdditionalServicesList() {
                             <TableCell sx={headerCellSx}>Направление</TableCell>
                             <TableCell sx={headerCellSx}>Контрагент</TableCell>
                             <TableCell sx={headerCellSx}>Объект</TableCell>
-                            <TableCell sx={headerCellSx}>Исполнитель</TableCell>
+                            <TableCell sx={headerCellSx}>Перевозчик</TableCell>
                             <TableCell sx={headerCellSx}>Статус</TableCell>
                             <TableCell sx={headerCellSx} align="right">
                                 Действия
@@ -451,10 +474,7 @@ export default function AdditionalServicesList() {
                                     </Tooltip>
                                 </TableCell>
                                 <TableCell>
-                                    {request.provider_name ||
-                                        ((request.carrier ?? request.repair_company)
-                                            ? `${PROVIDERS[request.provider_type] || 'Исполнитель'} №${request.carrier ?? request.repair_company}`
-                                            : '—')}
+                                    {request.carrier_name || (request.carrier ? `№ ${request.carrier}` : '—')}
                                 </TableCell>
                                 <TableCell>{STATUSES[request.status] || request.status}</TableCell>
                                 <TableCell align="right" onClick={(event) => event.stopPropagation()}>

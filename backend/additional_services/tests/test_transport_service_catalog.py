@@ -14,14 +14,12 @@ from additional_services.routes import AdditionalServicesRoutes
 from additional_services.serializers import (
     AdditionalServiceItemWriteSerializer,
     AdditionalServiceWriteSerializer,
-)
-from additional_services.transport_service_catalog import (
     TransportServiceCatalogSerializer,
 )
 from core.tests.utils import TestLoggerMixin
+from logistic.models import Carrier
 from order.models import RentalContract
 from order.tests.factories import ConstructionObjectFactory
-from repairs.models import RepairCompany
 
 
 class TestTransportServiceCatalog(TestLoggerMixin, APITestCase):
@@ -68,14 +66,11 @@ class TestTransportServiceCatalog(TestLoggerMixin, APITestCase):
         )
 
     def test_create_rejects_cyrillic_duplicate_of_legacy_padded_name(self) -> None:
-        self._logger_header("TRANSPORT CATALOG: LEGACY PADDED DUPLICATE")
         TransportService.objects.create(name="  Подъём  ", is_active=False)
         response = self.client.post(self.url, {"name": "\tПОДЪЁМ  "}, format="json")
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self._logger_success("HTTP 400", "Legacy Cyrillic duplicate rejected")
 
     def test_update_trims_name_and_excludes_current_service(self) -> None:
-        self._logger_header("TRANSPORT CATALOG: UPDATE ENTRY NAME")
         service = TransportService.objects.create(name="Доставка")
         serializer = TransportServiceCatalogSerializer(
             service, data={"name": "\tДОСТАВКА  "}
@@ -91,10 +86,6 @@ class TestTransportServiceCatalog(TestLoggerMixin, APITestCase):
         )
         self.assertFalse(serializer.is_valid())
         self.assertIn("name", serializer.errors)
-        self._logger_success(
-            "Name update validated",
-            "Name trimmed and duplicate on another entry rejected",
-        )
 
     def test_permissions_use_additional_services_not_repairs(self) -> None:
         self._logger_header("TRANSPORT CATALOG: ADDITIONAL SERVICES PERMISSIONS")
@@ -154,7 +145,7 @@ class TestTransportServiceCatalog(TestLoggerMixin, APITestCase):
         payload["category"] = "specialist"
         serializer = AdditionalServiceItemWriteSerializer(data=payload)
         self.assertFalse(serializer.is_valid())
-        self.assertIn("transport_service", serializer.errors)
+        self.assertIn("category", serializer.errors)
 
         payload.pop("transport_service")
         payload["category"] = "transport"
@@ -177,7 +168,7 @@ class TestTransportServiceCatalog(TestLoggerMixin, APITestCase):
             contract_number="AS-TRANSPORT-CATALOG-TEST",
             is_active=True,
         )
-        company = RepairCompany.objects.create(name="Транспортный исполнитель")
+        carrier = Carrier.objects.create(name="Транспортный исполнитель")
         create_url = reverse(
             f"additional_services:{AdditionalServicesRoutes.LIST_CREATE.name}"
         )
@@ -189,8 +180,7 @@ class TestTransportServiceCatalog(TestLoggerMixin, APITestCase):
                 "direction": "delivery",
                 "construction_object": obj.pk,
                 "rental_contract": contract.pk,
-                "carrier": None,
-                "repair_company": company.pk,
+                "carrier": carrier.pk,
                 "description": "",
                 "items": [
                     {

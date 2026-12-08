@@ -1,6 +1,7 @@
-"""Additional service requests and their independent transport/specialist items."""
+"""Carrier transport requests and preserved records from the former workflow."""
 
-from decimal import Decimal
+from collections.abc import Iterable
+from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -9,6 +10,8 @@ from django.db import models
 from django.db.models import Q
 from django.db.models.functions import Lower
 from django.utils import timezone
+
+from .quantities import normalize_transport_quantity, validate_transport_quantity
 
 
 class AdditionalServiceRequest(models.Model):
@@ -57,11 +60,13 @@ class AdditionalServiceRequest(models.Model):
         related_name="additional_service_requests",
         verbose_name="Перевозчик",
     )
+    # Keep the original foreign key for historical repair-company requests.
     repair_company = models.ForeignKey(
         "repairs.RepairCompany",
         on_delete=models.PROTECT,
         null=True,
         blank=True,
+        editable=False,
         related_name="additional_service_requests",
         verbose_name="Ремонтирующая компания",
     )
@@ -95,22 +100,15 @@ class AdditionalServiceRequest(models.Model):
             ),
         ]
 
-    @property
-    def provider_type(self) -> str:
-        return "carrier" if self.carrier_id is not None else "repair_company"
-
-    @property
-    def service_type(self) -> str:
-        """Computed exact type, e.g. site_work_repair_company, no redundant DB field."""
-        return f"{self.direction}_{self.provider_type}"
-
     def clean(self) -> None:
         super().clean()
         errors = {}
-        if (self.carrier_id is None) == (self.repair_company_id is None):
-            errors["carrier"] = (
-                "Выберите ровно одного исполнителя: перевозчика или ремонтирующую компанию."
+        if self.repair_company_id is not None:
+            errors["repair_company"] = (
+                "Работы ремонтной компании оформляются в ремонтах."
             )
+        elif self.carrier_id is None:
+            errors["carrier"] = "Выберите перевозчика."
         if self.rental_contract_id and self.construction_object_id:
             rental_contract = self.rental_contract
             if (
@@ -161,14 +159,21 @@ class AdditionalServiceItem(models.Model):
         related_name="items",
         verbose_name="Заявка",
     )
-    category = models.CharField(max_length=12, choices=Category.choices)
+    category = models.CharField(
+        max_length=12,
+        choices=Category.choices,
+        default=Category.TRANSPORT,
+        editable=False,
+    )
     name = models.CharField(max_length=255, verbose_name="Наименование работы")
+    # Keep the specialist catalog link on historical specification rows.
     service = models.ForeignKey(
         "repairs.RepairService",
         on_delete=models.PROTECT,
         related_name="additional_service_items",
         null=True,
         blank=True,
+        editable=False,
         verbose_name="Услуга из справочника",
     )
     transport_service = models.ForeignKey(
@@ -182,7 +187,7 @@ class AdditionalServiceItem(models.Model):
     quantity = models.DecimalField(
         max_digits=10,
         decimal_places=3,
-        validators=[MinValueValidator(Decimal("0.001"))],
+        validators=[validate_transport_quantity],
     )
     cost_per_unit = models.DecimalField(
         max_digits=12,
@@ -213,7 +218,8 @@ class AdditionalServiceItem(models.Model):
         indexes = [models.Index(fields=["request", "category"])]
         constraints = [
             models.CheckConstraint(
-                condition=Q(quantity__gt=0), name="additional_item_positive_quantity"
+                condition=Q(quantity__gte=0),
+                name="additional_item_nonnegative_quantity",
             ),
             models.CheckConstraint(
                 condition=Q(cost_per_unit__gte=0),
@@ -225,34 +231,28 @@ class AdditionalServiceItem(models.Model):
             ),
         ]
 
+    def clean_fields(self, exclude: Iterable[str] | None = None) -> None:
+        exclude = set(exclude or ())
+        if self.quantity is not None and "quantity" not in exclude:
+            try:
+                self.quantity = normalize_transport_quantity(
+                    Decimal(str(self.quantity))
+                )
+            except InvalidOperation:
+                pass  # The decimal field reports invalid input.
+        super().clean_fields(exclude=exclude)
+
     def clean(self) -> None:
         super().clean()
-        if self.service_id is not None and (
-            self.category != self.Category.SPECIALIST
-            or ((service := self.service) is not None and not service.is_additional)
-        ):
-            raise ValidationError(
-                {
-                    "service": "Выберите услугу специалиста из раздела дополнительных услуг."
-                }
-            )
-        if (
-            self.transport_service_id is not None
-            and self.category != self.Category.TRANSPORT
-        ):
-            raise ValidationError(
-                {
-                    "transport_service": "Транспортная услуга допустима только для транспортной позиции.",
-                }
-            )
-        if (
-            self.category == self.Category.SPECIALIST
-            and self.request_id
-            and self.request.carrier_id is not None
-        ):
-            raise ValidationError(
-                {"category": "Перевозчик может выполнять только транспортные услуги."}
-            )
+        errors = {}
+        if self.service_id is not None:
+            errors["service"] = "Услуги специалиста оформляются в ремонтах."
+        if self.category != self.Category.TRANSPORT:
+            errors["category"] = "Допустимы только транспортные позиции."
+        if self.request_id and self.request.carrier_id is None:
+            errors["request"] = "Позицию можно добавить только к заявке с перевозчиком."
+        if errors:
+            raise ValidationError(errors)
 
     def __str__(self) -> str:
         return self.name
