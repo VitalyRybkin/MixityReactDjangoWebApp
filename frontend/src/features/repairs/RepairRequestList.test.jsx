@@ -4,6 +4,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 
+import { createTheme, ThemeProvider } from '@mui/material/styles'
 import { QueryClient, QueryClientProvider, defaultScheduler, notifyManager } from '@tanstack/react-query'
 import { saveAs } from 'file-saver'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -31,6 +32,9 @@ vi.mock('./utils/exportRequests.js', () => ({ exportRequestsToExcel: vi.fn() }))
 
 const browserBlob = globalThis.Blob
 const LIST_URL = repairRequestsApiPaths.listCreate()
+const deferredFilterTheme = createTheme({
+    components: { MuiCollapse: { defaultProps: { mountOnEnter: true } } },
+})
 const request = (id) => ({
     id,
     request_date: '2026-11-16',
@@ -117,17 +121,18 @@ function LocationProbe() {
     return <output data-testid="location">{useLocation().pathname}</output>
 }
 
-const renderList = async (count = 11, { rebillable = false, rows } = {}) => {
+const renderList = async (count = 11, { rebillable = false, rows, theme } = {}) => {
     const makeRequest = rebillable ? rebillableRequest : request
     serverRows = rows ?? Array.from({ length: count }, (_, index) => makeRequest(index + 1))
-    await act(async () => root.render(
+    const list = (
         <QueryClientProvider client={client}>
             <MemoryRouter>
                 <RepairRequestListPage />
                 <LocationProbe />
             </MemoryRouter>
-        </QueryClientProvider>,
-    ))
+        </QueryClientProvider>
+    )
+    await act(async () => root.render(theme ? <ThemeProvider theme={theme}>{list}</ThemeProvider> : list))
     await eventually(() => expect(visibleIds()).toEqual(serverRows.slice(0, 10).map((row) => row.id)))
 }
 const goToSecondPage = async () => {
@@ -209,7 +214,9 @@ afterEach(async () => {
 
 describe('repair request deletion on a paginated list', () => {
     it('moves from a sole final row to the previous page without fetching the deleted page again', async () => {
-        await renderList(11)
+        // This scenario never opens the filters or shows row tooltips.
+        localStorage.setItem('row_tooltips_enabled:repairs', 'false')
+        await renderList(11, { theme: deferredFilterTheme })
         await goToSecondPage()
         const containingKey = repairRequestsKeys.list({ status: 'closed', page: 4 })
         const unrelatedKey = repairRequestsKeys.list({ status: 'open', page: 3 })
@@ -221,11 +228,10 @@ describe('repair request deletion on a paginated list', () => {
         await openDelete()
         await confirmDelete()
 
-        await eventually(() => {
-            expect(selectedPage()).toBe(1)
-            expect(visibleIds()).toEqual(Array.from({ length: 10 }, (_, index) => index + 1))
-            expect(pageCalls().slice(callsBefore)).toEqual([1])
-        })
+        // The confirmation's async act flushes the immediate API mocks and query notifications.
+        expect(selectedPage()).toBe(1)
+        expect(visibleIds()).toEqual(Array.from({ length: 10 }, (_, index) => index + 1))
+        expect(pageCalls().slice(callsBefore)).toEqual([1])
         expect(api.delete).toHaveBeenCalledExactlyOnceWith(repairRequestsApiPaths.detail(11))
         expect(client.getQueryData(containingKey)).toEqual({ count: 31, results: [request(99)] })
         expect(client.getQueryData(unrelatedKey)).toEqual({ count: 24, results: [request(98)] })

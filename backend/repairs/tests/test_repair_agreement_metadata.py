@@ -173,7 +173,7 @@ class TestRepairAgreementMetadata(TestCase, TestLoggerMixin):
         self._logger_header("REPAIR AGREEMENT: CHANGE OPERATION AFTER ISSUE")
         expected = self.store_agreement_fixture()
         for method in (self.api.patch, self.api.put):
-            for logistics_type in ("delivery", "pickup", None):
+            for logistics_type in (*RepairRequest.LogisticsType.values, None):
                 with self.subTest(
                     logistics_type=logistics_type, method=method.__name__
                 ):
@@ -223,7 +223,7 @@ class TestRepairAgreementMetadata(TestCase, TestLoggerMixin):
         self.assertEqual(response.status_code, 200, response.data)
         self.assert_metadata(expected)
 
-        for new_type in ("pickup", None, "delivery"):
+        for new_type in ("pickup", "replacement", None, "delivery"):
             with self.subTest(new_type=new_type):
                 response = self.api.patch(
                     self.detail_url,
@@ -272,7 +272,11 @@ class TestRepairAgreementMetadata(TestCase, TestLoggerMixin):
         expected = self.store_agreement_fixture()
         service = RepairService.objects.create(name="Repair service")
         RepairSpecification.objects.create(
-            repair_request=self.repair, service=service, quantity=1, is_rebillable=True
+            repair_request=self.repair,
+            service=service,
+            quantity=1,
+            is_rebillable=True,
+            rebill_amount=10,
         )
 
         for specifications, has_rebillable_items in [
@@ -281,12 +285,26 @@ class TestRepairAgreementMetadata(TestCase, TestLoggerMixin):
                 False,
             ),
             (
-                [{"service": service.pk, "quantity": "1.00", "is_rebillable": True}],
+                [
+                    {
+                        "service": service.pk,
+                        "quantity": "1.00",
+                        "is_rebillable": True,
+                        "rebill_amount": "10.00",
+                    }
+                ],
                 True,
             ),
             ([], False),
             (
-                [{"service": service.pk, "quantity": "1.00", "is_rebillable": True}],
+                [
+                    {
+                        "service": service.pk,
+                        "quantity": "1.00",
+                        "is_rebillable": True,
+                        "rebill_amount": "12.00",
+                    }
+                ],
                 True,
             ),
         ]:
