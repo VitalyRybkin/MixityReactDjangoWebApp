@@ -4,6 +4,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 
+import { createTheme, ThemeProvider } from '@mui/material/styles'
 import { QueryClient, QueryClientProvider, defaultScheduler, notifyManager } from '@tanstack/react-query'
 import { saveAs } from 'file-saver'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -31,6 +32,9 @@ vi.mock('./utils/exportRequests.js', () => ({ exportRequestsToExcel: vi.fn() }))
 
 const browserBlob = globalThis.Blob
 const LIST_URL = repairRequestsApiPaths.listCreate()
+const deferredFilterTheme = createTheme({
+    components: { MuiCollapse: { defaultProps: { mountOnEnter: true } } },
+})
 const request = (id) => ({
     id,
     request_date: '2026-11-16',
@@ -42,13 +46,16 @@ const request = (id) => ({
     repair_company: 10,
     is_after_return: false,
     request_sum: '100.00',
+    rebillable_sum: '0.00',
     has_rebillable_items: false,
 })
+const rebillableRequest = (id) => ({ ...request(id), has_rebillable_items: true, rebillable_sum: '25.00' })
 const scenarios = [
-    { ...request(1), logistics_type: 'delivery', has_rebillable_items: true },
-    { ...request(2), logistics_type: 'pickup', has_rebillable_items: true },
-    { ...request(3), has_rebillable_items: true },
-    { ...request(4), location: 'workshop', is_after_return: true, has_rebillable_items: true },
+    { ...rebillableRequest(1), logistics_type: 'delivery' },
+    { ...rebillableRequest(2), logistics_type: 'pickup' },
+    rebillableRequest(3),
+    { ...rebillableRequest(4), location: 'workshop', is_after_return: true },
+    { ...rebillableRequest(5), logistics_type: 'replacement' },
 ]
 const journalPermissions = new Set([
     PERMISSIONS.repairRequests.view,
@@ -114,19 +121,18 @@ function LocationProbe() {
     return <output data-testid="location">{useLocation().pathname}</output>
 }
 
-const renderList = async (count = 11, { rebillable = false, rows } = {}) => {
-    serverRows = rows ?? Array.from({ length: count }, (_, index) => ({
-        ...request(index + 1),
-        has_rebillable_items: rebillable,
-    }))
-    await act(async () => root.render(
+const renderList = async (count = 11, { rebillable = false, rows, theme } = {}) => {
+    const makeRequest = rebillable ? rebillableRequest : request
+    serverRows = rows ?? Array.from({ length: count }, (_, index) => makeRequest(index + 1))
+    const list = (
         <QueryClientProvider client={client}>
             <MemoryRouter>
                 <RepairRequestListPage />
                 <LocationProbe />
             </MemoryRouter>
-        </QueryClientProvider>,
-    ))
+        </QueryClientProvider>
+    )
+    await act(async () => root.render(theme ? <ThemeProvider theme={theme}>{list}</ThemeProvider> : list))
     await eventually(() => expect(visibleIds()).toEqual(serverRows.slice(0, 10).map((row) => row.id)))
 }
 const goToSecondPage = async () => {
@@ -173,7 +179,7 @@ beforeEach(() => {
     respondToList = pageData
     respondToExport = () => []
     respondToDetail = () => ({
-        ...request(1), agreement_number: null, agreement_date: null,
+        ...rebillableRequest(1), agreement_number: null, agreement_date: null,
         agreement_claimant: null, agreement_claimant_name: null,
     })
     respondToClients = () => [
@@ -208,7 +214,9 @@ afterEach(async () => {
 
 describe('repair request deletion on a paginated list', () => {
     it('moves from a sole final row to the previous page without fetching the deleted page again', async () => {
-        await renderList(11)
+        // This scenario never opens the filters or shows row tooltips.
+        localStorage.setItem('row_tooltips_enabled:repairs', 'false')
+        await renderList(11, { theme: deferredFilterTheme })
         await goToSecondPage()
         const containingKey = repairRequestsKeys.list({ status: 'closed', page: 4 })
         const unrelatedKey = repairRequestsKeys.list({ status: 'open', page: 3 })
@@ -220,11 +228,10 @@ describe('repair request deletion on a paginated list', () => {
         await openDelete()
         await confirmDelete()
 
-        await eventually(() => {
-            expect(selectedPage()).toBe(1)
-            expect(visibleIds()).toEqual(Array.from({ length: 10 }, (_, index) => index + 1))
-            expect(pageCalls().slice(callsBefore)).toEqual([1])
-        })
+        // The confirmation's async act flushes the immediate API mocks and query notifications.
+        expect(selectedPage()).toBe(1)
+        expect(visibleIds()).toEqual(Array.from({ length: 10 }, (_, index) => index + 1))
+        expect(pageCalls().slice(callsBefore)).toEqual([1])
         expect(api.delete).toHaveBeenCalledExactlyOnceWith(repairRequestsApiPaths.detail(11))
         expect(client.getQueryData(containingKey)).toEqual({ count: 31, results: [request(99)] })
         expect(client.getQueryData(unrelatedKey)).toEqual({ count: 24, results: [request(98)] })
@@ -473,23 +480,25 @@ describe('repair request operations in the journal and export', () => {
         ])
         const [describedRow, blankRow] = rows
         const tooltips = () => [...document.querySelectorAll('[role="tooltip"]')].map((tooltip) => tooltip.textContent)
-        const hover = async (element) => {
+        const hover = async (element, delay = 0) => {
             await act(async () => {
                 element.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
             })
             // Let the hover update commit before advancing the tooltip transition.
-            await act(async () => vi.advanceTimersByTimeAsync(100))
+            if (delay) await act(async () => vi.advanceTimersByTimeAsync(delay))
         }
 
         vi.useFakeTimers()
         try {
-            await hover(blankRow)
+            await hover(blankRow, 250)
             expect(tooltips()).toEqual([])
 
-            await hover(describedRow)
+            await hover(describedRow, 249)
+            expect(tooltips()).toEqual([])
+            await act(async () => vi.advanceTimersByTimeAsync(1))
             expect(tooltips()).toEqual(['Замена шланга'])
 
-            await hover(target(describedRow))
+            await hover(target(describedRow), tooltipText === 'Удалить' ? 100 : 0)
             expect(tooltips()).toEqual([tooltipText])
 
             if (tooltipText === 'Address') {
@@ -501,38 +510,98 @@ describe('repair request operations in the journal and export', () => {
         }
     })
 
-    it('labels all four scenarios and shows printing for rebillable logistics', async () => {
+    it('opens the object tooltip immediately on a row without a description', async () => {
+        await renderList(1)
+        const row = container.querySelector('tbody tr')
+        const object = [...row.cells].find((cell) => cell.textContent === 'Object 1')
+
+        vi.useFakeTimers()
+        try {
+            await act(async () => object.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
+            expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Address')
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('can hide and restore row and object tooltips and remembers the switch after reopening', async () => {
+        const additionalServicesPreference = 'row_tooltips_enabled:additional_services'
+        localStorage.setItem(additionalServicesPreference, 'true')
+        const rows = [{ ...request(1), description: 'Замена шланга' }]
+        await renderList(1, { rows })
+        const toggle = () => container.querySelector('input[role="switch"]')
+        const hover = (selector) => act(async () => {
+            container.querySelector(selector).dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+        })
+        const tooltip = () => document.querySelector('[role="tooltip"]')
+
+        expect(toggle().checked).toBe(true)
+        expect(toggle().closest('label').nextElementSibling.contains(button('Экспорт в Excel'))).toBe(true)
+        await hover('[data-row-tooltip-object]')
+        expect(tooltip()?.textContent).toBe('Address')
+
+        await click(toggle())
+        expect(toggle().checked).toBe(false)
+        expect(localStorage.getItem(additionalServicesPreference)).toBe('true')
+        await hover('[data-row-tooltip-object]')
+        await hover('tbody td')
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 250)))
+        expect(tooltip()).toBeNull()
+
+        await act(async () => root.render(null))
+        await renderList(1, { rows })
+        expect(toggle().checked).toBe(false)
+
+        await click(toggle())
+        expect(toggle().checked).toBe(true)
+        expect(tooltip()).toBeNull()
+        await hover('[data-row-tooltip-object]')
+        expect(tooltip()?.textContent).toBe('Address')
+    })
+
+    it('labels every scenario and shows printing for repairs and logistics with positive reimbursement', async () => {
         enablePrinting()
-        await renderList(4, { rows: scenarios })
+        await renderList(scenarios.length, { rows: scenarios })
 
         const rows = [...container.querySelectorAll('tbody tr')]
         expect(rows.map((row) => row.cells[5].textContent)).toEqual([
-            'Доставка', 'Вывоз', 'Ремонт на объекте', 'Ремонт в мастерской',
+            'Доставка', 'Вывоз', 'Ремонт на объекте', 'Ремонт в мастерской', 'Замена',
         ])
         expect(rows.map((row) => button('Печать соглашения', row)?.disabled)).toEqual([
-            false, false, false, false,
+            false, false, false, false, false,
         ])
         expect(dialog()).toBeNull()
         expect(api.post).not.toHaveBeenCalled()
     })
 
-    it.each(['delivery', 'pickup'])('opens printing for a rebillable %s row', async (logisticsType) => {
+    it.each(['delivery', 'pickup', 'replacement'])('downloads an agreement for a rebillable %s row', async (logisticsType) => {
         enablePrinting()
-        const row = { ...request(1), logistics_type: logisticsType, has_rebillable_items: true }
+        const row = { ...rebillableRequest(1), logistics_type: logisticsType }
         respondToDetail = () => row
+        const response = pdfResponse()
+        vi.mocked(api.post).mockResolvedValueOnce(response)
         await renderList(1, { rows: [row] })
-        await click(button('Печать соглашения'))
-        await eventually(() => expect(dialog()).not.toBeNull())
+        await openPrint()
+        await waitForClaimants()
+        await pickClaimant('Активный клиент')
+        await click(dialogButton('Скачать PDF'))
+        await eventually(() => expect(saveAs).toHaveBeenCalledExactlyOnceWith(response.data, 'repair-agreement-21.pdf'))
         expect(api.get).toHaveBeenCalledWith(repairRequestsApiPaths.detail(1))
+        expect(api.post).toHaveBeenCalledExactlyOnceWith(
+            repairRequestsApiPaths.agreement(1),
+            { agreement_date: expect.any(String), agreement_claimant: 12, with_seal: false },
+            expect.any(Object),
+        )
     })
 
-    it('filters by all three values, combines the regular repair filter with location, and resets', async () => {
-        await renderList(4, { rows: scenarios })
+    it('filters by every operation, combines the regular repair filter with location, and resets', async () => {
+        await renderList(scenarios.length, { rows: scenarios })
         await openFilters()
 
         for (const [label, value, ids] of [
             ['Доставка', 'delivery', [1]],
             ['Вывоз', 'pickup', [2]],
+            ['Замена', 'replacement', [5]],
             ['Обычный ремонт', 'null', [3, 4]],
         ]) {
             await chooseFilter('repair-logistics', label)
@@ -551,41 +620,41 @@ describe('repair request operations in the journal and export', () => {
         })
 
         await click(button('Сбросить'))
-        await eventually(() => expect(visibleIds()).toEqual([1, 2, 3, 4]))
+        await eventually(() => expect(visibleIds()).toEqual([1, 2, 3, 4, 5]))
         expect(localStorage.getItem('repair_requests_filters')).toBeNull()
         expect(container.querySelector('#repair-logistics').parentElement.querySelector('input').value).toBe('')
     })
 
     it('exports the applied filter snapshot with the selected logistics value and no pagination', async () => {
-        const pickup = scenarios.find((row) => row.logistics_type === 'pickup')
+        const replacement = scenarios.find((row) => row.logistics_type === 'replacement')
         const exportRows = [{
-            id: pickup.id,
-            request_date: pickup.request_date,
-            status: pickup.status,
-            location: pickup.location,
-            logistics_type: pickup.logistics_type,
-            customer: pickup.construction_object.customer_name,
-            construction_object: pickup.construction_object.name,
+            id: replacement.id,
+            request_date: replacement.request_date,
+            status: replacement.status,
+            location: replacement.location,
+            logistics_type: replacement.logistics_type,
+            customer: replacement.construction_object.customer_name,
+            construction_object: replacement.construction_object.name,
             repair_company: 'ООО Сервис',
-            request_sum: pickup.request_sum,
+            request_sum: replacement.request_sum,
             rebillable_sum: '25.00',
         }]
         respondToExport = () => exportRows
-        await renderList(4, { rows: scenarios })
+        await renderList(scenarios.length, { rows: scenarios })
         await openFilters()
-        await chooseFilter('repair-logistics', 'Вывоз')
+        await chooseFilter('repair-logistics', 'Замена')
         await click(button('Применить'))
-        await eventually(() => expect(visibleIds()).toEqual([2]))
+        await eventually(() => expect(visibleIds()).toEqual([5]))
         await chooseFilter('repair-logistics', 'Доставка')
         await click(button('Экспорт в Excel'))
 
         await eventually(() => {
             expect(api.get).toHaveBeenLastCalledWith(repairRequestsApiPaths.export(), {
-                params: { date_from: expect.any(String), date_to: expect.any(String), logistics_type: 'pickup' },
+                params: { date_from: expect.any(String), date_to: expect.any(String), logistics_type: 'replacement' },
             })
             expect(exportRequestsToExcel).toHaveBeenCalledExactlyOnceWith(
                 exportRows,
-                expect.objectContaining({ logisticsType: 'pickup' }),
+                expect.objectContaining({ logisticsType: 'replacement' }),
             )
         })
     })
@@ -637,7 +706,7 @@ describe('repair request operations in the journal and export', () => {
 })
 
 const savedAgreement = (claimant = 12, name = 'Активный клиент') => ({
-    ...request(1),
+    ...rebillableRequest(1),
     agreement_number: 21,
     agreement_date: '2026-12-02',
     agreement_claimant: claimant,
@@ -659,20 +728,35 @@ describe('repair agreement printing from the request list', () => {
         expect(dialog()).toBeNull()
     })
 
-    it.each(['delivery', 'pickup'])('disables printing for %s without rebillable items', async (logisticsType) => {
+    it.each(['delivery', 'pickup', 'replacement'])('disables printing for %s with zero reimbursement', async (logisticsType) => {
         enablePrinting()
-        await renderList(1, { rows: [{ ...request(1), logistics_type: logisticsType }] })
+        await renderList(1, { rows: [{ ...request(1), logistics_type: logisticsType, has_rebillable_items: true }] })
         expect(button('Печать соглашения').disabled).toBe(true)
+        expect(container.textContent).toContain('0.00 руб.')
         expect(dialog()).toBeNull()
     })
 
-    it.each(['delivery', 'pickup'])('opens the agreement if the fresh detail is now %s', async (logisticsType) => {
+    it.each(['delivery', 'pickup', 'replacement'])('opens the agreement if the fresh detail is now %s', async (logisticsType) => {
         enablePrinting()
-        respondToDetail = () => ({ ...request(1), logistics_type: logisticsType })
+        respondToDetail = () => ({ ...rebillableRequest(1), logistics_type: logisticsType })
         await renderList(1, { rebillable: true })
         await openPrint()
         await eventually(() => expect(dialog()).not.toBeNull())
         expect(api.get).toHaveBeenCalledWith(repairRequestsApiPaths.detail(1))
+        expect(api.post).not.toHaveBeenCalled()
+    })
+
+    it('explains why printing is unavailable and refreshes the list when detail has zero reimbursement', async () => {
+        enablePrinting()
+        respondToDetail = () => ({ ...rebillableRequest(1), rebillable_sum: '0.00' })
+        await renderList(1, { rebillable: true })
+        serverRows = [request(1)]
+        await openPrint()
+        await eventually(() => {
+            expect(document.querySelector('[role="alert"]')?.textContent).toContain('Сумма возмещения должна быть больше нуля.')
+            expect(button('Печать соглашения').disabled).toBe(true)
+        })
+        expect(dialog()).toBeNull()
         expect(api.post).not.toHaveBeenCalled()
     })
 
@@ -704,7 +788,7 @@ describe('repair agreement printing from the request list', () => {
         expect(container.querySelector('[data-testid="location"]').textContent).toBe('/')
         expect(api.get).toHaveBeenCalledWith(repairRequestsApiPaths.detail(1))
 
-        await act(async () => detail.resolve(request(1)))
+        await act(async () => detail.resolve(rebillableRequest(1)))
         await waitForClaimants()
         expect(dialog().textContent).toContain('Номер соглашения будет присвоен автоматически')
         expect(dateInput().value).toBe(new Date().toLocaleDateString('en-CA'))

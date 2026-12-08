@@ -24,12 +24,11 @@ export const isRegulatoryRepair = (form) =>
     !getRepairRelationId(form.rental_contract) &&
     !form.customerId
 
-// Strip only rebilling flags when the user explicitly switches a repair into
-// the regulatory mode. Keep parts, services, quantities and prices untouched.
+// Clear reimbursement when the user explicitly switches to regulatory repair.
 export const clearRebillableOnRegulatorySwitch = (items, previousForm, nextForm) => {
     if (isRegulatoryRepair(previousForm) || !isRegulatoryRepair(nextForm)) return items
     return items.map((item) => (
-        item.is_rebillable ? { ...item, is_rebillable: false } : item
+        item.is_rebillable ? { ...item, is_rebillable: false, rebill_amount: '0.00' } : item
     ))
 }
 

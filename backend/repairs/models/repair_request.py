@@ -5,7 +5,7 @@ from typing import cast
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.core.validators import FileExtensionValidator
+from django.core.validators import FileExtensionValidator, MinValueValidator
 from django.db import models, router, transaction
 from django.db.models.base import ModelBase
 from django.utils import timezone
@@ -18,6 +18,8 @@ from repairs.services.specification_quantity import (
     normalize_service_quantity,
     validate_service_quantity,
 )
+
+ZERO_REBILL_AMOUNT = Decimal("0.00")
 
 
 class RepairRequest(models.Model):
@@ -34,6 +36,7 @@ class RepairRequest(models.Model):
     class LogisticsType(models.TextChoices):
         DELIVERY = "delivery", "Доставка"
         PICKUP = "pickup", "Вывоз"
+        REPLACEMENT = "replacement", "Замена"
 
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="Дата создания")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="Дата обновления")
@@ -85,7 +88,7 @@ class RepairRequest(models.Model):
         verbose_name="Место выполнения",
     )
     logistics_type = models.CharField(
-        max_length=10,
+        max_length=16,
         choices=LogisticsType.choices,
         null=True,
         blank=True,
@@ -187,7 +190,8 @@ class RepairRequest(models.Model):
                 condition=(
                     models.Q(logistics_type__isnull=True)
                     | models.Q(
-                        location="site", logistics_type__in=("delivery", "pickup")
+                        location="site",
+                        logistics_type__in=("delivery", "pickup", "replacement"),
                     )
                 ),
                 name="repair_request_logistics_at_site",
@@ -349,6 +353,17 @@ class RepairSpecification(models.Model):
     is_rebillable = models.BooleanField(
         default=False, verbose_name="Перевыставить арендатору для возмещения"
     )
+    rebill_amount = models.DecimalField(
+        max_digits=19,
+        decimal_places=2,
+        default=ZERO_REBILL_AMOUNT,
+        validators=[MinValueValidator(ZERO_REBILL_AMOUNT)],
+        verbose_name="К перевыставлению, ₽",
+        help_text=(
+            "Неотрицательная сумма за всю позицию. "
+            "Обязательна для перевыставляемой позиции, иначе равна нулю."
+        ),
+    )
 
     def clean_fields(self, exclude: Iterable[str] | None = None) -> None:
         exclude = set(exclude or ())
@@ -360,6 +375,18 @@ class RepairSpecification(models.Model):
             else:
                 self.quantity = normalize_service_quantity(quantity)
         super().clean_fields(exclude=exclude)
+        if "rebill_amount" not in exclude and not self.is_rebillable:
+            self.rebill_amount = ZERO_REBILL_AMOUNT
+
+    def normalize_rebill_amount(self, *, is_rebillable: bool | None = None) -> None:
+        field = cast(models.DecimalField, self._meta.get_field("rebill_amount"))
+        try:
+            amount = field.clean(self.rebill_amount, self)
+        except ValidationError as error:
+            raise ValidationError({"rebill_amount": error.messages}) from error
+        if is_rebillable is None:
+            is_rebillable = self.is_rebillable
+        self.rebill_amount = amount if is_rebillable else ZERO_REBILL_AMOUNT
 
     @classmethod
     def _clean_service_quantity(cls, value: Decimal | float | int | str) -> Decimal:
@@ -425,11 +452,31 @@ class RepairSpecification(models.Model):
         partial_quantity_write = (
             writes_service != writes_quantity and not self._state.adding
         )
-        with (
-            transaction.atomic(using=using) if partial_quantity_write else nullcontext()
-        ):
+        writes_rebill_flag = update_fields is None or "is_rebillable" in update_fields
+        writes_rebill_amount = update_fields is None or "rebill_amount" in update_fields
+        partial_rebill_write = (
+            writes_rebill_flag != writes_rebill_amount and not self._state.adding
+        )
+        needs_lock = partial_quantity_write or partial_rebill_write
+        with transaction.atomic(using=using) if needs_lock else nullcontext():
             if writes_service or writes_quantity:
                 self._validate_quantity_for_save(writes_service, writes_quantity, using)
+            is_rebillable = None
+            if partial_rebill_write and update_fields is not None:
+                stored = (
+                    type(self)
+                    ._default_manager.using(using)
+                    .select_for_update()
+                    .values("is_rebillable", "rebill_amount")
+                    .get(pk=self.pk)
+                )
+                if writes_rebill_flag:
+                    self.rebill_amount = stored["rebill_amount"]
+                    update_fields |= {"rebill_amount"}
+                else:
+                    is_rebillable = stored["is_rebillable"]
+            if writes_rebill_flag or writes_rebill_amount:
+                self.normalize_rebill_amount(is_rebillable=is_rebillable)
             super().save(
                 force_insert=force_insert,
                 force_update=force_update,
@@ -480,7 +527,15 @@ class RepairSpecification(models.Model):
                     | models.Q(service__isnull=True, part__isnull=False)
                 ),
                 name="repair_specification_service_or_part",
-            )
+            ),
+            models.CheckConstraint(
+                # PostgreSQL treats numeric NaN as greater than any finite amount.
+                condition=models.Q(
+                    rebill_amount__gte=0,
+                    rebill_amount__lte=Decimal("99999999999999999.99"),
+                ),
+                name="repair_specification_nonnegative_rebill",
+            ),
         ]
 
     def __str__(self) -> str:

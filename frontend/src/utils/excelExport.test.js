@@ -111,16 +111,22 @@ describe('Excel export utilities', () => {
             { id: 5, request_date: '2026-11-03', location: 'workshop', logistics_type: null },
             { id: 9, request_date: '2026-11-02', location: 'site', logistics_type: 'delivery' },
             { id: 3, request_date: '2026-11-01', location: 'site', logistics_type: null },
+            {
+                id: 7, request_date: '2026-11-01', location: 'site', logistics_type: 'replacement',
+                request_sum: '300.00', rebillable_sum: '90071992547409925.01',
+            },
         ])
 
         const [blob] = saveAs.mock.calls[0]
         const sheet = (await readWorkbook(blob)).getWorksheet('Заявки на ремонт')
-        expect(sheet.getColumn('A').values.slice(2)).toEqual([8, 5, 9, 3])
+        expect(sheet.getColumn('A').values.slice(2)).toEqual([8, 5, 9, 3, 7])
         expect(sheet.getColumn('K').values.slice(1)).toEqual([
-            'Место ремонта', 'На объекте', 'В мастерской', 'На объекте', 'На объекте',
+            'Место ремонта', 'На объекте', 'В мастерской', 'На объекте', 'На объекте', 'На объекте',
         ])
         expect(sheet.getColumn('L').values.slice(1)).toEqual([
-            'Вид заявки', 'Вывоз', 'Ремонт в мастерской', 'Доставка', 'Ремонт на объекте',
+            'Вид заявки', 'Вывоз', 'Ремонт в мастерской', 'Доставка', 'Ремонт на объекте', 'Замена',
         ])
+        expect(sheet.getCell('H6').value).toBe(300)
+        expect(sheet.getCell('I6').value).toBe('90071992547409925.01')
     })
 })

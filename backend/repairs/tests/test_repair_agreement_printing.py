@@ -88,6 +88,7 @@ def make_repair(location: str = "site") -> RepairRequest:
         quantity=Decimal("1.50"),
         price_per_item=Decimal("2.45"),
         is_rebillable=True,
+        rebill_amount=Decimal("3.68"),
     )
     RepairSpecification.objects.create(
         repair_request=repair,
@@ -95,6 +96,7 @@ def make_repair(location: str = "site") -> RepairRequest:
         quantity=Decimal("2.50"),
         price_per_item=Decimal("1.33"),
         is_rebillable=True,
+        rebill_amount=Decimal("3.33"),
     )
     RepairSpecification.objects.create(
         repair_request=repair,
@@ -296,7 +298,7 @@ class TestRepairAgreementAPI(TestLoggerMixin, APITestCase):
     def test_rejects_repairs_without_rebillable_lines(self) -> None:
         """A repair without rebillable items cannot be printed."""
         self._logger_header("REPAIR AGREEMENT: REBILLABLE ITEMS")
-        self.repair.specifications.update(is_rebillable=False)
+        self.repair.specifications.update(is_rebillable=False, rebill_amount=0)
         response = self.client.post(self.url, self.payload, format="json")
         self.assertEqual(response.status_code, 400, response.data)
         self.assertIn("specifications", response.data["errors"])
@@ -306,7 +308,7 @@ class TestRepairAgreementAPI(TestLoggerMixin, APITestCase):
         )
 
     def test_invalid_logistics_context_does_not_reserve_agreement_number(self) -> None:
-        # A delivery or pickup must still have a valid repair company.
+        # A logistics operation must have a valid repair company.
         with (
             patch(
                 "repairs.services.repair_agreement.reserve_agreement_number"
@@ -330,47 +332,99 @@ class TestRepairAgreementAPI(TestLoggerMixin, APITestCase):
             reserve.assert_not_called()
             render.assert_not_called()
 
-    def test_agreement_preserves_zero_service_quantity_and_exact_fractional_total(
+    def test_agreement_preserves_zero_service_quantity_and_exact_fractional_unit_price(
         self,
     ) -> None:
         service_item = self.repair.specifications.get(service__isnull=False)
         service_item.quantity = Decimal("0.5")
         service_item.price_per_item = Decimal("20.00")
-        service_item.save(update_fields=["quantity", "price_per_item"])
+        service_item.rebill_amount = Decimal("5.00")
+        service_item.save(update_fields=["quantity", "price_per_item", "rebill_amount"])
         RepairSpecification.objects.create(
             repair_request=self.repair,
             service=service_item.service,
             quantity=0,
             price_per_item=Decimal("20.00"),
             is_rebillable=True,
+            rebill_amount=Decimal("2.00"),
         )
 
         data = _agreement_data(self.repair, AGREEMENT_DATE, self.claimant.pk)
         self.assertEqual(
             [
-                (line.quantity, line.amount)
+                (line.quantity, line.unit_price, line.amount)
                 for line in data.lines
                 if line.category == "service"
             ],
-            [(Decimal("0.5"), Decimal("10.00")), (Decimal("0"), Decimal("0.00"))],
+            [
+                (Decimal("0.5"), Decimal("10.00"), Decimal("5.00")),
+                (Decimal("0"), None, Decimal("2.00")),
+            ],
         )
-        self.assertEqual(data.total, Decimal("13.33"))
+        self.assertEqual(data.total, Decimal("10.33"))
 
-    def test_rejects_invalid_monetary_values(self) -> None:
-        """Invalid quantities, prices, and totals are rejected."""
+    def test_rejects_invalid_quantities_on_positive_reimbursement_lines(self) -> None:
+        """Invalid quantities prevent printing a line with reimbursement."""
         self._logger_header("REPAIR AGREEMENT: INVALID AMOUNTS")
-        for quantity, price in ((0, 10), (1, -1), (1, None), (1, 0)):
-            with self.subTest(quantity=quantity, price=price):
-                self.repair.specifications.filter(is_rebillable=True).update(
-                    quantity=quantity, price_per_item=price
-                )
+        for quantity in (0, -1):
+            with self.subTest(quantity=quantity):
+                self.repair.specifications.filter(
+                    is_rebillable=True, part__isnull=False
+                ).update(quantity=quantity)
                 response = self.client.post(self.url, self.payload, format="json")
                 self.assertEqual(response.status_code, 400, response.data)
                 self.assertIn("specifications", response.data["errors"])
         self.assert_metadata_is_empty()
-        self._logger_success(
-            "Invalid amounts", "Invalid quantities, prices, and totals are rejected"
+        self._logger_success("Invalid amounts", "Invalid quantities are rejected")
+
+    def test_zero_reimbursement_does_not_reserve_an_agreement_number(self) -> None:
+        self.repair.specifications.update(rebill_amount=0)
+        with patch(
+            "repairs.services.repair_agreement.reserve_agreement_number"
+        ) as reserve:
+            response = self.client.post(self.url, self.payload, format="json")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertEqual(
+            response.data["errors"]["specifications"],
+            "Сумма возмещения должна быть больше нуля.",
         )
+        self.assert_metadata_is_empty()
+        reserve.assert_not_called()
+
+    def test_pdf_shows_partial_reimbursement_with_exact_or_total_only_rows(
+        self,
+    ) -> None:
+        work = self.repair.specifications.get(service__isnull=False)
+        part = self.repair.specifications.get(part__name="Хомут силовой")
+        work.quantity = Decimal("3.00")
+        work.price_per_item = Decimal("100.00")
+        work.rebill_amount = Decimal("200.00")
+        work.save(update_fields=["quantity", "price_per_item", "rebill_amount"])
+        part.quantity = Decimal("2.00")
+        part.price_per_item = None
+        part.rebill_amount = Decimal("45.50")
+        part.save(update_fields=["quantity", "price_per_item", "rebill_amount"])
+        RepairSpecification.objects.create(
+            repair_request=self.repair,
+            service=RepairService.objects.create(name="Услуга с нулевым возмещением"),
+            quantity=1,
+            price_per_item=Decimal("50.00"),
+            is_rebillable=True,
+        )
+
+        data = _agreement_data(self.repair, AGREEMENT_DATE, self.claimant.pk)
+        self.assertEqual(
+            [(line.unit_price, line.amount) for line in data.lines],
+            [(None, Decimal("200.00")), (Decimal("22.75"), Decimal("45.50"))],
+        )
+        self.assertEqual(data.total, sum(line.amount for line in data.lines))
+        text = pdf_text(render_agreement_pdf(data, 42))
+        self.assertIn("Замена муфты Проверка <узла> & сборка 3,00 - 200,00", text)
+        self.assertIn("Хомут силовой 2,00 22,75 45,50", text)
+        self.assertIn("возмещение установлено за всю позицию", text)
+        self.assertIn("Итого к возмещению: 245,50 руб.", text)
+        for excluded in ("100,00", "66,67", "Услуга с нулевым возмещением"):
+            self.assertNotIn(excluded, text)
 
     def test_rejects_missing_or_inconsistent_responsible_customer(self) -> None:
         """Missing or conflicting customer relationships block printing."""
@@ -430,8 +484,8 @@ class TestRepairAgreementAPI(TestLoggerMixin, APITestCase):
             "Either existing rental relationship identifies the customer for a legacy repair",
         )
 
-    def test_pdf_contents_rounding_cyrillic_and_optional_requisites(self) -> None:
-        """The PDF preserves Cyrillic text, rounded totals, and supplied requisites."""
+    def test_pdf_contents_cyrillic_totals_and_optional_requisites(self) -> None:
+        """The PDF preserves Cyrillic text, exact totals, and supplied requisites."""
         self._logger_header("REPAIR AGREEMENT: PDF TEXT AND DECIMAL TOTALS")
         data = _agreement_data(self.repair, AGREEMENT_DATE, self.claimant.pk)
         self.assertEqual(
@@ -455,7 +509,6 @@ class TestRepairAgreementAPI(TestLoggerMixin, APITestCase):
             "Проверка <узла> & сборка",
             "Хомут силовой",
             "1,50",
-            "2,45",
             "3,68",
             "3,33",
             "7,01",
@@ -481,7 +534,7 @@ class TestRepairAgreementAPI(TestLoggerMixin, APITestCase):
         self.assertNotIn("БИК", text)
         self._logger_success(
             "PDF content",
-            "The PDF preserves Cyrillic text, rounded totals, and supplied requisites",
+            "The PDF preserves Cyrillic text, exact totals, and supplied requisites",
         )
 
     def test_pdf_classifies_and_numbers_each_table_independently(self) -> None:
@@ -515,9 +568,11 @@ class TestRepairAgreementAPI(TestLoggerMixin, APITestCase):
                 eligible = self.repair.specifications.exclude(
                     part__name="Неперевыставляемая позиция"
                 )
-                eligible.update(is_rebillable=False)
+                eligible.filter(service__isnull=works_only).update(
+                    is_rebillable=False, rebill_amount=0
+                )
                 eligible.filter(service__isnull=not works_only).update(
-                    is_rebillable=True
+                    is_rebillable=True, rebill_amount=1
                 )
                 data = _agreement_data(self.repair, AGREEMENT_DATE, self.claimant.pk)
                 text = pdf_text(render_agreement_pdf(data, 42))
@@ -533,7 +588,7 @@ class TestRepairAgreementAPI(TestLoggerMixin, APITestCase):
     def test_pdf_formats_rubles_and_kopecks_with_correct_inflection(self) -> None:
         """Rubles and kopecks use the expected formatting and inflection."""
         self._logger_header("REPAIR AGREEMENT: CURRENCY WORDING")
-        self.repair.specifications.update(is_rebillable=False)
+        self.repair.specifications.update(is_rebillable=False, rebill_amount=0)
         for total, formatted in (
             (
                 "2895.00",
@@ -544,7 +599,7 @@ class TestRepairAgreementAPI(TestLoggerMixin, APITestCase):
         ):
             with self.subTest(total=total):
                 self.repair.specifications.filter(service__isnull=False).update(
-                    is_rebillable=True, quantity=1, price_per_item=Decimal(total)
+                    is_rebillable=True, quantity=1, rebill_amount=Decimal(total)
                 )
                 data = _agreement_data(self.repair, AGREEMENT_DATE, self.claimant.pk)
                 self.assertIn(formatted, pdf_text(render_agreement_pdf(data, 42)))
@@ -634,6 +689,7 @@ class TestRepairAgreementAPI(TestLoggerMixin, APITestCase):
                     quantity=1,
                     price_per_item=1,
                     is_rebillable=True,
+                    rebill_amount=1,
                 )
                 for _ in range(60)
             ]
@@ -691,6 +747,8 @@ class TestRepairAgreementOpenAPI(TestLoggerMixin, SimpleTestCase):
         assert schema is not None
         path = next(path for path in schema["paths"] if path.endswith("/agreement/"))
         operation = schema["paths"][path]["post"]
+        self.assertIn("replacements", operation["description"])
+        self.assertIn("positive reimbursement total", operation["description"])
         responses = operation["responses"]
         self.assertEqual(
             responses["200"]["content"]["application/pdf"]["schema"],
@@ -745,38 +803,114 @@ class TestPostgresRepairAgreementPrinting(TestLoggerMixin, APITransactionTestCas
             )
             return cursor.fetchone()
 
-    def test_logistics_delivery_and_pickup_can_issue_and_reprint_agreements(
-        self,
-    ) -> None:
-        for logistics_type in RepairRequest.LogisticsType.values:
+    def test_each_operation_can_issue_and_reprint_after_api_updates(self) -> None:
+        self.user.user_permissions.add(
+            Permission.objects.get(
+                content_type__app_label="repairs",
+                content_type__model="repairrequest",
+                codename="change_repairrequest",
+            )
+        )
+        operation_types = [None, *RepairRequest.LogisticsType.values]
+        for logistics_type in operation_types:
             with self.subTest(logistics_type=logistics_type):
-                logistics = make_repair()
-                logistics.logistics_type = logistics_type
-                logistics.repair_company = RepairCompany.objects.create(
+                repair = make_repair()
+                repair.logistics_type = logistics_type
+                repair.repair_company = RepairCompany.objects.create(
                     name=f"Repair company {logistics_type}"
                 )
-                logistics.save(update_fields=["logistics_type", "repair_company"])
-                logistics.full_clean()
+                repair.created_by = self.user
+                repair.save(
+                    update_fields=["logistics_type", "repair_company", "created_by"]
+                )
+                repair.full_clean()
 
-                number = self.print_agreement(logistics)
+                number = self.print_agreement(repair, "Итого к возмещению: 7,01 руб.")
                 sequence_after_issue = self.sequence_state()
-                self.assertEqual(self.print_agreement(logistics), number)
+                self.assertEqual(self.print_agreement(repair), number)
                 self.assertEqual(self.sequence_state(), sequence_after_issue)
-                logistics.full_clean()
+                repair.full_clean()
 
-                next_type = "pickup" if logistics_type == "delivery" else "delivery"
-                logistics.logistics_type = next_type
-                logistics.description = "Updated after agreement"
-                logistics.full_clean()
-                logistics.save(update_fields=["logistics_type", "description"])
-                self.assertEqual(self.print_agreement(logistics), number)
-                self.assertEqual(self.sequence_state(), sequence_after_issue)
+                detail_url = reverse(
+                    f"repairs:{RepairRequestRoutes.DETAIL.name}",
+                    kwargs={"pk": repair.pk},
+                )
+                items = list(repair.specifications.order_by("pk"))
+                for transition, next_type in enumerate(operation_types, start=1):
+                    is_put = transition % 2 == 0
+                    method = self.client.put if is_put else self.client.patch
+                    with self.subTest(next_type=next_type, method=method.__name__):
+                        specs = []
+                        for item in items:
+                            row: dict[str, int | str] = {"id": item.pk}
+                            if is_put:
+                                row.update(
+                                    quantity=str(item.quantity),
+                                    price_per_item=str(item.price_per_item),
+                                )
+                            if item.service_id is not None:
+                                row["rebill_amount"] = f"{6 + transition}.67"
+                            specs.append(row)
+                        response = method(
+                            detail_url,
+                            {
+                                "logistics_type": next_type,
+                                "repair_company": repair.repair_company_id,
+                                "specifications": specs,
+                            },
+                            format="json",
+                        )
+                        self.assertEqual(response.status_code, 200, response.data)
+                        repair.refresh_from_db()
+                        self.assertEqual(repair.logistics_type, next_type)
+                        repair.full_clean()
+                        self.assertEqual(
+                            list(
+                                repair.specifications.order_by("pk").values_list(
+                                    "pk", flat=True
+                                )
+                            ),
+                            [item.pk for item in items],
+                        )
+                        self.assertEqual(
+                            self.print_agreement(
+                                repair,
+                                f"Итого к возмещению: {10 + transition},00 руб.",
+                            ),
+                            number,
+                        )
+                        self.assertEqual(self.sequence_state(), sequence_after_issue)
 
-                logistics.logistics_type = None
-                logistics.full_clean()
-                logistics.save(update_fields=["logistics_type"])
-                self.assertEqual(self.print_agreement(logistics), number)
-                self.assertEqual(self.sequence_state(), sequence_after_issue)
+    def test_zero_reimbursement_does_not_consume_a_sequence_value(self) -> None:
+        sequence = self.sequence_state()
+        self.repair.specifications.update(rebill_amount=0)
+        response = self.client.post(
+            agreement_url(self.repair), self.payload, format="json"
+        )
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("specifications", response.data["errors"])
+        self.repair.refresh_from_db()
+        self.assertIsNone(self.repair.agreement_number)
+        self.assertEqual(self.sequence_state(), sequence)
+
+    def test_zero_amounts_block_reprint_and_preserve_number(self) -> None:
+        number = self.print_agreement(self.repair)
+        sequence = self.sequence_state()
+        self.repair.specifications.update(rebill_amount=0)
+
+        response = self.client.post(
+            agreement_url(self.repair),
+            {**self.payload, "agreement_date": "2026-12-03"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("specifications", response.data["errors"])
+        self.assertTrue(self.repair.specifications.filter(is_rebillable=True).exists())
+        self.repair.refresh_from_db()
+        self.assertEqual(self.repair.agreement_number, number)
+        self.assertEqual(self.repair.agreement_date, AGREEMENT_DATE)
+        self.assertEqual(self.repair.agreement_claimant_id, self.claimant.pk)
+        self.assertEqual(self.sequence_state(), sequence)
 
     def print_agreement(self, repair: RepairRequest, *expected_text: str) -> int:
         """Print a repair agreement and check the response and saved number."""
@@ -872,7 +1006,7 @@ class TestPostgresRepairAgreementPrinting(TestLoggerMixin, APITransactionTestCas
         self._logger_header("REPAIR AGREEMENT: REBILLING REMOVED")
         number = self.print_agreement(self.repair)
         sequence = self.sequence_state()
-        self.repair.specifications.update(is_rebillable=False)
+        self.repair.specifications.update(is_rebillable=False, rebill_amount=0)
         response = self.client.post(
             agreement_url(self.repair), self.payload, format="json"
         )

@@ -37,6 +37,7 @@ import {
     useUploadRequestFile,
 } from './utils/repair.files.queries.js'
 import {
+    clearRebillableOnRegulatorySwitch,
     getRepairRelationId,
     isLegacyLinkedWorkshop,
     isRegulatoryRepair,
@@ -53,15 +54,6 @@ import {
 import { useGetRepairServices } from './utils/repair.services.queries.js'
 import { createEmptyRequestForm } from './utils/request.form.constants.js'
 import { transitionRepairContextWithDraft } from './utils/repairContextDraft.js'
-
-// Clear only flags on an explicit transition into regulatory maintenance.
-// Do not modify positions, quantities, prices, or the originally loaded record.
-const clearRebillableFlags = (items) =>
-    items.some((item) => Boolean(item.is_rebillable))
-        ? items.map((item) => (
-            item.is_rebillable ? { ...item, is_rebillable: false } : item
-        ))
-        : items
 
 const formatPrice = (value) => {
     const [whole, cents] = value.split('.')
@@ -210,12 +202,12 @@ export default function RepairRequestFormPage() {
         toPayload: (form) =>
             toRepairRequestPayload(
                 form,
-                !isEdit || specificationsChanged ? buildSpecificationsPayload(specifications) : undefined,
+                !isEdit || specificationsChanged ? buildSpecificationsPayload(specifications, isEdit) : undefined,
                 isEdit ? repairRequest : null,
                 selectedContractIdRef.current,
             ),
 
-        // PATCH replaces the entire specification when supplied.
+        // Validate the specification only when it will be submitted.
         validate: () => (isEdit && !specificationsChanged) || validateSpecifications(),
         onSuccess: () => {
             rentalContextDraftRef.current = null
@@ -260,8 +252,6 @@ export default function RepairRequestFormPage() {
     )
     const contextWillBeCleared = isEdit && isRegulatory && originalHadRentalContext
     const isLogistics = form.location === 'site' && form.logistics_type != null
-    const hasAgreement = repairRequest?.agreement_number != null ||
-        repairRequest?.agreement_date != null || repairRequest?.agreement_claimant != null
     const needContract = form.location === 'site' || Boolean(form.is_after_return)
     const missingObject = needContract && !getRepairRelationId(form.construction_object)
     const originalObjectId = getRepairRelationId(repairRequest?.construction_object)
@@ -319,10 +309,7 @@ export default function RepairRequestFormPage() {
         if (field === 'location' || field === 'is_after_return') {
             rentalContextDraftRef.current = draft
         }
-        // Clear rebilling flags only on an explicit switch to regulatory repair.
-        if (!isRegulatoryRepair(form) && isRegulatoryRepair(nextForm)) {
-            setSpecifications(clearRebillableFlags)
-        }
+        setSpecifications((items) => clearRebillableOnRegulatorySwitch(items, form, nextForm))
         setForm(nextForm)
     }
 
@@ -355,9 +342,7 @@ export default function RepairRequestFormPage() {
             construction_object: '',
             rental_contract: null,
         }
-        if (!isRegulatoryRepair(form) && isRegulatoryRepair(nextForm)) {
-            setSpecifications(clearRebillableFlags)
-        }
+        setSpecifications((items) => clearRebillableOnRegulatorySwitch(items, form, nextForm))
         setForm((prev) => ({
             ...prev,
             customerId: value,
@@ -437,7 +422,6 @@ export default function RepairRequestFormPage() {
 
                             <RepairRequestExecutionFields
                                 form={form}
-                                hasAgreement={hasAgreement}
                                 onAfterReturnChange={(value) => handleSelectChange('is_after_return', value)}
                                 onChange={onChange}
                                 onSelectChange={handleSelectChange}
@@ -508,14 +492,12 @@ export default function RepairRequestFormPage() {
             </Box>
 
             <Box sx={sx.specificationGrandTotal}>
-                <Typography variant="h6">ИТОГО ПО ЗАЯВКЕ:</Typography>
-
                 <Typography variant="h6" sx={sx.specificationGrandTotalValue}>
-                    {formatPrice(totalPrice)} руб.
+                    Наши расходы: {formatPrice(totalPrice)} руб.
                 </Typography>
 
-                <Typography variant="body2" color="text.secondary">
-                    (в том числе клиенту: {formatPrice(totalRebillablePrice)} руб.)
+                <Typography variant="h6">
+                    К перевыставлению: {formatPrice(totalRebillablePrice)} руб.
                 </Typography>
             </Box>
 
