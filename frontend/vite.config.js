@@ -7,6 +7,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.js'],
+    // Keep parallel jsdom workers from starving slower component tests.
+    maxWorkers: 4,
   },
   server: {
     proxy: {

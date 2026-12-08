@@ -3,6 +3,12 @@ export const formatTime = (value) => {
     return value.slice(0, 5)
 }
 
+export const formatDeliveryWindow = (from, to) => {
+    const start = from ? `с ${formatTime(from).replace('.', ':')}` : ''
+    const end = to ? `по ${formatTime(to).replace('.', ':')}` : ''
+    return [start, end].filter(Boolean).join(' ') || '—'
+}
+
 // YYYY-MM-DD is a calendar date, not a UTC timestamp.
 // Date-time values retain their existing local-time formatting.
 const parseDisplayDate = (value) => {

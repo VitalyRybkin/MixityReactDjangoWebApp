@@ -1,5 +1,5 @@
 // Orders dashboard with saved filters, permission-based actions, and document exports.
-import React, { useCallback, useMemo, useState } from 'react'
+import React, { useCallback, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
 import {
@@ -122,6 +122,7 @@ const Home = () => {
         applyFilters,
         handlePresetClick,
         handleDraftFilterChange,
+        handleDateBlur,
     } = useOrdersFilters(STORAGE_KEY, initialDefaults)
 
     const { data: orders, isPending: loadingOrders, isError: ordersError } = useGetOrders(formattedFilters)
@@ -209,18 +210,13 @@ const Home = () => {
         }
     }, [showSnackbar])
 
-    const columns = useMemo(
-        // Builds grid columns with actions allowed by permissions and export state.
-        () =>
-            getHomeGridOrderColumns({
-                onDelete: setOrderToDelete,
-                onUploadUpd: handleUploadUpd,
-                onViewUpd: handleViewUpd,
-                canDelete: canDeleteOrders && !exportLocked,
-                canManageUpd: canManageOrderUpd && !exportLocked,
-            }),
-        [handleUploadUpd, handleViewUpd, setOrderToDelete, canDeleteOrders, canManageOrderUpd, exportLocked],
-    )
+    const columns = getHomeGridOrderColumns({
+        onDelete: setOrderToDelete,
+        onUploadUpd: handleUploadUpd,
+        onViewUpd: handleViewUpd,
+        canDelete: canDeleteOrders && !exportLocked,
+        canManageUpd: canManageOrderUpd && !exportLocked,
+    })
 
     // Validates filters and prepares documents for orders with the created status.
     const handleExport = async () => {
@@ -366,6 +362,7 @@ const Home = () => {
                 onPresetClick={handlePresetClick}
                 selectedPreset={selectedPreset}
                 handleDraftFilterChange={handleDraftFilterChange}
+                onDateBlur={handleDateBlur}
                 customers={customers ?? []}
                 warehouses={warehouses ?? []}
                 statusOptions={ORDER_STATUS_OPTIONS}

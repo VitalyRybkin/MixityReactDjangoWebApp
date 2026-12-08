@@ -28,6 +28,7 @@ const exportPermission = 'additional_services.export_additionalservicerequest'
 const addPermission = 'additional_services.add_additionalservicerequest'
 const deletePermission = 'additional_services.delete_additionalservicerequest'
 const listRow = { id: 11, service_date: '2026-11-16', direction: 'delivery', status: 'open' }
+const totals = { cost: '10000.00', charge: '15046.40', margin: '5046.40' }
 const exportedRows = [{ ...listRow, additional_service_sum: '12.30' }, { id: 12 }]
 
 let client
@@ -88,7 +89,7 @@ beforeEach(() => {
     fetchExport = vi.fn().mockResolvedValue({ data: exportedRows })
     vi.mocked(exportAdditionalServicesToExcel).mockReset()
     vi.mocked(api.get).mockReset().mockImplementation(async (url, config) => {
-        if (url === additionalServicePaths.list) return { data: { count: 11, results: [listRow] } }
+        if (url === additionalServicePaths.list) return { data: { count: 11, results: [{ ...listRow, totals }] } }
         if (url === additionalServicePaths.export) return fetchExport(config.params)
         if (url === additionalServicePaths.providers) return { data: [] }
         throw new Error(`Unexpected GET ${url}`)
@@ -100,6 +101,14 @@ afterEach(async () => {
     client.clear()
     container.remove()
     localStorage.removeItem(storageKey)
+})
+
+it('shows the request’s rebilled total with spaces between thousands', async () => {
+    await renderList(viewPermission)
+
+    const headers = [...container.querySelectorAll('thead th')]
+    const rebilledColumn = headers.findIndex((header) => header.textContent === 'Перевыставлено')
+    expect(container.querySelectorAll('tbody td')[rebilledColumn]?.textContent).toBe('15 046.40 руб.')
 })
 
 describe('Additional Services list export', () => {

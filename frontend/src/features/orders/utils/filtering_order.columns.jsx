@@ -1,5 +1,5 @@
 import FileUploadAction from '../../../components/FileUploadAction.jsx'
-import { formatDateTime, formatTime } from '../../../utils/DateTimeFormatting.js'
+import { formatDateTime, formatDeliveryWindow } from '../../../utils/DateTimeFormatting.js'
 import { ORDER_STATUS_LABELS } from '../../../utils/localeDataGridText.js'
 
 export const getFilterGridOrderColumns = ({ onUploadUpd, onViewUpd }) => [
@@ -49,7 +49,7 @@ export const getFilterGridOrderColumns = ({ onUploadUpd, onViewUpd }) => [
         headerName: 'Время доставки',
         flex: 0.8,
         minWidth: 170,
-        valueGetter: (_, row) => `${formatTime(row.delivery_from)} – ${formatTime(row.delivery_to)}`,
+        valueGetter: (_, row) => formatDeliveryWindow(row.delivery_from, row.delivery_to),
     },
     {
         field: 'status',
