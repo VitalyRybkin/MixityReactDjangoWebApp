@@ -191,7 +191,8 @@ class TestRepairAgreementMetadata(TestCase, TestLoggerMixin):
                     self.assertEqual(self.repair.logistics_type, logistics_type)
                     self.repair.full_clean()
         self._logger_success(
-            "logistics_type", "PATCH and PUT preserve issued metadata after changing operation"
+            "logistics_type",
+            "PATCH and PUT preserve issued metadata after changing operation",
         )
 
     def test_database_allows_agreement_metadata_for_logistics(self) -> None:
@@ -207,7 +208,9 @@ class TestRepairAgreementMetadata(TestCase, TestLoggerMixin):
                 self.assert_metadata((47, AGREEMENT_DATE, self.claimant.pk))
                 self.assertEqual(self.repair.logistics_type, logistics_type)
                 self.repair.full_clean()
-        self._logger_success("agreement metadata", "Logistics may keep issued agreement metadata")
+        self._logger_success(
+            "agreement metadata", "Logistics may keep issued agreement metadata"
+        )
 
     def test_changing_operation_after_print_still_validates_context(self) -> None:
         self._logger_header("REPAIR AGREEMENT: VALIDATION AFTER PRINT")
@@ -246,7 +249,9 @@ class TestRepairAgreementMetadata(TestCase, TestLoggerMixin):
                 self.assertIn(field, response.data["errors"])
                 self.assert_metadata(expected)
                 self.assertEqual(self.repair.logistics_type, "delivery")
-        self._logger_success("logistics_type", "Normal context checks survive agreement issue")
+        self._logger_success(
+            "logistics_type", "Normal context checks survive agreement issue"
+        )
 
     def test_stale_ordinary_update_preserves_all_agreement_metadata(self) -> None:
         self._logger_header("REPAIR AGREEMENT: UPDATE FROM A STALE INSTANCE")

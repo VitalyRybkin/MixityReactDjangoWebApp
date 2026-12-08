@@ -452,11 +452,14 @@ describe('repair request operations in the journal and export', () => {
         }))
     })
 
-    it('displays grouped request and rebillable totals, including zero rebilled', async () => {
+    it.each([
+        ['Удалить', (row) => button('Удалить', row)],
+        ['Address', (row) => [...row.cells].find((cell) => cell.textContent === 'Object 1')],
+    ])('displays grouped totals and gives the %s tooltip priority over the description', async (tooltipText, target) => {
         await renderList(2, {
             rows: [
-                { ...request(1), request_sum: '20000.00', rebillable_sum: '15046.40' },
-                { ...request(2), rebillable_sum: '0.00' },
+                { ...request(1), request_sum: '20000.00', rebillable_sum: '15046.40', description: 'Замена шланга' },
+                { ...request(2), rebillable_sum: '0.00', description: ' ' },
             ],
         })
 
@@ -468,6 +471,35 @@ describe('repair request operations in the journal and export', () => {
         expect(rows.map((row) => row.cells[headers.indexOf('Перевыставлено')].textContent)).toEqual([
             '15 046.40 руб.', '0.00 руб.',
         ])
+        const [describedRow, blankRow] = rows
+        await act(async () => {
+            blankRow.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+            await new Promise((resolve) => setTimeout(resolve, 120))
+        })
+        expect(document.querySelector('[role="tooltip"]')).toBeNull()
+
+        await act(async () => {
+            describedRow.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+            await new Promise((resolve) => setTimeout(resolve, 120))
+        })
+        expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Замена шланга')
+
+        await act(async () => {
+            target(describedRow).dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+            await new Promise((resolve) => setTimeout(resolve, 120))
+        })
+        expect([...document.querySelectorAll('[role="tooltip"]')].map((tooltip) => tooltip.textContent)).toEqual([
+            tooltipText,
+        ])
+
+        if (tooltipText === 'Address') {
+            await act(async () => {
+                describedRow.cells[0].dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+            })
+            expect([...document.querySelectorAll('[role="tooltip"]')].map((tooltip) => tooltip.textContent)).toEqual([
+                'Замена шланга',
+            ])
+        }
     })
 
     it('labels all four scenarios and shows printing for rebillable logistics', async () => {
@@ -807,16 +839,20 @@ describe('repair agreement printing from the request list', () => {
         expect(api.post.mock.calls[0]).toEqual(api.post.mock.calls[1])
     })
 
-    it('shows the customer validation message without its field prefix', async () => {
+    it.each([
+        ['customer', 'Укажите полное наименование и ФИО подписанта ответственного лица.', true],
+        ['rental_contract', 'Укажите номер договора аренды.', true],
+        ['specifications', 'Сумма возмещения должна быть больше нуля.', true],
+        ['construction_object', 'Выберите объект ремонта.', false],
+    ])('shows the %s validation message without its field prefix', async (field, message, hasFieldError) => {
         enablePrinting()
         respondToDetail = () => savedAgreement()
-        const message = 'Укажите полное наименование и ФИО подписанта ответственного лица.'
         vi.mocked(api.post).mockRejectedValueOnce({
             response: {
                 status: 400,
                 data: new Blob([JSON.stringify({
-                    errors: { customer: [message] },
-                    messages: [`customer: ${message}`],
+                    ...(hasFieldError ? { errors: { [field]: [message] } } : {}),
+                    messages: [`${field}: ${message}`],
                 })], { type: 'application/json' }),
             },
         })

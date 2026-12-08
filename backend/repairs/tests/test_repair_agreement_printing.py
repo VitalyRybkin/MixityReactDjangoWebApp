@@ -745,7 +745,9 @@ class TestPostgresRepairAgreementPrinting(TestLoggerMixin, APITransactionTestCas
             )
             return cursor.fetchone()
 
-    def test_logistics_delivery_and_pickup_can_issue_and_reprint_agreements(self) -> None:
+    def test_logistics_delivery_and_pickup_can_issue_and_reprint_agreements(
+        self,
+    ) -> None:
         for logistics_type in RepairRequest.LogisticsType.values:
             with self.subTest(logistics_type=logistics_type):
                 logistics = make_repair()

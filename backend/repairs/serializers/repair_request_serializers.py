@@ -96,6 +96,7 @@ class RepairRequestListSerializer(RepairRequestSerializer):
     class Meta(RepairRequestSerializer.Meta):
         fields = RepairRequestSerializer.Meta.fields + [
             "has_rebillable_items",
+            "description",
             "request_sum",
             "rebillable_sum",
         ]
