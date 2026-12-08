@@ -428,6 +428,47 @@ const openFilters = () => click(
 )
 
 describe('repair request operations in the journal and export', () => {
+    it('corrects a reversed date range before requesting repairs', async () => {
+        localStorage.setItem('repair_requests_filters', JSON.stringify({
+            dateFrom: '2026-11-01',
+            dateTo: '2026-11-19',
+        }))
+        await renderList(1)
+        await openFilters()
+
+        const from = container.querySelector('#repair-date-from')
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(from, '2026-11-20')
+            from.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+        expect(from.value).toBe('2026-11-20')
+        await act(async () => from.dispatchEvent(new FocusEvent('focusout', { bubbles: true })))
+        expect(from.value).toBe('2026-11-19')
+
+        await click(button('Применить'))
+        await eventually(() => expect(api.get).toHaveBeenLastCalledWith(LIST_URL, {
+            params: expect.objectContaining({ date_from: '2026-11-19', date_to: '2026-11-19' }),
+        }))
+    })
+
+    it('displays grouped request and rebillable totals, including zero rebilled', async () => {
+        await renderList(2, {
+            rows: [
+                { ...request(1), request_sum: '20000.00', rebillable_sum: '15046.40' },
+                { ...request(2), rebillable_sum: '0.00' },
+            ],
+        })
+
+        const headers = [...container.querySelectorAll('thead th')].map((cell) => cell.textContent)
+        const rows = [...container.querySelectorAll('tbody tr')]
+        expect(rows.map((row) => row.cells[headers.indexOf('Сумма')].textContent)).toEqual([
+            '20 000.00 руб.', '100.00 руб.',
+        ])
+        expect(rows.map((row) => row.cells[headers.indexOf('Перевыставлено')].textContent)).toEqual([
+            '15 046.40 руб.', '0.00 руб.',
+        ])
+    })
+
     it('labels all four scenarios and limits agreement actions to regular repairs', async () => {
         enablePrinting()
         await renderList(4, { rows: scenarios })

@@ -122,6 +122,7 @@ const Home = () => {
         applyFilters,
         handlePresetClick,
         handleDraftFilterChange,
+        handleDateBlur,
     } = useOrdersFilters(STORAGE_KEY, initialDefaults)
 
     const { data: orders, isPending: loadingOrders, isError: ordersError } = useGetOrders(formattedFilters)
@@ -366,6 +367,7 @@ const Home = () => {
                 onPresetClick={handlePresetClick}
                 selectedPreset={selectedPreset}
                 handleDraftFilterChange={handleDraftFilterChange}
+                onDateBlur={handleDateBlur}
                 customers={customers ?? []}
                 warehouses={warehouses ?? []}
                 statusOptions={ORDER_STATUS_OPTIONS}

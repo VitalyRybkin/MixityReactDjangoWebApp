@@ -11,6 +11,7 @@ const dateFieldProps = {
 export default function DateRangeFields({
     filters,
     onChange,
+    onDateBlur,
     fromField = 'dateFrom',
     toField = 'dateTo',
     fromId = 'date-from',
@@ -33,6 +34,7 @@ export default function DateRangeFields({
                 type="date"
                 value={filters?.[fromField] ?? ''}
                 onChange={(event) => onChange(fromField, event.target.value)}
+                onBlur={onDateBlur ? () => onDateBlur(fromField) : undefined}
                 {...dateFieldProps}
                 sx={{ mt: 2 }}
             />
@@ -44,6 +46,7 @@ export default function DateRangeFields({
                 type="date"
                 value={filters?.[toField] ?? ''}
                 onChange={(event) => onChange(toField, event.target.value)}
+                onBlur={onDateBlur ? () => onDateBlur(toField) : undefined}
                 {...dateFieldProps}
                 sx={{ mt: 2 }}
             />
