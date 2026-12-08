@@ -76,6 +76,7 @@ class TestRepairLogistics(TestCase, TestLoggerMixin):
                     {
                         **self.payload,
                         "logistics_type": logistics_type,
+                        "description": "Move equipment to the site",
                         "specifications": specifications,
                     },
                     format="json",
@@ -125,6 +126,7 @@ class TestRepairLogistics(TestCase, TestLoggerMixin):
             created,
         )
         for item in response.data["results"]:
+            self.assertEqual(item["description"], "Move equipment to the site")
             self.assertEqual(item["request_sum"], "22.00")
             self.assertTrue(item["has_rebillable_items"])
             self.assertEqual(item["rebillable_sum"], "12.00")

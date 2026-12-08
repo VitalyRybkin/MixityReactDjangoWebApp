@@ -12,7 +12,6 @@ import {
     TableContainer,
     TableHead,
     TableRow,
-    Tooltip,
 } from '@mui/material'
 
 import { useQueryClient } from '@tanstack/react-query'
@@ -22,6 +21,7 @@ import AppSelectField from '../../components/AppSelectField.jsx'
 import DateRangeFields from '../../components/DateRangeFields.jsx'
 import FilterSummary from '../../components/FilterSummary.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
+import DescriptionTableRow from '../../components/ui/DescriptionTableRow.jsx'
 import ErrorState from '../../components/ui/ErrorState.jsx'
 import AddAction from '../../components/ui/buttons/AddAction.jsx'
 import ApplyAction from '../../components/ui/buttons/ApplyAction.jsx'
@@ -80,6 +80,10 @@ const headerCellSx = {
 }
 
 const amountCellSx = { whiteSpace: 'nowrap' }
+const statusCellSx = {
+    open: sx.filterSummaryValue,
+    closed: { color: 'success.main' },
+}
 
 export default function RepairRequestListPage() {
     const navigate = useNavigate()
@@ -513,8 +517,10 @@ export default function RepairRequestListPage() {
 
                     <TableBody>
                         {rows.map((request) => (
-                            <TableRow
+                            <DescriptionTableRow
                                 key={request.id}
+                                description={request.description}
+                                objectTooltip={request.construction_object?.address ?? 'Адрес не указан'}
                                 hover={!isExporting}
                                 onClick={() => {
                                     if (exportInProgress.current) return
@@ -528,13 +534,13 @@ export default function RepairRequestListPage() {
 
                                 <TableCell>{request.construction_object?.customer_name ?? '—'}</TableCell>
 
-                                <TableCell>
-                                    <Tooltip title={request.construction_object?.address ?? 'Адрес не указан'}>
-                                        {request.construction_object?.name ?? '—'}
-                                    </Tooltip>
+                                <TableCell data-row-tooltip-object>
+                                    {request.construction_object?.name ?? '—'}
                                 </TableCell>
 
-                                <TableCell>{statusOptions[request.status] ?? request.status}</TableCell>
+                                <TableCell sx={statusCellSx[request.status]}>
+                                    {statusOptions[request.status] ?? request.status}
+                                </TableCell>
 
                                 <TableCell>{getRepairScenarioLabel(request)}</TableCell>
 
@@ -546,7 +552,7 @@ export default function RepairRequestListPage() {
                                     {formatRubles(request.rebillable_sum)}
                                 </TableCell>
 
-                                <TableCell align="right" onClick={(event) => event.stopPropagation()}>
+                                <TableCell data-row-tooltip-excluded align="right" onClick={(event) => event.stopPropagation()}>
                                     <Box
                                         sx={{
                                             display: 'flex',
@@ -574,7 +580,7 @@ export default function RepairRequestListPage() {
                                         )}
                                     </Box>
                                 </TableCell>
-                            </TableRow>
+                            </DescriptionTableRow>
                         ))}
                     </TableBody>
                 </Table>
