@@ -1,12 +1,12 @@
 from django.urls import path
 
-from .provider_options import AdditionalServiceProviderOptionsAPIView
 from .routes import AdditionalServicesRoutes
-from .transport_service_catalog import TransportServiceListCreateAPIView
 from .views import (
+    AdditionalServiceCarrierOptionsAPIView,
     AdditionalServiceDetailAPIView,
     AdditionalServiceExportView,
     AdditionalServiceListCreateAPIView,
+    TransportServiceListCreateAPIView,
 )
 
 app_name = "additional_services"
@@ -18,9 +18,9 @@ urlpatterns = [
         name=AdditionalServicesRoutes.TRANSPORT_SERVICES.name,
     ),
     path(
-        AdditionalServicesRoutes.PROVIDERS.path,
-        AdditionalServiceProviderOptionsAPIView.as_view(),
-        name=AdditionalServicesRoutes.PROVIDERS.name,
+        AdditionalServicesRoutes.CARRIERS.path,
+        AdditionalServiceCarrierOptionsAPIView.as_view(),
+        name=AdditionalServicesRoutes.CARRIERS.name,
     ),
     path(
         AdditionalServicesRoutes.LIST_CREATE.path,

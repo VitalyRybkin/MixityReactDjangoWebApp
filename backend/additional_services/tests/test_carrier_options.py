@@ -12,17 +12,20 @@ from logistic.models import Carrier
 from repairs.models import RepairCompany
 
 
-class TestProviderOptions(TestLoggerMixin, APITestCase):
+class TestCarrierOptions(TestLoggerMixin, APITestCase):
     def setUp(self) -> None:
         self.url = reverse(
-            f"additional_services:{AdditionalServicesRoutes.PROVIDERS.name}"
+            f"additional_services:{AdditionalServicesRoutes.CARRIERS.name}"
         )
         self.user = get_user_model().objects.create_user(
-            username="provider_options_user",
+            username="carrier_options_user",
             password="test_password",
         )
         self.client.force_authenticate(user=self.user)
         self.carrier = Carrier.objects.create(name="Перевозчик Тест")
+        self.inactive_carrier = Carrier.objects.create(
+            name='ООО "ИСС"', is_active=False
+        )
         RepairCompany.objects.create(name="Компания Тест")
 
     def _grant(self, action: str) -> None:
@@ -42,26 +45,29 @@ class TestProviderOptions(TestLoggerMixin, APITestCase):
     def test_add_permission_allows_id_name_only_for_carriers(self) -> None:
         self._logger_header("CARRIER OPTIONS: GET WITH ADD PERMISSION")
         self._grant("add")
-        for query in ({}, {"type": "carrier"}):
-            with self.subTest(query=query):
-                response = self.client.get(self.url, query)
-                self.assertEqual(
-                    response.status_code, status.HTTP_200_OK, response.data
-                )
-                self.assertEqual(
-                    response.data, [{"id": self.carrier.pk, "name": self.carrier.name}]
-                )
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(
+            response.data, [{"id": self.carrier.pk, "name": self.carrier.name}]
+        )
+        self.assertNotIn(
+            self.inactive_carrier.pk,
+            [item["id"] for item in response.data],
+        )
         self.assertFalse(self.user.has_perm("logistic.view_carrier"))
         self.assertFalse(self.user.has_perm("repairs.view_repaircompany"))
         self._logger_success("HTTP 200", "Carrier IDs and names returned")
 
-    def test_view_permission_allows_carriers_and_rejects_other_types(self) -> None:
+    def test_view_permission_allows_only_active_carriers(self) -> None:
         self._logger_header("CARRIER OPTIONS: GET WITH VIEW PERMISSION")
         self._grant("view")
-        self.assertEqual(self.client.get(self.url).status_code, status.HTTP_200_OK)
-        for obsolete in ("repair_company", "something_else"):
-            with self.subTest(provider_type=obsolete):
-                response = self.client.get(self.url, {"type": obsolete})
-                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-                self.assertIn("type", response.data["errors"])
-        self._logger_success("HTTP 400", "Unsupported provider types rejected")
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(
+            response.data, [{"id": self.carrier.pk, "name": self.carrier.name}]
+        )
+        self.assertNotIn(
+            self.inactive_carrier.pk,
+            [item["id"] for item in response.data],
+        )
+        self._logger_success("HTTP 200", "Only active carrier options returned")

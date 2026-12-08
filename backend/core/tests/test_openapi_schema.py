@@ -291,15 +291,14 @@ class OpenApiSchemaTests(TestLoggerMixin, SimpleTestCase):
         self._logger_header("OPENAPI SCHEMA: CARRIER TRANSPORT REQUESTS")
         paths = self.document["paths"]
         self.assertNotIn("/api/additional_services/services/", paths)
-        context, provider_options = self._operation(
-            f"additional_services:{AdditionalServicesRoutes.PROVIDERS.name}"
+        context, carrier_options = self._operation(
+            f"additional_services:{AdditionalServicesRoutes.CARRIERS.name}"
         )
-        provider_filter = self._assert_query_parameters(
-            provider_options, {"type"}, context
-        )["type"]
-        self.assertFalse(provider_filter.get("required", False), context)
-        self.assertEqual(provider_filter["schema"]["enum"], ["carrier"], context)
-        self._response_schema(provider_options, context, code="400")
+        self._assert_query_parameters(carrier_options, set(), context)
+        carrier_item = self._assert_collection_response(
+            carrier_options, context, "CarrierOption"
+        )
+        self.assertEqual(set(carrier_item["properties"]), {"id", "name"}, context)
         self._operation(
             f"additional_services:{AdditionalServicesRoutes.TRANSPORT_SERVICES.name}"
         )

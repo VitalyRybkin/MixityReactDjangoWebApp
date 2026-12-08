@@ -2,10 +2,11 @@
 
 from typing import Any
 
+from django.db import IntegrityError, transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter
-from rest_framework import generics, status
+from rest_framework import generics, serializers, status
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import DjangoModelPermissions, IsAuthenticated
 from rest_framework.request import Request
@@ -22,15 +23,22 @@ from core.openapi.base_views import (
     BaseListCreateAPIView,
     BaseRetrieveUpdateDestroyAPIView,
 )
+from logistic.models import Carrier
 
 from .filters import filter_additional_services
-from .models import AdditionalServiceItem, AdditionalServiceRequest
+from .models import AdditionalServiceItem, AdditionalServiceRequest, TransportService
 from .parsers import REQUEST_PARSERS
-from .permissions import AdditionalServicesExportPermission
+from .permissions import (
+    AdditionalServiceCarrierOptionsPermission,
+    AdditionalServicesExportPermission,
+    TransportServiceCatalogPermission,
+)
 from .serializers import (
     AdditionalServiceExportSerializer,
     AdditionalServiceReadSerializer,
     AdditionalServiceWriteSerializer,
+    CarrierOptionSerializer,
+    TransportServiceCatalogSerializer,
 )
 
 
@@ -210,7 +218,7 @@ def _read_instance(pk: int) -> AdditionalServiceRequest:
 class AdditionalServiceExportView(FilteredAdditionalServicesView, BaseListAPIView):
     """Export all matching additional service requests."""
 
-    resource_name = "additional_service_requests"
+    resource_name = "AdditionalServiceRequests"
     schema_tags = SCHEMA_TAGS
     schema_parameters = COMMON_PARAMETERS
     schema_read_errors = ERRORS_FILTERED_READ
@@ -227,3 +235,52 @@ class AdditionalServiceExportView(FilteredAdditionalServicesView, BaseListAPIVie
     def get_queryset(self) -> QuerySet[AdditionalServiceRequest]:
         """Retain the export's descending ID order."""
         return super().get_queryset().order_by("-id")
+
+
+class AdditionalServiceCarrierOptionsAPIView(BaseListAPIView):
+    """Return a list of carriers that can be used to deliver additional services."""
+
+    queryset = Carrier.objects.order_by("name", "pk").filter(is_active=True)
+
+    serializer_class = CarrierOptionSerializer
+    read_serializer_class = CarrierOptionSerializer
+
+    permission_classes = (
+        IsAuthenticated,
+        AdditionalServiceCarrierOptionsPermission,
+    )
+
+    pagination_class = None
+
+    resource_name = "AdditionalServiceCarrierOptions"
+    schema_tags = SCHEMA_TAGS
+    schema_read_errors = ERRORS_FILTERED_READ
+
+
+class TransportServiceListCreateAPIView(BaseListCreateAPIView):
+    """List active transport services and create catalog entries."""
+
+    queryset = TransportService.objects.filter(is_active=True).order_by("name", "id")
+    serializer_class = TransportServiceCatalogSerializer
+    read_serializer_class = TransportServiceCatalogSerializer
+    write_serializer_class = TransportServiceCatalogSerializer
+    pagination_class = None
+
+    permission_classes = (IsAuthenticated, TransportServiceCatalogPermission)
+
+    resource_name = "TransportService"
+    schema_tags = SCHEMA_TAGS
+    schema_read_errors = ERRORS_FILTERED_READ
+    schema_write_errors = ERRORS_WRITE
+
+    def perform_create(self, serializer: serializers.BaseSerializer) -> None:
+        """Convert a concurrent duplicate-name insert into a validation error."""
+        try:
+            with transaction.atomic():
+                serializer.save()
+        except IntegrityError as exc:
+            raise serializers.ValidationError(
+                {
+                    "name": ["Такая транспортная услуга уже есть в справочнике."],
+                }
+            ) from exc

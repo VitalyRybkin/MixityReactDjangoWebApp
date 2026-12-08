@@ -3,7 +3,7 @@ from core.api.routing import ApiRoute
 
 class AdditionalServicesRoutes:
     LIST_CREATE = ApiRoute("", "additional_services_list_create")
-    PROVIDERS = ApiRoute("providers/", "additional_services_provider_options")
+    CARRIERS = ApiRoute("carriers/", "additional_services_carrier_options")
     TRANSPORT_SERVICES = ApiRoute(
         "transport-services/", "additional_services_transport_services"
     )

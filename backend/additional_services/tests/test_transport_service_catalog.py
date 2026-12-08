@@ -14,8 +14,6 @@ from additional_services.routes import AdditionalServicesRoutes
 from additional_services.serializers import (
     AdditionalServiceItemWriteSerializer,
     AdditionalServiceWriteSerializer,
-)
-from additional_services.transport_service_catalog import (
     TransportServiceCatalogSerializer,
 )
 from core.tests.utils import TestLoggerMixin
@@ -68,14 +66,11 @@ class TestTransportServiceCatalog(TestLoggerMixin, APITestCase):
         )
 
     def test_create_rejects_cyrillic_duplicate_of_legacy_padded_name(self) -> None:
-        self._logger_header("TRANSPORT CATALOG: LEGACY PADDED DUPLICATE")
         TransportService.objects.create(name="  Подъём  ", is_active=False)
         response = self.client.post(self.url, {"name": "\tПОДЪЁМ  "}, format="json")
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self._logger_success("HTTP 400", "Legacy Cyrillic duplicate rejected")
 
     def test_update_trims_name_and_excludes_current_service(self) -> None:
-        self._logger_header("TRANSPORT CATALOG: UPDATE ENTRY NAME")
         service = TransportService.objects.create(name="Доставка")
         serializer = TransportServiceCatalogSerializer(
             service, data={"name": "\tДОСТАВКА  "}
@@ -91,10 +86,6 @@ class TestTransportServiceCatalog(TestLoggerMixin, APITestCase):
         )
         self.assertFalse(serializer.is_valid())
         self.assertIn("name", serializer.errors)
-        self._logger_success(
-            "Name update validated",
-            "Name trimmed and duplicate on another entry rejected",
-        )
 
     def test_permissions_use_additional_services_not_repairs(self) -> None:
         self._logger_header("TRANSPORT CATALOG: ADDITIONAL SERVICES PERMISSIONS")
@@ -134,10 +125,11 @@ class TestTransportServiceCatalog(TestLoggerMixin, APITestCase):
             "Permissions", "Listing and creation require the expected permissions"
         )
 
-    def test_item_serializer_derives_name_and_rejects_specialist_category(self) -> None:
+    def test_item_serializer_derives_name_and_enforces_matching_category(self) -> None:
         self._logger_header("TRANSPORT CATALOG: ITEM SERIALIZER VALIDATION")
         transport = TransportService.objects.create(name="Доставка")
         payload = {
+            "category": "transport",
             "transport_service": transport.pk,
             "name": "Подмена",
             "quantity": "1.000",
@@ -156,12 +148,12 @@ class TestTransportServiceCatalog(TestLoggerMixin, APITestCase):
         self.assertIn("category", serializer.errors)
 
         payload.pop("transport_service")
-        payload.pop("category")
+        payload["category"] = "transport"
         serializer = AdditionalServiceItemWriteSerializer(data=payload)
         self.assertTrue(serializer.is_valid(), serializer.errors)
         self._logger_success(
             "Item validation",
-            "Catalog name, obsolete category rejection, and free text verified",
+            "Catalog name, matching category, and legacy input verified",
         )
 
     def test_new_request_keeps_historical_transport_name_on_catalog_rename(
@@ -173,7 +165,7 @@ class TestTransportServiceCatalog(TestLoggerMixin, APITestCase):
         contract = RentalContract.objects.create(
             customer=obj.customer,
             contract_date=date(2026, 11, 27),
-            contract_number="AS-TRANSPORT-TEST",
+            contract_number="AS-TRANSPORT-CATALOG-TEST",
             is_active=True,
         )
         carrier = Carrier.objects.create(name="Транспортный исполнитель")
@@ -192,6 +184,7 @@ class TestTransportServiceCatalog(TestLoggerMixin, APITestCase):
                 "description": "",
                 "items": [
                     {
+                        "category": "transport",
                         "name": "Подменённый текст",
                         "transport_service": transport.pk,
                         "quantity": "1.000",
@@ -217,6 +210,7 @@ class TestTransportServiceCatalog(TestLoggerMixin, APITestCase):
                 "description": "Изменено",
                 "items": [
                     {
+                        "category": "transport",
                         "name": "Манипулятор",
                         "transport_service": transport.pk,
                         "quantity": "1.000",

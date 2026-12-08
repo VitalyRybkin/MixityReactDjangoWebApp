@@ -12,6 +12,7 @@ from logistic.models import Carrier
 from order.models import ConstructionObject
 from order.models.rental_contract import RentalContract
 
+from .catalog_validation import catalog_name_exists
 from .models import AdditionalServiceItem, AdditionalServiceRequest, TransportService
 from .quantities import normalize_transport_quantity, validate_transport_quantity
 from .totals import (
@@ -369,3 +370,34 @@ class AdditionalServiceExportSerializer(serializers.ModelSerializer):
             "additional_service_sum",
             "additional_service_rebill_sum",
         )
+
+
+class CarrierOptionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Carrier
+        fields = ("id", "name")
+
+
+class TransportServiceCatalogSerializer(serializers.ModelSerializer):
+    """List and create transport catalog entries."""
+
+    class Meta:
+        model = TransportService
+        fields = ("id", "name", "is_active")
+        read_only_fields = ("id", "is_active")
+
+    def validate_name(self, value: str) -> str:
+        name = value.strip()
+        if not name:
+            raise serializers.ValidationError(
+                "Укажите наименование транспортной услуги."
+            )
+        if catalog_name_exists(
+            TransportService.objects.all(),
+            name,
+            exclude_pk=self.instance.pk if self.instance is not None else None,
+        ):
+            raise serializers.ValidationError(
+                "Такая транспортная услуга уже есть в справочнике."
+            )
+        return name
