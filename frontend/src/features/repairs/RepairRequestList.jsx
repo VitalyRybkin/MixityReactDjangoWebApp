@@ -23,6 +23,7 @@ import FilterSummary from '../../components/FilterSummary.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
 import DescriptionTableRow from '../../components/ui/DescriptionTableRow.jsx'
 import ErrorState from '../../components/ui/ErrorState.jsx'
+import RowTooltipsSwitch from '../../components/ui/RowTooltipsSwitch.jsx'
 import AddAction from '../../components/ui/buttons/AddAction.jsx'
 import ApplyAction from '../../components/ui/buttons/ApplyAction.jsx'
 import DeleteAction from '../../components/ui/buttons/DeleteAction.jsx'
@@ -33,6 +34,7 @@ import ResetAction from '../../components/ui/buttons/ResetAction.jsx'
 import AppSnackbar from '../../components/ui/feedback/AppSnackbar.jsx'
 import ConfirmDialog from '../../components/ui/feedback/ConfirmDialog.jsx'
 import { useFilters } from '../../hooks/useFilters.js'
+import { useRowTooltipsPreference } from '../../hooks/useRowTooltipsPreference.js'
 import { useAuth } from '../../pages/auth/context/useAuth.js'
 import { PERMISSIONS } from '../../pages/auth/permissions.js'
 import { formatFilteringDate } from '../../utils/excelExport.js'
@@ -97,6 +99,7 @@ export default function RepairRequestListPage() {
     const entity = location.state?.entity
     const [page, setPage] = useState(1)
     const [filtersOpen, setFiltersOpen] = useState(false)
+    const [tooltipsEnabled, setTooltipsEnabled] = useRowTooltipsPreference('repairs')
     const [deleteTarget, setDeleteTarget] = useState(null)
     const [agreementRequest, setAgreementRequest] = useState(null)
     const [loadingAgreementId, setLoadingAgreementId] = useState(null)
@@ -318,6 +321,7 @@ export default function RepairRequestListPage() {
                 title="Ремонт"
                 actions={
                     <>
+                        <RowTooltipsSwitch checked={tooltipsEnabled} onChange={setTooltipsEnabled} />
                         {canExport && (
                             <DownloadAction
                                 title="Экспорт в Excel"
@@ -521,6 +525,7 @@ export default function RepairRequestListPage() {
                                 key={request.id}
                                 description={request.description}
                                 objectTooltip={request.construction_object?.address ?? 'Адрес не указан'}
+                                tooltipsEnabled={tooltipsEnabled}
                                 hover={!isExporting}
                                 onClick={() => {
                                     if (exportInProgress.current) return

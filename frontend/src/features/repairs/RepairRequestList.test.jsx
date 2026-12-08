@@ -473,23 +473,25 @@ describe('repair request operations in the journal and export', () => {
         ])
         const [describedRow, blankRow] = rows
         const tooltips = () => [...document.querySelectorAll('[role="tooltip"]')].map((tooltip) => tooltip.textContent)
-        const hover = async (element) => {
+        const hover = async (element, delay = 0) => {
             await act(async () => {
                 element.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
             })
             // Let the hover update commit before advancing the tooltip transition.
-            await act(async () => vi.advanceTimersByTimeAsync(100))
+            if (delay) await act(async () => vi.advanceTimersByTimeAsync(delay))
         }
 
         vi.useFakeTimers()
         try {
-            await hover(blankRow)
+            await hover(blankRow, 250)
             expect(tooltips()).toEqual([])
 
-            await hover(describedRow)
+            await hover(describedRow, 249)
+            expect(tooltips()).toEqual([])
+            await act(async () => vi.advanceTimersByTimeAsync(1))
             expect(tooltips()).toEqual(['Замена шланга'])
 
-            await hover(target(describedRow))
+            await hover(target(describedRow), tooltipText === 'Удалить' ? 100 : 0)
             expect(tooltips()).toEqual([tooltipText])
 
             if (tooltipText === 'Address') {
@@ -499,6 +501,55 @@ describe('repair request operations in the journal and export', () => {
         } finally {
             vi.useRealTimers()
         }
+    })
+
+    it('opens the object tooltip immediately on a row without a description', async () => {
+        await renderList(1)
+        const row = container.querySelector('tbody tr')
+        const object = [...row.cells].find((cell) => cell.textContent === 'Object 1')
+
+        vi.useFakeTimers()
+        try {
+            await act(async () => object.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
+            expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Address')
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('can hide and restore row and object tooltips and remembers the switch after reopening', async () => {
+        const additionalServicesPreference = 'row_tooltips_enabled:additional_services'
+        localStorage.setItem(additionalServicesPreference, 'true')
+        const rows = [{ ...request(1), description: 'Замена шланга' }]
+        await renderList(1, { rows })
+        const toggle = () => container.querySelector('input[role="switch"]')
+        const hover = (selector) => act(async () => {
+            container.querySelector(selector).dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+        })
+        const tooltip = () => document.querySelector('[role="tooltip"]')
+
+        expect(toggle().checked).toBe(true)
+        expect(toggle().closest('label').nextElementSibling.contains(button('Экспорт в Excel'))).toBe(true)
+        await hover('[data-row-tooltip-object]')
+        expect(tooltip()?.textContent).toBe('Address')
+
+        await click(toggle())
+        expect(toggle().checked).toBe(false)
+        expect(localStorage.getItem(additionalServicesPreference)).toBe('true')
+        await hover('[data-row-tooltip-object]')
+        await hover('tbody td')
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 250)))
+        expect(tooltip()).toBeNull()
+
+        await act(async () => root.render(null))
+        await renderList(1, { rows })
+        expect(toggle().checked).toBe(false)
+
+        await click(toggle())
+        expect(toggle().checked).toBe(true)
+        expect(tooltip()).toBeNull()
+        await hover('[data-row-tooltip-object]')
+        expect(tooltip()?.textContent).toBe('Address')
     })
 
     it('labels all four scenarios and shows printing for rebillable logistics', async () => {
