@@ -169,11 +169,11 @@ class TestRepairAgreementMetadata(TestCase, TestLoggerMixin):
         self.assertEqual(self.repair.description, "PUT description")
         self._logger_success("agreement metadata", "PATCH and PUT preserve metadata")
 
-    def test_patch_and_put_cannot_convert_a_repair_with_an_agreement(self) -> None:
-        self._logger_header("REPAIR AGREEMENT: CONVERSION TO LOGISTICS")
+    def test_patch_and_put_can_change_operation_after_agreement(self) -> None:
+        self._logger_header("REPAIR AGREEMENT: CHANGE OPERATION AFTER ISSUE")
         expected = self.store_agreement_fixture()
-        for logistics_type in RepairRequest.LogisticsType.values:
-            for method in (self.api.patch, self.api.put):
+        for method in (self.api.patch, self.api.put):
+            for logistics_type in ("delivery", "pickup", None):
                 with self.subTest(
                     logistics_type=logistics_type, method=method.__name__
                 ):
@@ -186,30 +186,67 @@ class TestRepairAgreementMetadata(TestCase, TestLoggerMixin):
                         },
                         format="json",
                     )
-                    self.assertEqual(response.status_code, 400, response.data)
-                    self.assertIn("logistics_type", response.data["errors"])
+                    self.assertEqual(response.status_code, 200, response.data)
                     self.assert_metadata(expected)
-                    self.assertIsNone(self.repair.logistics_type)
+                    self.assertEqual(self.repair.logistics_type, logistics_type)
+                    self.repair.full_clean()
         self._logger_success(
-            "logistics_type", "PATCH and PUT reject conversion of an issued repair"
+            "logistics_type", "PATCH and PUT preserve issued metadata after changing operation"
         )
 
-    def test_database_rejects_each_agreement_metadata_field_for_logistics(self) -> None:
-        self._logger_header("REPAIR AGREEMENT: DATABASE CONSTRAINT FOR LOGISTICS")
+    def test_database_allows_agreement_metadata_for_logistics(self) -> None:
+        self._logger_header("REPAIR AGREEMENT: LOGISTICS METADATA IN DATABASE")
         for logistics_type in RepairRequest.LogisticsType.values:
-            for field, value in (
-                ("agreement_number", 47),
-                ("agreement_date", AGREEMENT_DATE),
-                ("agreement_claimant", self.claimant.pk),
-            ):
-                with self.subTest(logistics_type=logistics_type, field=field):
-                    with self.assertRaises(IntegrityError), transaction.atomic():
-                        RepairRequest.objects.filter(pk=self.repair.pk).update(
-                            logistics_type=logistics_type, **{field: value}
-                        )
-        self._logger_success(
-            "agreement metadata", "Database rejects each metadata field for logistics"
+            with self.subTest(logistics_type=logistics_type):
+                RepairRequest.objects.filter(pk=self.repair.pk).update(
+                    logistics_type=logistics_type,
+                    agreement_number=47,
+                    agreement_date=AGREEMENT_DATE,
+                    agreement_claimant=self.claimant,
+                )
+                self.assert_metadata((47, AGREEMENT_DATE, self.claimant.pk))
+                self.assertEqual(self.repair.logistics_type, logistics_type)
+                self.repair.full_clean()
+        self._logger_success("agreement metadata", "Logistics may keep issued agreement metadata")
+
+    def test_changing_operation_after_print_still_validates_context(self) -> None:
+        self._logger_header("REPAIR AGREEMENT: VALIDATION AFTER PRINT")
+        expected = self.store_agreement_fixture()
+        response = self.api.patch(
+            self.detail_url,
+            {"logistics_type": "delivery", "repair_company": self.company.pk},
+            format="json",
         )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assert_metadata(expected)
+
+        for new_type in ("pickup", None, "delivery"):
+            with self.subTest(new_type=new_type):
+                response = self.api.patch(
+                    self.detail_url,
+                    {
+                        "logistics_type": new_type,
+                        "repair_company": self.company.pk,
+                        "description": "Updated after agreement",
+                    },
+                    format="json",
+                )
+                self.assertEqual(response.status_code, 200, response.data)
+                self.assert_metadata(expected)
+                self.assertEqual(self.repair.logistics_type, new_type)
+                self.repair.full_clean()
+
+        for invalid, field in (
+            ({"location": "workshop"}, "logistics_type"),
+            ({"rental_contract": None}, "rental_contract"),
+        ):
+            with self.subTest(invalid=invalid):
+                response = self.api.patch(self.detail_url, invalid, format="json")
+                self.assertEqual(response.status_code, 400, response.data)
+                self.assertIn(field, response.data["errors"])
+                self.assert_metadata(expected)
+                self.assertEqual(self.repair.logistics_type, "delivery")
+        self._logger_success("logistics_type", "Normal context checks survive agreement issue")
 
     def test_stale_ordinary_update_preserves_all_agreement_metadata(self) -> None:
         self._logger_header("REPAIR AGREEMENT: UPDATE FROM A STALE INSTANCE")

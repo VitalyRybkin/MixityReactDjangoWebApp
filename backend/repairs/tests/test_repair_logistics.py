@@ -241,6 +241,26 @@ class TestRepairLogistics(TestCase, TestLoggerMixin):
                     logistics_type, "Database rejected the workshop location"
                 )
 
+    def test_list_defaults_to_request_date_desc_then_id_desc(self) -> None:
+        self._logger_header("REPAIR LOGISTICS: DEFAULT REQUEST ORDERING")
+        # Create the older-dated row LAST to catch accidental ordering by -id.
+        newer = RepairRequest.objects.create(
+            **self.context, request_date=date(2026, 11, 24)
+        )
+        same_date_later_id = RepairRequest.objects.create(
+            **self.context, request_date=date(2026, 11, 24)
+        )
+        older = RepairRequest.objects.create(
+            **self.context, request_date=date(2026, 11, 3)
+        )
+        response = self.api.get(self.list_url)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(
+            [row["id"] for row in response.data["results"]],
+            [same_date_later_id.pk, newer.pk, older.pk],
+        )
+        self._logger_success("Ordering", "Newest request date and highest ID first")
+
     def test_logistics_filter_matches_list_and_export(self) -> None:
         self._logger_header("REPAIR LOGISTICS: LIST AND EXPORT FILTERS")
         site = RepairRequest.objects.create(**self.context)

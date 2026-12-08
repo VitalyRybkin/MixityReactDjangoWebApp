@@ -105,11 +105,6 @@ def _agreement_lines(repair: RepairRequest) -> list[AgreementLine]:
 def _agreement_data(
     repair: RepairRequest, agreement_date: date, claimant_id: int
 ) -> AgreementData:
-    if repair.logistics_type is not None:
-        raise ValidationError(
-            {"logistics_type": "Для доставки и вывоза соглашение не формируется."}
-        )
-
     construction = repair.construction_object
     contract = repair.rental_contract
     construction_customer_id = construction.customer_id if construction else None
@@ -119,6 +114,9 @@ def _agreement_data(
         location=repair.location,
         logistics_type=repair.logistics_type,
         is_after_return=repair.is_after_return,
+        has_active_repair_company=bool(
+            repair.repair_company and repair.repair_company.is_active
+        ),
         construction_object_id=repair.construction_object_id,
         rental_contract_id=repair.rental_contract_id,
         construction_customer_id=construction_customer_id,

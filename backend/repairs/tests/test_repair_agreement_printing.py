@@ -305,8 +305,8 @@ class TestRepairAgreementAPI(TestLoggerMixin, APITestCase):
             "Rebillable items", "A repair without rebillable items cannot be printed"
         )
 
-    def test_rejects_logistics_before_reserving_an_agreement_number(self) -> None:
-        self.repair.repair_company = RepairCompany.objects.create(name="Repair company")
+    def test_invalid_logistics_context_does_not_reserve_agreement_number(self) -> None:
+        # A delivery or pickup must still have a valid repair company.
         with (
             patch(
                 "repairs.services.repair_agreement.reserve_agreement_number"
@@ -316,7 +316,7 @@ class TestRepairAgreementAPI(TestLoggerMixin, APITestCase):
             for logistics_type in RepairRequest.LogisticsType.values:
                 with self.subTest(logistics_type=logistics_type):
                     self.repair.logistics_type = logistics_type
-                    self.repair.save(update_fields=["logistics_type", "repair_company"])
+                    self.repair.save(update_fields=["logistics_type"])
                     response = self.client.post(
                         self.url,
                         self.payload,
@@ -325,7 +325,7 @@ class TestRepairAgreementAPI(TestLoggerMixin, APITestCase):
                     )
                     self.assertEqual(response.status_code, 400, response.data)
                     self.assertEqual(response["Content-Type"], "application/json")
-                    self.assertIn("logistics_type", response.data["errors"])
+                    self.assertIn("repair_company", response.data["errors"])
                     self.assert_metadata_is_empty()
             reserve.assert_not_called()
             render.assert_not_called()
@@ -745,18 +745,36 @@ class TestPostgresRepairAgreementPrinting(TestLoggerMixin, APITransactionTestCas
             )
             return cursor.fetchone()
 
-    def test_logistics_rejections_do_not_advance_the_agreement_sequence(self) -> None:
-        before = self.sequence_state()
-        self.repair.repair_company = RepairCompany.objects.create(name="Repair company")
+    def test_logistics_delivery_and_pickup_can_issue_and_reprint_agreements(self) -> None:
         for logistics_type in RepairRequest.LogisticsType.values:
             with self.subTest(logistics_type=logistics_type):
-                self.repair.logistics_type = logistics_type
-                self.repair.save(update_fields=["logistics_type", "repair_company"])
-                response = self.client.post(
-                    agreement_url(self.repair), self.payload, format="json"
+                logistics = make_repair()
+                logistics.logistics_type = logistics_type
+                logistics.repair_company = RepairCompany.objects.create(
+                    name=f"Repair company {logistics_type}"
                 )
-                self.assertEqual(response.status_code, 400, response.data)
-                self.assertEqual(self.sequence_state(), before)
+                logistics.save(update_fields=["logistics_type", "repair_company"])
+                logistics.full_clean()
+
+                number = self.print_agreement(logistics)
+                sequence_after_issue = self.sequence_state()
+                self.assertEqual(self.print_agreement(logistics), number)
+                self.assertEqual(self.sequence_state(), sequence_after_issue)
+                logistics.full_clean()
+
+                next_type = "pickup" if logistics_type == "delivery" else "delivery"
+                logistics.logistics_type = next_type
+                logistics.description = "Updated after agreement"
+                logistics.full_clean()
+                logistics.save(update_fields=["logistics_type", "description"])
+                self.assertEqual(self.print_agreement(logistics), number)
+                self.assertEqual(self.sequence_state(), sequence_after_issue)
+
+                logistics.logistics_type = None
+                logistics.full_clean()
+                logistics.save(update_fields=["logistics_type"])
+                self.assertEqual(self.print_agreement(logistics), number)
+                self.assertEqual(self.sequence_state(), sequence_after_issue)
 
     def print_agreement(self, repair: RepairRequest, *expected_text: str) -> int:
         """Print a repair agreement and check the response and saved number."""
