@@ -104,4 +104,23 @@ describe('Excel export utilities', () => {
         expect(sheet.getColumn(6).width).toBe(35)
         expect(sheet.views[0]).toMatchObject({ state: 'frozen', ySplit: 1 })
     })
+
+    it('keeps the backend row order and exports repair and logistics scenarios separately from the location', async () => {
+        await exportRequestsToExcel([
+            { id: 8, request_date: '2026-11-04', location: 'site', logistics_type: 'pickup' },
+            { id: 5, request_date: '2026-11-03', location: 'workshop', logistics_type: null },
+            { id: 9, request_date: '2026-11-02', location: 'site', logistics_type: 'delivery' },
+            { id: 3, request_date: '2026-11-01', location: 'site', logistics_type: null },
+        ])
+
+        const [blob] = saveAs.mock.calls[0]
+        const sheet = (await readWorkbook(blob)).getWorksheet('Заявки на ремонт')
+        expect(sheet.getColumn('A').values.slice(2)).toEqual([8, 5, 9, 3])
+        expect(sheet.getColumn('K').values.slice(1)).toEqual([
+            'Место ремонта', 'На объекте', 'В мастерской', 'На объекте', 'На объекте',
+        ])
+        expect(sheet.getColumn('L').values.slice(1)).toEqual([
+            'Вид заявки', 'Вывоз', 'Ремонт в мастерской', 'Доставка', 'Ремонт на объекте',
+        ])
+    })
 })

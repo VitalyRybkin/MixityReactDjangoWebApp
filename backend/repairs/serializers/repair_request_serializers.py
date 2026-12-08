@@ -53,6 +53,9 @@ class RepairRequestSerializer(serializers.ModelSerializer):
     """
 
     construction_object = RepairConstructionObjectSerializer(read_only=True)
+    logistics_type = serializers.ChoiceField(
+        choices=RepairRequest.LogisticsType.choices, read_only=True, allow_null=True
+    )
     rental_contract_number = serializers.CharField(
         source="rental_contract.contract_number",
         read_only=True,
@@ -71,6 +74,7 @@ class RepairRequestSerializer(serializers.ModelSerializer):
             "repair_company",
             "created_by",
             "location",
+            "logistics_type",
             "status",
             "construction_object",
             "rental_contract",
@@ -132,6 +136,12 @@ class RepairRequestWriteSerializer(serializers.ModelSerializer):
             "does_not_exist": "Выбранная компания не существует.",
         },
     )
+    logistics_type = serializers.ChoiceField(
+        choices=RepairRequest.LogisticsType.choices,
+        required=False,
+        allow_null=True,
+        help_text="Доставка, вывоз или null для ремонта.",
+    )
     construction_object = serializers.PrimaryKeyRelatedField(
         queryset=ConstructionObject.objects.active(),
         required=False,
@@ -165,6 +175,7 @@ class RepairRequestWriteSerializer(serializers.ModelSerializer):
             "closing_date",
             "created_by",
             "location",
+            "logistics_type",
             "status",
             "repair_company",
             "construction_object",
@@ -183,7 +194,7 @@ class RepairRequestWriteSerializer(serializers.ModelSerializer):
         ]
 
     def validate(self, attrs: dict) -> dict:
-        """Validate all three repair contexts, including partial updates."""
+        """Validate the effective request context, including partial updates."""
         attrs = super().validate(attrs)
         instance = self.instance
         construction_object = attrs.get(
@@ -198,6 +209,16 @@ class RepairRequestWriteSerializer(serializers.ModelSerializer):
             "location",
             instance.location if instance is not None else RepairRequest.Location.SITE,
         )
+        logistics_type = attrs.get(
+            "logistics_type",
+            instance.logistics_type if instance is not None else None,
+        )
+        repair_company = None
+        if logistics_type is not None:
+            repair_company = attrs.get(
+                "repair_company",
+                instance.repair_company if instance is not None else None,
+            )
         is_after_return = attrs.get(
             "is_after_return",
             instance.is_after_return if instance is not None else False,
@@ -210,7 +231,12 @@ class RepairRequestWriteSerializer(serializers.ModelSerializer):
         errors = repair_context_errors(
             existing=instance,
             location=location,
+            logistics_type=logistics_type,
             is_after_return=is_after_return,
+            has_active_repair_company=bool(repair_company and repair_company.is_active),
+            has_agreement_metadata=(
+                instance is not None and instance.has_agreement_metadata
+            ),
             construction_object_id=construction_object_id,
             rental_contract_id=rental_contract_id,
             construction_customer_id=(
@@ -225,6 +251,7 @@ class RepairRequestWriteSerializer(serializers.ModelSerializer):
 
         if is_maintenance(
             location=location,
+            logistics_type=logistics_type,
             is_after_return=is_after_return,
             construction_object_id=construction_object_id,
             rental_contract_id=rental_contract_id,
@@ -301,6 +328,9 @@ class RepairRequestWriteSerializer(serializers.ModelSerializer):
 
 
 class RepairRequestExportReadSerializer(serializers.ModelSerializer):
+    logistics_type = serializers.ChoiceField(
+        choices=RepairRequest.LogisticsType.choices, read_only=True, allow_null=True
+    )
     customer = serializers.CharField(
         source="construction_object.customer.name",
         read_only=True,
@@ -350,6 +380,7 @@ class RepairRequestExportReadSerializer(serializers.ModelSerializer):
             "closing_date",
             "status",
             "location",
+            "logistics_type",
             "customer",
             "construction_object",
             "construction_object_address",

@@ -50,6 +50,7 @@ export const changeRepairContext = (previous, field, value) => {
             ? {
                 ...previous,
                 location: 'workshop',
+                logistics_type: null,
                 is_after_return: false,
                 customerId: '',
                 construction_object: '',
@@ -58,11 +59,15 @@ export const changeRepairContext = (previous, field, value) => {
             : {
                 ...previous,
                 location: 'site',
+                logistics_type: null,
                 is_after_return: false,
                 customerId: '',
                 construction_object: '',
                 rental_contract: null,
             }
+    }
+    if (field === 'logistics_type' && previous.location === 'site') {
+        return { ...previous, logistics_type: value || null, is_after_return: false }
     }
     if (field === 'is_after_return' && previous.location === 'workshop') {
         if (Boolean(value) === Boolean(previous.is_after_return)) return previous
@@ -89,6 +94,7 @@ export const toRepairRequestPayload = (form, specifications, originalRequest = n
         closing_date: form.closing_date || null,
         status: form.status,
         location: form.location,
+        logistics_type: form.location === 'site' ? form.logistics_type || null : null,
         repair_company: getRepairRelationId(form.repair_company),
         construction_object: getRepairRelationId(form.construction_object),
         rental_contract: getRepairRelationId(selectedContractId),
@@ -96,8 +102,8 @@ export const toRepairRequestPayload = (form, specifications, originalRequest = n
         description: form.description,
         inspection_description: form.inspection_description,
         closing_description: form.closing_description,
-        specifications,
     }
+    if (specifications !== undefined) payload.specifications = specifications
 
     if (originalRequest) {
         // PATCH must not revalidate unchanged historical relations against active-only choices.

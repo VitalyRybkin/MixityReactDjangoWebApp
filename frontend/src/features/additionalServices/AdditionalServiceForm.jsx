@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 
 import {
@@ -35,11 +35,10 @@ import {
     DIRECTION_OPTIONS,
     emptyForm,
     emptyItem,
-    PROVIDER_OPTIONS,
     STATUS_OPTIONS,
     localISODate,
 } from './utils/additionalServices.constants.js'
-import { formatCents, previewTotals, toForm, toPayload, validateForm } from './utils/additionalServices.logic.js'
+import { formatCents, formTotals, toForm, toPayload, validateForm } from './utils/additionalServices.logic.js'
 import {
     useAdditionalService,
     useAdditionalServiceProviders,
@@ -51,9 +50,9 @@ const LIST_PATH = '/additional-services'
 
 const mapIdsToStrings = (values) => values.map((item) => ({ ...item, id: String(item.id) }))
 
-const includeArchived = (choices, selected, label) => {
+const includeArchived = (choices, selected, label, savedName) => {
     if (!selected || choices.some((item) => String(item.id) === String(selected))) return choices
-    return [{ id: String(selected), name: `${label} №${selected} (архивный)` }, ...choices]
+    return [{ id: String(selected), name: savedName || `${label} №${selected} (архивный)` }, ...choices]
 }
 
 // Match the repair form's three-column layout while remaining usable on narrow screens.
@@ -67,7 +66,7 @@ const columnsSx = {
     ...sx.formColumns,
     gridTemplateColumns: {
         xs: 'minmax(0, 1fr)',
-        md: 'minmax(280px, 440px) minmax(280px, 440px) minmax(280px, 1fr)',
+        md: 'minmax(0, 440px) minmax(0, 440px) minmax(0, 1fr)',
     },
 }
 
@@ -76,7 +75,7 @@ const columnsSx = {
 // makes the individual select controls drift relative to the date field.
 const alignedFieldsSx = {
     display: 'grid',
-    gridTemplateRows: 'repeat(5, 40px)',
+    gridTemplateRows: 'repeat(4, 40px)',
     gap: 2,
     alignContent: 'start',
     minWidth: 0,
@@ -146,6 +145,10 @@ function AlignedSelectField({
 
 export default function AdditionalServiceForm() {
     const { id } = useParams()
+    return <AdditionalServiceFormContent key={id ?? 'create'} id={id} />
+}
+
+function AdditionalServiceFormContent({ id }) {
     const isEdit = Boolean(id)
     const navigate = useNavigate()
     const { hasPermission } = useAuth()
@@ -158,27 +161,27 @@ export default function AdditionalServiceForm() {
     const create = useCreateAdditionalService()
     const update = useUpdateAdditionalService()
 
-    const loadedId = useRef(null)
-    const [form, setForm] = useState(emptyForm)
-    const initialNewForm = useRef(JSON.stringify(form))
-    const [initialState, setInitialState] = useState(null)
+    const [initialNewForm] = useState(emptyForm)
+    const [form, setForm] = useState(initialNewForm)
+    const [baseline, setBaseline] = useState(null)
     const [error, setError] = useState('')
     const [busy, setBusy] = useState(false)
 
     const saved = detail.data
-
-    useEffect(() => {
-        if (!isEdit || !saved || loadedId.current === id) return
+    const snapshot = JSON.stringify(form)
+    const isDirty = isEdit
+        ? Boolean(baseline && snapshot !== baseline.snapshot)
+        : snapshot !== JSON.stringify(initialNewForm)
+    if (isEdit && saved && saved !== baseline?.request && !isDirty) {
         const value = toForm(saved)
         setForm(value)
-        setInitialState(JSON.stringify(value))
-        loadedId.current = id
-    }, [saved, id, isEdit])
+        setBaseline({ request: saved, snapshot: JSON.stringify(value) })
+    }
 
     const { data: customers = [] } = useGetCustomers()
     const objectsQuery = useGetCustomerObjects(form.customerId)
     const contractsQuery = useGetCustomerContracts(form.customerId)
-    const providersQuery = useAdditionalServiceProviders(form.providerType)
+    const providersQuery = useAdditionalServiceProviders()
 
     const customerOptions = includeArchived(mapIdsToStrings(customers), form.customerId, 'Контрагент')
     const objectOptions = includeArchived(
@@ -194,18 +197,15 @@ export default function AdditionalServiceForm() {
         form.rental_contract,
         'Договор',
     )
-    const providerOptions = includeArchived(
+    const carrierOptions = includeArchived(
         mapIdsToStrings(providersQuery.data ?? []),
-        form.providerId,
-        'Исполнитель',
+        form.carrier,
+        'Перевозчик',
+        baseline?.request.carrier_name,
     )
 
-    const totals = previewTotals(form.items)
+    const totals = formTotals(form.items, baseline?.request)
     const saving = busy || create.isPending || update.isPending
-    const snapshot = JSON.stringify(form)
-    const isDirty = isEdit
-        ? initialState !== null && snapshot !== initialState
-        : snapshot !== initialNewForm.current
 
     const { confirmOpen, handleConfirm, handleCancel } = useUnsavedGuard(isDirty && !saving)
 
@@ -213,7 +213,6 @@ export default function AdditionalServiceForm() {
         ...previous,
         [name]: value,
         ...(name === 'customerId' ? { construction_object: '', rental_contract: '' } : {}),
-        ...(name === 'providerType' ? { providerId: '' } : {}),
         // A closed request has an editable closing date, prefilled once.
         ...(name === 'status' && value === 'closed'
             ? { closing_date: previous.closing_date || localISODate() }
@@ -226,9 +225,9 @@ export default function AdditionalServiceForm() {
         items: previous.items.map((item) =>
             item.localId === localId ? { ...item, ...changes } : item),
     }))
-    const addRow = (category) => setForm((previous) => ({
+    const addRow = () => setForm((previous) => ({
         ...previous,
-        items: [...previous.items, emptyItem(category)],
+        items: [...previous.items, emptyItem()],
     }))
     const removeRow = (localId) => setForm((previous) => ({
         ...previous,
@@ -239,14 +238,15 @@ export default function AdditionalServiceForm() {
         event.preventDefault()
         if (saving || disabled || !isDirty) return
 
-        const errors = validateForm(form)
+        const original = baseline?.request
+        const errors = validateForm(form, original)
         if (errors.length > 0) {
             setError(errors.join('\n'))
             return
         }
 
         setError('')
-        const payload = toPayload(form, isEdit ? saved : null)
+        const payload = toPayload(form, original)
         setBusy(true)
 
         try {
@@ -254,14 +254,13 @@ export default function AdditionalServiceForm() {
             else await create.mutateAsync(payload)
             navigate(LIST_PATH, { replace: true })
         } catch (requestError) {
-            setError(firstError(requestError) || 'Не удалось сохранить заявку.')
+            const messages = requestError?.response?.data?.messages
+            const validationError = Array.isArray(messages) ? messages.join('\n') : ''
+            setError(validationError || firstError(requestError) || 'Не удалось сохранить заявку.')
         } finally {
             setBusy(false)
         }
     }
-
-    const hasIncompatibleSpecialistItems = form.providerType === 'carrier'
-        && form.items.some((item) => item.category === 'specialist')
 
     return (
         <Box sx={listSx.page}>
@@ -320,7 +319,7 @@ export default function AdditionalServiceForm() {
                     <>
                         {providersQuery.isError && (
                             <Alert severity="warning" sx={{ mb: 2 }}>
-                                Не удалось загрузить исполнителей. Проверьте API дополнительных услуг.
+                                Не удалось загрузить перевозчиков.
                             </Alert>
                         )}
 
@@ -432,24 +431,12 @@ export default function AdditionalServiceForm() {
 
                                     <Box sx={alignedFieldRowSx}>
                                         <AlignedSelectField
-                                            id="as-provider-type"
-                                            label="Тип исполнителя"
-                                            value={form.providerType}
-                                            options={PROVIDER_OPTIONS}
-                                            onChange={(value) => set('providerType', value)}
-                                            disabled={disabled}
-                                            includeAll={false}
-                                        />
-                                    </Box>
-
-                                    <Box sx={alignedFieldRowSx}>
-                                        <AlignedSelectField
-                                            id="as-provider-form"
-                                            label="Исполнитель"
+                                            id="as-carrier-form"
+                                            label="Перевозчик"
                                             required
-                                            value={form.providerId}
-                                            options={providerOptions}
-                                            onChange={(value) => set('providerId', value)}
+                                            value={form.carrier}
+                                            options={carrierOptions}
+                                            onChange={(value) => set('carrier', value)}
                                             disabled={disabled || providersQuery.isLoading}
                                             includeAll={false}
                                         />
@@ -488,21 +475,13 @@ export default function AdditionalServiceForm() {
 
                         <AdditionalServiceItems
                             items={form.items}
-                            providerType={form.providerType}
                             onChange={changeRow}
                             onAdd={addRow}
                             onRemove={removeRow}
                             disabled={disabled || saving}
                         />
 
-                        {hasIncompatibleSpecialistItems && (
-                            <Alert severity="warning" sx={{ my: 2 }}>
-                                При выборе перевозчика позиции специалиста необходимо удалить вручную.
-                                Они не удаляются автоматически.
-                            </Alert>
-                        )}
-
-                        <Box sx={{ mt: 3, py: 2, display: 'flex', flexDirection: 'column', gap: 1 }}>
+                        <Box sx={{ mt: 3, py: 2, display: 'flex', flexDirection: 'column', gap: 1, overflowWrap: 'anywhere' }}>
                             <Typography variant="h6" fontWeight={600}>
                                 ИТОГО ПО ЗАЯВКЕ — РАСХОДЫ: {formatCents(totals.cost)}
                             </Typography>

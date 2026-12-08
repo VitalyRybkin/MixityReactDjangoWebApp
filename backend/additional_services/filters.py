@@ -1,19 +1,21 @@
-"""Composable REST filters: direction, provider, exact type and item composition."""
+"""Composable REST filters for carrier transport requests."""
 
 from datetime import date
 
-from django.db.models import Exists, OuterRef, Q, QuerySet
+from django.db.models import Exists, OuterRef, QuerySet
 from django.http import QueryDict
 from rest_framework.exceptions import ValidationError
 
 from .models import AdditionalServiceItem, AdditionalServiceRequest
 
 DIRECTIONS = set(AdditionalServiceRequest.Direction.values)
-PROVIDERS = {"carrier", "repair_company"}
-COMPOSITIONS = {"transport_only", "specialist_only", "both"}
-SERVICE_TYPES = {
-    f"{direction}_{provider}" for direction in DIRECTIONS for provider in PROVIDERS
-}
+REMOVED_FILTERS = (
+    "repair_company_id",
+    "provider_type",
+    "service_type",
+    "composition",
+    "item_category",
+)
 
 
 def _values(params: QueryDict, name: str, allowed: set[str]) -> list[str]:
@@ -33,63 +35,16 @@ def filter_additional_services(
     queryset: QuerySet[AdditionalServiceRequest], params: QueryDict
 ) -> QuerySet[AdditionalServiceRequest]:
     """Apply validated request and specification filters to the queryset."""
-    transport = AdditionalServiceItem.objects.filter(
-        request_id=OuterRef("pk"), category="transport"
-    )
-    specialist = AdditionalServiceItem.objects.filter(
-        request_id=OuterRef("pk"), category="specialist"
-    )
-    queryset = queryset.annotate(
-        has_transport=Exists(transport), has_specialist=Exists(specialist)
-    )
+    obsolete = {
+        name: "Этот фильтр недоступен для транспортных услуг."
+        for name in REMOVED_FILTERS
+        if any(value.strip() for value in params.getlist(name))
+    }
+    if obsolete:
+        raise ValidationError(obsolete)
 
-    directions = _values(params, "direction", DIRECTIONS)
-    providers = _values(params, "provider_type", PROVIDERS)
-    service_types = _values(params, "service_type", SERVICE_TYPES)
-    compositions = _values(params, "composition", COMPOSITIONS)
-
-    if directions:
+    if directions := _values(params, "direction", DIRECTIONS):
         queryset = queryset.filter(direction__in=directions)
-    if providers:
-        provider_query = Q()
-        if "carrier" in providers:
-            provider_query |= Q(carrier__isnull=False)
-        if "repair_company" in providers:
-            provider_query |= Q(repair_company__isnull=False)
-        queryset = queryset.filter(provider_query)
-    if service_types:
-        type_query = Q()
-        for service_type in service_types:
-            for provider in PROVIDERS:
-                suffix = f"_{provider}"
-                if service_type.endswith(suffix):
-                    direction = service_type[: -len(suffix)]
-                    type_query |= Q(
-                        **{
-                            "direction": direction,
-                            f'{"carrier" if provider == "carrier" else "repair_company"}__isnull': False,
-                        }
-                    )
-                    break
-        queryset = queryset.filter(type_query)
-    if compositions:
-        comp_query = Q()
-        if "transport_only" in compositions:
-            comp_query |= Q(has_transport=True, has_specialist=False)
-        if "specialist_only" in compositions:
-            comp_query |= Q(has_transport=False, has_specialist=True)
-        if "both" in compositions:
-            comp_query |= Q(has_transport=True, has_specialist=True)
-        queryset = queryset.filter(comp_query)
-
-    if category := params.get("item_category"):
-        if category not in {"transport", "specialist"}:
-            raise ValidationError(
-                {"item_category": "Неизвестная категория спецификации."}
-            )
-        queryset = queryset.filter(
-            **{"has_transport" if category == "transport" else "has_specialist": True}
-        )
     if value := params.get("item_name"):
         if value.strip():
             matching = AdditionalServiceItem.objects.filter(
@@ -111,10 +66,6 @@ def filter_additional_services(
         )
     if value := params.get("carrier_id"):
         queryset = queryset.filter(carrier_id=_positive_id(value, "carrier_id"))
-    if value := params.get("repair_company_id"):
-        queryset = queryset.filter(
-            repair_company_id=_positive_id(value, "repair_company_id")
-        )
     if value := params.get("status"):
         if value not in AdditionalServiceRequest.Status.values:
             raise ValidationError({"status": "Неизвестный статус."})

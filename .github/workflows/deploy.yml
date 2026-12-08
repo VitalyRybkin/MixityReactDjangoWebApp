@@ -263,7 +263,13 @@ jobs:
               fi
 
               echo "Backend is ready."
-
+              
+              echo "Checking applied Django migrations..."
+              docker compose exec -T backend \
+                python manage.py migrate --check
+              
+              echo "All Django migrations are applied."
+              
               echo "Checking public application..."
               
               public_ready=false

@@ -9,7 +9,6 @@ if TYPE_CHECKING:
 
 CENT = Decimal("0.01")
 ZERO = Decimal("0.00")
-CATEGORIES = ("transport", "specialist")
 
 
 class MoneyTotals(TypedDict):
@@ -65,43 +64,31 @@ def money(value: Decimal) -> Decimal:
 
 
 def calculate_totals(items: Iterable["AdditionalServiceItem"]) -> FinancialTotals:
-    """Sum row-rounded costs and rebillable charges, including category subtotals."""
+    """Sum row-rounded costs and rebillable charges, including the transport subtotal."""
     # Allow for 19 digits per line and up to 19 digits in the row count.
     with localcontext(prec=38):
-        rows: dict[str, CategoryTotals] = {
-            category: {"cost": ZERO, "charge": ZERO, "margin": ZERO, "count": 0}
-            for category in CATEGORIES
-        }
+        cost = charge = ZERO
+        count = 0
         for item in items:
-            cost = money(item.quantity * item.cost_per_unit)
-            charge = item.rebill_amount if item.is_rebillable else ZERO
-            row = rows[item.category]
-            row["cost"] += cost
-            row["charge"] += charge
-            row["count"] += 1
+            cost += money(item.quantity * item.cost_per_unit)
+            if item.is_rebillable:
+                charge += item.rebill_amount
+            count += 1
 
-        cost = rows["transport"]["cost"] + rows["specialist"]["cost"]
-        charge = rows["transport"]["charge"] + rows["specialist"]["charge"]
-        for row in rows.values():
-            row["margin"] = row["charge"] - row["cost"]
+        margin = charge - cost
         return {
             "cost": cost,
             "charge": charge,
-            "margin": charge - cost,
-            "by_category": rows,
+            "margin": margin,
+            "by_category": {
+                "transport": {
+                    "cost": cost,
+                    "charge": charge,
+                    "margin": margin,
+                    "count": count,
+                },
+            },
         }
-
-
-def composition(items: Iterable["AdditionalServiceItem"]) -> str:
-    """Classify the request by which specification categories are present."""
-    kinds = {item.category for item in items}
-    if kinds == {"transport", "specialist"}:
-        return "both"
-    if kinds == {"transport"}:
-        return "transport_only"
-    if kinds == {"specialist"}:
-        return "specialist_only"
-    return "none"
 
 
 def formatted_totals(

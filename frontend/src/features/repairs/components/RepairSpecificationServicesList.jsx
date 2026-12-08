@@ -6,6 +6,7 @@ import PriceField from '../../../components/ui/PriceField.jsx'
 import AddAction from '../../../components/ui/buttons/AddAction.jsx'
 import DeleteAction from '../../../components/ui/buttons/DeleteAction.jsx'
 import ReferenceItemCreateDialog from '../../../components/ui/dialogs/ReferenceItemCreateDialog.jsx'
+import { withCurrentRepairOption } from '../utils/repair.form.mappers.js'
 import { useCreateRepairService } from '../utils/repair.services.queries.js'
 
 import { repairSpecificationListSx as sx } from './RepairSpecificationList.styles.js'
@@ -33,7 +34,8 @@ export default function RepairSpecificationServicesList({
             )}
 
             {rows.map((row) => {
-                const selectedService = servicesList.find((service) => service.id === row.serviceId) || null
+                const options = withCurrentRepairOption(servicesList, row.serviceId, row.service, 'Услуга')
+                const selectedService = options.find((service) => service.id === row.serviceId) || null
 
                 const rowErrors = serviceErrors[row.id] || {}
 
@@ -43,7 +45,7 @@ export default function RepairSpecificationServicesList({
                             <Autocomplete
                                 fullWidth
                                 size="small"
-                                options={servicesList}
+                                options={options}
                                 value={selectedService}
                                 getOptionLabel={(option) => option?.name || ''}
                                 isOptionEqualToValue={(option, value) => option.id === value.id}
@@ -72,7 +74,6 @@ export default function RepairSpecificationServicesList({
                             <TextField
                                 size="small"
                                 label="Кол-во"
-                                type="number"
                                 required
                                 value={row.quantity}
                                 onChange={(e) =>
@@ -84,8 +85,7 @@ export default function RepairSpecificationServicesList({
                                 helperText={rowErrors.quantity || ''}
                                 slotProps={{
                                     htmlInput: {
-                                        min: 1,
-                                        step: '0.01',
+                                        inputMode: 'decimal',
                                     },
                                 }}
                                 sx={sx.quantityField}

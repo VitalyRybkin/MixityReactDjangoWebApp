@@ -31,9 +31,10 @@ describe('transport catalog references in Additional Services', () => {
             items: [{ ...form.items[0], transport_service: '52', name: 'Автокран' }],
         }, saved)
         expect(payload.items[0]).toMatchObject({
-            category: 'transport', transport_service: 52, name: 'Автокран',
+            transport_service: 52, name: 'Автокран',
         })
         expect(payload.items[0].service).toBeUndefined()
+        expect(payload.items[0].category).toBeUndefined()
     })
 
     it('preserves legacy free-text transport rows during unrelated changes', () => {
@@ -49,11 +50,26 @@ describe('transport catalog references in Additional Services', () => {
 
     it('requires selection from the transport catalog for new rows', () => {
         const form = toForm({ ...saved, items: [] })
-        const row = { ...emptyItem('transport'), name: 'Текст без справочника', quantity: '1.000', cost_per_unit: '0.00' }
+        const row = { ...emptyItem('transport'), name: 'Текст без справочника' }
         expect(validateForm({ ...form, items: [row] }).join(' '))
             .toContain('выберите транспортную услугу из справочника')
+        // Selecting a service does not make an otherwise incomplete item valid.
         expect(validateForm({ ...form, items: [{
             ...row, transport_service: '77', name: 'Доставка',
-        }] })).toEqual([])
+        }] })).toEqual(expect.arrayContaining([
+            expect.stringContaining('количество'),
+            expect.stringContaining('цена'),
+        ]))
+
+        // A complete transport item accepts fractional (or zero) quantity.
+        for (const quantity of ['0', '0.5']) {
+            expect(validateForm({ ...form, items: [{
+                ...row,
+                transport_service: '77',
+                name: 'Доставка',
+                quantity,
+                cost_per_unit: '100.00',
+            }] })).toEqual([])
+        }
     })
 })

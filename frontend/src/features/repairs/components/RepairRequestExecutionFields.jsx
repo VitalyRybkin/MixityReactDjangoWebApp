@@ -2,6 +2,7 @@ import { Box, TextField, Typography } from '@mui/material'
 
 import AppSelectField from '../../../components/AppSelectField.jsx'
 import { fieldsetStyles, repairRequestFormSx as sx } from '../RepairRequestForm.styles.js'
+import { repairLogisticsLabels } from '../utils/repair.request.presentation.js'
 import { locationOptions, statusOptions } from '../utils/request.form.constants.js'
 
 import RepairAfterReturnField from './RepairAfterReturnField.jsx'
@@ -18,6 +19,7 @@ export default function RepairRequestExecutionFields({
     onChange,
     onSelectChange,
     onAfterReturnChange,
+    hasAgreement,
 
     requestId,
     closingFiles,
@@ -61,6 +63,18 @@ export default function RepairRequestExecutionFields({
                     includeAll={false}
                     fullWidth
                 />
+                {form.location === 'site' && (
+                    <AppSelectField
+                        id="repair-logistics-type"
+                        label="Операция на объекте"
+                        value={form.logistics_type ?? 'repair'}
+                        options={toSelectOptions({ repair: 'Ремонт', ...repairLogisticsLabels })}
+                        onChange={(value) => onSelectChange('logistics_type', value === 'repair' ? null : value)}
+                        includeAll={false}
+                        disabled={hasAgreement}
+                        fullWidth
+                    />
+                )}
                 <RepairAfterReturnField
                     location={form.location}
                     isAfterReturn={form.is_after_return}

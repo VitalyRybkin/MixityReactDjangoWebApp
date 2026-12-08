@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react'
 
+import { formatFixed, normalizeDecimal, parseFixed } from '../../../utils/decimal.js'
+
 const createSpecificationRow = (type) => ({
     id: crypto.randomUUID(),
     type,
@@ -10,12 +12,22 @@ const createSpecificationRow = (type) => ({
     is_rebillable: false,
 })
 
-const toNumber = (value) => {
-    if (value === '' || value == null) {
-        return 0
-    }
+const normalizeQuantity = (item) => normalizeDecimal(item.quantity, 8, item.type === 'service' ? 1 : 2)
+const normalizePrice = (value) => normalizeDecimal(value, 8, 2)
 
-    return Number(String(value).replace(',', '.')) || 0
+const calculateTotal = (items, rebillableOnly = false) => {
+    const total = items.reduce((sum, item) => {
+        if (rebillableOnly && !item.is_rebillable) return sum
+        const quantity = parseFixed(item.quantity, 2) ?? 0n
+        const pricePerItem = parseFixed(item.price_per_item, 2) ?? 0n
+        return sum + quantity * pricePerItem
+    }, 0n)
+
+    // The backend sums the unrounded products and serializes the aggregate to cents.
+    const cents = total / 100n
+    const remainder = total % 100n
+    const roundUp = remainder > 50n || (remainder === 50n && cents % 2n === 1n)
+    return formatFixed(cents + (roundUp ? 1n : 0n), 2)
 }
 
 export function useRepairSpecifications() {
@@ -31,19 +43,6 @@ export function useRepairSpecifications() {
         () => repairRequestSpecifications.filter((item) => item.type === 'part'),
         [repairRequestSpecifications],
     )
-
-    const calculateTotal = (items, rebillableOnly = false) =>
-        items.reduce((total, item) => {
-            if (rebillableOnly && !item.is_rebillable) {
-                return total
-            }
-
-            const quantity = toNumber(item.quantity)
-            const pricePerItem = toNumber(item.price_per_item)
-
-            return total + quantity * pricePerItem
-        }, 0)
-
 
     const totalPrice = useMemo(
         () => calculateTotal(repairRequestSpecifications),
@@ -81,6 +80,8 @@ export function useRepairSpecifications() {
             type: item.service ? 'service' : 'part',
             serviceId: item.service?.id ?? '',
             partId: item.part?.id ?? '',
+            service: item.service,
+            part: item.part,
             quantity: item.quantity ?? '',
             price_per_item: item.price_per_item ?? '',
             is_rebillable: Boolean(item.is_rebillable),
@@ -90,8 +91,8 @@ export function useRepairSpecifications() {
         items.map((item) => ({
             service: item.type === 'service' ? item.serviceId || null : null,
             part: item.type === 'part' ? item.partId || null : null,
-            quantity: String(item.quantity).replace(',', '.'),
-            price_per_item: String(item.price_per_item).replace(',', '.'),
+            quantity: normalizeQuantity(item),
+            price_per_item: normalizePrice(item.price_per_item),
             is_rebillable: Boolean(item.is_rebillable),
         }))
 
@@ -109,15 +110,15 @@ export function useRepairSpecifications() {
                 rowErrors.partId = 'Выберите запчасть.'
             }
 
-            if (!Number.isFinite(toNumber(item.quantity)) || toNumber(item.quantity) < 1) {
-                rowErrors.quantity = 'Количество должно быть не меньше 1.'
+            const quantity = normalizeQuantity(item)
+            if (item.type === 'service' && quantity === null) {
+                rowErrors.quantity = 'Укажите количество от 0 с шагом 0,1.'
+            }
+            if (item.type === 'part' && (quantity === null || parseFixed(quantity, 2) < 100n)) {
+                rowErrors.quantity = 'Количество должно быть не меньше 1 и содержать не более двух знаков после запятой.'
             }
 
-            if (
-                item.price_per_item === '' ||
-                item.price_per_item == null ||
-                toNumber(item.price_per_item) < 0
-            ) {
+            if (normalizePrice(item.price_per_item) === null) {
                 rowErrors.price_per_item = 'Укажите корректную цену.'
             }
 

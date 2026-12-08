@@ -3,6 +3,11 @@ import { useEffect, useRef, useState } from 'react'
 import { getRepairRelationId } from '../utils/repair.form.mappers.js'
 import { createEmptyRequestForm } from '../utils/request.form.constants.js'
 
+const takeSnapshot = (form, specifications) => ({
+    form: JSON.stringify(form),
+    specifications: JSON.stringify(specifications),
+})
+
 export function useRepairRequestFormData({
     isEdit,
     repairRequest,
@@ -17,21 +22,7 @@ export function useRepairRequestFormData({
     // Hydrate each repair request only once. Refetches must not overwrite edits.
     const initializedRequestIdRef = useRef(null)
     const [initialSnapshot, setInitialSnapshot] = useState(null)
-    const [isInitialized, setIsInitialized] = useState(false)
-    const [isDirty, setIsDirty] = useState(false)
-
-    useEffect(() => {
-        if (!isInitialized || initialSnapshot === null) {
-            return
-        }
-
-        const currentSnapshot = JSON.stringify({
-            form,
-            specifications,
-        })
-
-        setIsDirty(currentSnapshot !== initialSnapshot)
-    }, [form, specifications, initialSnapshot, isInitialized])
+    const currentSnapshot = takeSnapshot(form, specifications)
 
     useEffect(() => {
         if (!isEdit || !repairRequest) {
@@ -51,6 +42,7 @@ export function useRepairRequestFormData({
             closing_date: repairRequest.closing_date ?? '',
             status: repairRequest.status ?? 'open',
             location: repairRequest.location ?? 'site',
+            logistics_type: repairRequest.location === 'site' ? repairRequest.logistics_type ?? null : null,
             repair_company: getRepairRelationId(repairRequest.repair_company) ?? '',
             customerId: getRepairRelationId(repairRequest.construction_object?.customer) ?? '',
             construction_object: getRepairRelationId(repairRequest.construction_object) ?? '',
@@ -69,14 +61,7 @@ export function useRepairRequestFormData({
         setForm(mappedForm)
         setSpecifications(mappedSpecifications)
 
-        setInitialSnapshot(
-            JSON.stringify({
-                form: mappedForm,
-                specifications: mappedSpecifications,
-            }),
-        )
-
-        setIsInitialized(true)
+        setInitialSnapshot(takeSnapshot(mappedForm, mappedSpecifications))
     }, [isEdit, repairRequest, normalizeSpecifications, setForm, setSpecifications])
 
     useEffect(() => {
@@ -84,29 +69,16 @@ export function useRepairRequestFormData({
             return
         }
 
-        setInitialSnapshot(
-            JSON.stringify({
-                form,
-                specifications,
-            }),
-        )
-
-        setIsInitialized(true)
+        setInitialSnapshot(takeSnapshot(form, specifications))
     }, [isEdit, isLoadingPage, pageLoadError, initialSnapshot, form, specifications])
 
-    const markClean = () => {
-        setInitialSnapshot(
-            JSON.stringify({
-                form,
-                specifications,
-            }),
-        )
-
-        setIsDirty(false)
-    }
+    const specificationsChanged = Boolean(
+        initialSnapshot && currentSnapshot.specifications !== initialSnapshot.specifications,
+    )
 
     return {
-        isDirty,
-        markClean,
+        isDirty: Boolean(initialSnapshot && (currentSnapshot.form !== initialSnapshot.form || specificationsChanged)),
+        specificationsChanged,
+        markClean: () => setInitialSnapshot(currentSnapshot),
     }
 }

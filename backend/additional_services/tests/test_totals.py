@@ -13,18 +13,16 @@ class TestAdditionalServiceTotals(SimpleTestCase, TestLoggerMixin):
     """Verify financial totals using unsaved specification rows."""
 
     def test_money_rounding_is_per_row(self) -> None:
-        """Round each row to cents before adding the rows together."""
+        """Round each historical row to cents before adding the rows together."""
         self._logger_header("TOTALS: per-row currency rounding")
         rows = [
             AdditionalServiceItem(
-                category="transport",
                 quantity=Decimal("0.335"),
                 cost_per_unit=Decimal("1.00"),
                 rebill_amount=Decimal("2.00"),
                 is_rebillable=True,
             ),
             AdditionalServiceItem(
-                category="transport",
                 quantity=Decimal("0.335"),
                 cost_per_unit=Decimal("1.00"),
                 rebill_amount=Decimal("2.00"),

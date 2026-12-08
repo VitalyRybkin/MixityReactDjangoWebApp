@@ -1,4 +1,5 @@
-// Keep API payload and UI monetary arithmetic independent of React.
+import { formatFixed, normalizeDecimal, parseFixed } from '../../../utils/decimal.js'
+
 export const positiveId = (value) => {
     const id = Number(value)
     return Number.isSafeInteger(id) && id > 0 ? id : null
@@ -28,12 +29,7 @@ export const makeFilterParams = (filters = {}) => {
         object_id: filters.objectId ?? filters.constructionObjectId ?? filters.object_id,
         rental_contract_id: filters.rentalContractId ?? filters.rental_contract_id,
         carrier_id: filters.carrierId ?? filters.carrier_id,
-        repair_company_id: filters.repairCompanyId ?? filters.repair_company_id,
         direction: serializeSelections(filters.directions ?? filters.direction),
-        provider_type: serializeSelections(filters.providers ?? filters.providerType ?? filters.provider_type),
-        service_type: serializeSelections(filters.types ?? filters.serviceType ?? filters.service_type),
-        composition: serializeSelections(filters.compositions ?? filters.composition),
-        item_category: filters.itemCategory ?? filters.item_category,
         item_name: filters.itemName ?? filters.item_name,
     }
 
@@ -50,6 +46,16 @@ export const makeParams = (filters, page = 1) => ({
     ...makeFilterParams(filters),
 })
 
+const itemToForm = (row) => ({
+    localId: `existing-${row.id}`,
+    name: row.name,
+    transport_service: String(relationId(row.transport_service) || ''),
+    quantity: String(row.quantity),
+    cost_per_unit: String(row.cost_per_unit),
+    rebill_amount: row.is_rebillable ? String(row.rebill_amount) : '0.00',
+    is_rebillable: Boolean(row.is_rebillable),
+})
+
 export const toForm = (request) => ({
     service_date: request.service_date || '',
     closing_date: request.closing_date || '',
@@ -58,48 +64,54 @@ export const toForm = (request) => ({
     customerId: String(relationId(request.customer) || ''),
     construction_object: String(relationId(request.construction_object) || ''),
     rental_contract: String(relationId(request.rental_contract) || ''),
-    providerType: request.carrier != null ? 'carrier' : 'repair_company',
-    providerId: String(relationId(request.carrier ?? request.repair_company) || ''),
+    carrier: String(relationId(request.carrier) || ''),
     description: request.description || '',
-    items: (request.items || []).map((row) => ({
-        localId: `existing-${row.id}`,
-        category: row.category,
-        name: row.name,
-        service: String(relationId(row.service) || ''),
-        transport_service: String(relationId(row.transport_service) || ''),
-        quantity: String(row.quantity),
-        cost_per_unit: String(row.cost_per_unit),
-        rebill_amount: row.is_rebillable ? String(row.rebill_amount) : '0.00',
-        is_rebillable: Boolean(row.is_rebillable),
-    })),
+    items: (request.items || []).map(itemToForm),
 })
 
-export const validateForm = (form) => {
+const transportQuantity = (value) => normalizeDecimal(value, 7, 1)
+const decimalText = (value) => String(value ?? '').replace(',', '.')
+const toMoneyText = (value) => {
+    const cents = parseFixed(value, 2)
+    return cents === null ? decimalText(value) : formatFixed(cents, 2)
+}
+
+const itemPayload = ({ name, transport_service, quantity, cost_per_unit, rebill_amount, is_rebillable }) => ({
+    name: name.trim(),
+    transport_service: positiveId(transport_service),
+    quantity: transportQuantity(quantity) ?? decimalText(quantity),
+    cost_per_unit: toMoneyText(cost_per_unit),
+    rebill_amount: is_rebillable ? toMoneyText(rebill_amount) : '0.00',
+    is_rebillable,
+})
+
+const hasSameItems = (items, original) =>
+    JSON.stringify(items.map(itemPayload)) === JSON.stringify((original.items || []).map(itemToForm).map(itemPayload))
+
+export const validateForm = (form, original = null) => {
     const errors = []
+    const legacyClosingDate = original?.status === 'closed' && !original.closing_date
     if (!['open', 'closed'].includes(form.status)) errors.push('Выберите статус заявки.')
-    if (form.status === 'closed' && !form.closing_date) errors.push('Укажите дату закрытия заявки.')
+    if (form.status === 'closed' && !form.closing_date && !legacyClosingDate) {
+        errors.push('Укажите дату закрытия заявки.')
+    }
     if (form.status === 'open' && form.closing_date) errors.push('Дата закрытия допустима только при статусе «Закрыта».')
     if (!form.service_date) errors.push('Укажите дату услуги.')
     if (!form.direction) errors.push('Выберите направление.')
     if (!positiveId(form.construction_object)) errors.push('Выберите объект.')
     if (!positiveId(form.rental_contract)) errors.push('Выберите договор аренды.')
-    if (!positiveId(form.providerId)) errors.push('Выберите исполнителя.')
+    if (!positiveId(form.carrier)) errors.push('Выберите перевозчика.')
     if (!form.items.length) errors.push('Добавьте хотя бы одну позицию.')
-    if (form.providerType === 'carrier' && form.items.some((item) => item.category === 'specialist')) {
-        errors.push('Перевозчик не может выполнять услуги специалиста.')
-    }
-    if (['delivery', 'return'].includes(form.direction) && !form.items.some((item) => item.category === 'transport')) {
-        errors.push('Для доставки и возврата необходима транспортная позиция.')
-    }
+    if (original && hasSameItems(form.items, original)) return errors
+
     form.items.forEach((item, index) => {
         if (!item.name.trim()) errors.push(`Позиция ${index + 1}: укажите наименование.`)
-        // Existing free-text transport items remain valid for historical edits.
-        if (item.category === 'transport' && !positiveId(item.transport_service)
-            && !String(item.localId).startsWith('existing-')) {
+        // Historical transport rows can retain a name without a catalog link.
+        if (!positiveId(item.transport_service) && !String(item.localId).startsWith('existing-')) {
             errors.push(`Позиция ${index + 1}: выберите транспортную услугу из справочника.`)
         }
-        if (!/^\d{1,7}(?:[.,]\d{1,3})?$/.test(item.quantity) || Number(item.quantity.replace(',', '.')) <= 0) {
-            errors.push(`Позиция ${index + 1}: количество должно быть положительным (до 3 знаков).`)
+        if (transportQuantity(item.quantity) === null) {
+            errors.push(`Позиция ${index + 1}: укажите неотрицательное количество с шагом 0,1 (до 7 цифр до запятой).`)
         }
         if (!/^\d{1,10}(?:[.,]\d{1,2})?$/.test(item.cost_per_unit)) {
             errors.push(`Позиция ${index + 1}: цена должна быть неотрицательной (до 2 знаков).`)
@@ -111,108 +123,65 @@ export const validateForm = (form) => {
     return errors
 }
 
-const itemPayload = ({ category, name, service, transport_service, quantity, cost_per_unit, rebill_amount, is_rebillable }) => ({
-    category,
-    name: name.trim(),
-    ...(category === 'specialist' && positiveId(service) ? { service: positiveId(service) } : {}),
-    ...(category === 'transport' && positiveId(transport_service)
-        ? { transport_service: positiveId(transport_service) } : {}),
-    quantity: quantity.replace(',', '.'),
-    cost_per_unit: cost_per_unit.replace(',', '.'),
-    rebill_amount: is_rebillable ? rebill_amount.replace(',', '.') : '0.00',
-    is_rebillable,
-})
-
+// The full payload is used for POST/PUT. Pass the saved request for a PATCH.
 export const toPayload = (form, original = null) => {
-    const providerId = positiveId(form.providerId)
     const payload = {
         service_date: form.service_date,
-        ...(Object.prototype.hasOwnProperty.call(form, 'closing_date')
-            ? { closing_date: form.closing_date || null }
-            : {}),
+        closing_date: form.closing_date || null,
         direction: form.direction,
         status: form.status,
         construction_object: positiveId(form.construction_object),
         rental_contract: positiveId(form.rental_contract),
-        carrier: form.providerType === 'carrier' ? providerId : null,
-        repair_company: form.providerType === 'repair_company' ? providerId : null,
+        carrier: positiveId(form.carrier),
         description: form.description,
         items: form.items.map(itemPayload),
     }
-    // An unchanged specification must not be deleted and reinserted by a status-only PATCH.
-    if (original) {
-        if (Object.prototype.hasOwnProperty.call(payload, 'closing_date')
-            && payload.closing_date === (original.closing_date || null)) {
-            delete payload.closing_date
-        }
-        const existingItems = toForm(original).items.map(itemPayload)
-        if (JSON.stringify(payload.items) === JSON.stringify(existingItems)) delete payload.items
 
-        // Archived links must survive an unchanged PATCH. The existing object/contract is
-        // not offered in active selectors, but it remains linked unless the user changes it.
-        if (positiveId(form.construction_object) === relationId(original.construction_object)) {
-            delete payload.construction_object
-        }
-        if (positiveId(form.rental_contract) === relationId(original.rental_contract)) {
-            delete payload.rental_contract
-        }
-        const originalType = original.carrier != null ? 'carrier' : 'repair_company'
-        const originalProviderId = relationId(original.carrier ?? original.repair_company)
-        if (form.providerType === originalType && providerId === originalProviderId) {
-            delete payload.carrier
-            delete payload.repair_company
+    if (original) {
+        if (payload.closing_date === (original.closing_date || null)) delete payload.closing_date
+        // A supplied specification replaces all saved rows. Omit an unchanged one.
+        if (hasSameItems(form.items, original)) delete payload.items
+        for (const field of ['construction_object', 'rental_contract', 'carrier']) {
+            if (payload[field] === relationId(original[field])) delete payload[field]
         }
     }
     return payload
 }
 
-const parseFixed = (value, places) => {
-    const raw = String(value ?? '').replace(',', '.')
-    if (!/^\d+(?:\.\d+)?$/.test(raw)) return 0n
-    const [whole, part = ''] = raw.split('.')
-    if (part.length > places) return 0n
-    return BigInt(whole) * (10n ** BigInt(places)) + BigInt(part.padEnd(places, '0') || '0')
-}
-
-// Match the backend's half-up rounding of each line's internal expenses.
+// Match backend rounding of each line to the nearest cent, with halves rounded up.
 export const costInCents = (row) => {
-    const qtyMilli = parseFixed(row.quantity, 3)
-    const unitCostCents = parseFixed(row.cost_per_unit, 2)
-    return (qtyMilli * unitCostCents + 500n) / 1000n
+    const quantity = parseFixed(row.quantity, 3) ?? 0n
+    const unitCost = parseFixed(row.cost_per_unit, 2) ?? 0n
+    return (quantity * unitCost + 500n) / 1000n
 }
 
-export const rebillChanges = (row, isRebillable) => {
-    const cents = isRebillable ? costInCents(row) : 0n
-    return {
-        is_rebillable: isRebillable,
-        rebill_amount: `${cents / 100n}.${String(cents % 100n).padStart(2, '0')}`,
-    }
-}
+export const rebillChanges = (row, isRebillable) => ({
+    is_rebillable: isRebillable,
+    rebill_amount: formatFixed(isRebillable ? costInCents(row) : 0n, 2),
+})
 
 export const previewTotals = (items) => {
-    const zero = () => ({ cost: 0n, charge: 0n, margin: 0n })
-    const categories = { transport: zero(), specialist: zero() }
+    let cost = 0n
+    let charge = 0n
     for (const row of items) {
-        if (!categories[row.category]) continue
-        categories[row.category].cost += costInCents(row)
-        if (row.is_rebillable) categories[row.category].charge += parseFixed(row.rebill_amount, 2)
+        cost += costInCents(row)
+        if (row.is_rebillable) charge += parseFixed(row.rebill_amount, 2) ?? 0n
     }
-    const overall = zero()
-    for (const entry of Object.values(categories)) {
-        entry.margin = entry.charge - entry.cost
-        overall.cost += entry.cost
-        overall.charge += entry.charge
-    }
-    overall.margin = overall.charge - overall.cost
-    return { ...overall, by_category: categories }
+    return { cost, charge, margin: charge - cost }
 }
 
-export const formatCents = (value) => {
-    const cents = typeof value === 'bigint' ? value : BigInt(value)
+export const formTotals = (items, original) => {
+    if (original?.totals && hasSameItems(items, original)) {
+        const cost = parseFixed(original.totals.cost, 2)
+        const charge = parseFixed(original.totals.charge, 2)
+        if (cost !== null && charge !== null) return { cost, charge, margin: charge - cost }
+    }
+    return previewTotals(items)
+}
+
+export const formatCents = (cents) => {
     const sign = cents < 0n ? '−' : ''
-    const absolute = cents < 0n ? -cents : cents
-    const int = absolute / 100n
-    const fraction = String(absolute % 100n).padStart(2, '0')
-    const separated = String(int).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
+    const [int, fraction] = formatFixed(cents < 0n ? -cents : cents, 2).split('.')
+    const separated = int.replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
     return `${sign}${separated},${fraction} ₽`
 }

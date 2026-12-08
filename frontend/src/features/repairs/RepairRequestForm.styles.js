@@ -102,7 +102,8 @@ export const repairRequestFormSx = {
         display: 'grid',
         gridTemplateColumns: {
             xs: '1fr',
-            md: 'minmax(320px, 440px) minmax(320px, 440px) minmax(360px, 1fr)',
+            md: 'repeat(2, minmax(0, 1fr))',
+            lg: 'minmax(0, 440px) minmax(0, 440px) minmax(0, 1fr)',
         },
         gap: 3,
         alignItems: 'stretch',
@@ -151,6 +152,7 @@ export const repairRequestFormSx = {
         gap: 2,
         minWidth: 0,
         height: '100%',
+        gridColumn: { md: '1 / -1', lg: 'auto' },
     },
 
     descriptionHalf: {
