@@ -32,4 +32,6 @@ export const locationOptions = {
     workshop: 'В мастерской',
 }
 
-export const isRepairAgreementEligible = (request) => request != null && request.logistics_type == null
+// Eligibility is independent of request type: delivery and pickup can be rebillable.
+// Permissions and has_rebillable_items are checked by the list component.
+export const isRepairAgreementEligible = (request) => request != null

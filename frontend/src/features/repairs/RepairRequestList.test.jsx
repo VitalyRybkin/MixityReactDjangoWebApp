@@ -470,7 +470,7 @@ describe('repair request operations in the journal and export', () => {
         ])
     })
 
-    it('labels all four scenarios and limits agreement actions to regular repairs', async () => {
+    it('labels all four scenarios and shows printing for rebillable logistics', async () => {
         enablePrinting()
         await renderList(4, { rows: scenarios })
 
@@ -479,10 +479,20 @@ describe('repair request operations in the journal and export', () => {
             'Доставка', 'Вывоз', 'Ремонт на объекте', 'Ремонт в мастерской',
         ])
         expect(rows.map((row) => button('Печать соглашения', row)?.disabled)).toEqual([
-            undefined, undefined, false, false,
+            false, false, false, false,
         ])
         expect(dialog()).toBeNull()
         expect(api.post).not.toHaveBeenCalled()
+    })
+
+    it.each(['delivery', 'pickup'])('opens printing for a rebillable %s row', async (logisticsType) => {
+        enablePrinting()
+        const row = { ...request(1), logistics_type: logisticsType, has_rebillable_items: true }
+        respondToDetail = () => row
+        await renderList(1, { rows: [row] })
+        await click(button('Печать соглашения'))
+        await eventually(() => expect(dialog()).not.toBeNull())
+        expect(api.get).toHaveBeenCalledWith(repairRequestsApiPaths.detail(1))
     })
 
     it('filters by all three values, combines the regular repair filter with location, and resets', async () => {
@@ -618,14 +628,20 @@ describe('repair agreement printing from the request list', () => {
         expect(dialog()).toBeNull()
     })
 
-    it.each(['delivery', 'pickup'])('does not open the agreement if the fresh detail is now %s', async (logisticsType) => {
+    it.each(['delivery', 'pickup'])('disables printing for %s without rebillable items', async (logisticsType) => {
+        enablePrinting()
+        await renderList(1, { rows: [{ ...request(1), logistics_type: logisticsType }] })
+        expect(button('Печать соглашения').disabled).toBe(true)
+        expect(dialog()).toBeNull()
+    })
+
+    it.each(['delivery', 'pickup'])('opens the agreement if the fresh detail is now %s', async (logisticsType) => {
         enablePrinting()
         respondToDetail = () => ({ ...request(1), logistics_type: logisticsType })
         await renderList(1, { rebillable: true })
         await openPrint()
-        await eventually(() => expect(button('Печать соглашения').disabled).toBe(false))
+        await eventually(() => expect(dialog()).not.toBeNull())
         expect(api.get).toHaveBeenCalledWith(repairRequestsApiPaths.detail(1))
-        expect(dialog()).toBeNull()
         expect(api.post).not.toHaveBeenCalled()
     })
 
@@ -789,6 +805,29 @@ describe('repair agreement printing from the request list', () => {
         await eventually(() => expect(saveAs).toHaveBeenCalledOnce())
         expect(api.post).toHaveBeenCalledTimes(2)
         expect(api.post.mock.calls[0]).toEqual(api.post.mock.calls[1])
+    })
+
+    it('shows the customer validation message without its field prefix', async () => {
+        enablePrinting()
+        respondToDetail = () => savedAgreement()
+        const message = 'Укажите полное наименование и ФИО подписанта ответственного лица.'
+        vi.mocked(api.post).mockRejectedValueOnce({
+            response: {
+                status: 400,
+                data: new Blob([JSON.stringify({
+                    errors: { customer: [message] },
+                    messages: [`customer: ${message}`],
+                })], { type: 'application/json' }),
+            },
+        })
+
+        await renderList(1, { rebillable: true })
+        await openPrint()
+        await waitForClaimants()
+        await click(dialogButton('Скачать PDF'))
+
+        await eventually(() => expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(message))
+        expect(saveAs).not.toHaveBeenCalled()
     })
 
     it('shows a JSON Blob error and preserves the changed date and claimant for retry', async () => {

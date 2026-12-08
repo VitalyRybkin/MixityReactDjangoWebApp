@@ -91,14 +91,15 @@ function RegularRepairAgreementDialog({ request, onClose, onPrinted }) {
             saveAs(blob, filename)
             onPrinted()
         } catch (err) {
-            const fieldError = err.response?.data?.errors?.agreement_claimant
+            const data = err.response?.data
+            const fieldError = data?.errors?.agreement_claimant
             if (fieldError) {
                 setClaimantError(Array.isArray(fieldError) ? fieldError.join(' ') : String(fieldError))
             } else {
-                const sealError = err.response?.data?.errors?.with_seal
+                const printError = data?.errors?.with_seal || data?.errors?.customer
                 setError(
-                    (Array.isArray(sealError) ? sealError.join(' ') : sealError) ||
-                    err.response?.data?.messages?.[0] || firstError(err),
+                    (Array.isArray(printError) ? printError.join(' ') : printError) ||
+                    data?.messages?.[0] || firstError(err),
                 )
             }
         } finally {
