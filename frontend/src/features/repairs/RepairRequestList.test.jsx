@@ -4,7 +4,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, defaultScheduler, notifyManager } from '@tanstack/react-query'
 import { saveAs } from 'file-saver'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -154,6 +154,10 @@ const refreshVisibleList = async () => {
 }
 
 beforeEach(() => {
+    // Let async act flush query notifications before a test action completes.
+    notifyManager.setScheduler(queueMicrotask)
+    // jsdom has no layout. Give the dropdown anchors a measurable rectangle.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 200, 40))
     vi.mocked(api.get).mockReset()
     vi.mocked(api.delete).mockReset()
     vi.mocked(api.post).mockReset()
@@ -195,6 +199,8 @@ beforeEach(() => {
 afterEach(async () => {
     await act(async () => root.unmount())
     client.clear()
+    notifyManager.setScheduler(defaultScheduler)
+    vi.restoreAllMocks()
     globalThis.Blob = browserBlob
     container.remove()
     localStorage.clear()
@@ -414,14 +420,9 @@ const pdfResponse = () => ({
 const chooseFilter = async (id, name) => {
     const select = container.querySelector(`#${id}[role="combobox"]`)
     expect(select).not.toBeNull()
-    const anchorBounds = vi.spyOn(select.parentElement, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 200, 40))
-    try {
-        await act(async () => select.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })))
-        const option = [...document.querySelectorAll('[role="option"]')].find((item) => item.textContent === name)
-        await click(option)
-    } finally {
-        anchorBounds.mockRestore()
-    }
+    await act(async () => select.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })))
+    const option = [...document.querySelectorAll('[role="option"]')].find((item) => item.textContent === name)
+    await click(option)
 }
 const openFilters = () => click(
     [...container.querySelectorAll('button')].find((element) => element.textContent === 'Фильтры'),

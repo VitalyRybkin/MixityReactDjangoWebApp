@@ -91,6 +91,7 @@ function MultiFilter({ id, label, value = [], choices, onChange }) {
                 labelId={`${id}-label`}
                 id={id}
                 label={label}
+                variant="outlined"
                 multiple
                 value={Array.isArray(value) ? value : []}
                 onChange={(event) => {
