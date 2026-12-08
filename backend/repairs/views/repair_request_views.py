@@ -80,13 +80,16 @@ class RepairRequestQuerySetMixin:
     ]
 
     def get_queryset(self: RepairRequestViewProtocol) -> QuerySet[RepairRequest]:
-        specs_subquery = (
+        line_cost = F("quantity") * F("price_per_item")
+        specification_totals = (
             RepairSpecification._default_manager.filter(
                 repair_request_id=OuterRef("pk")
             )
             .values("repair_request_id")
-            .annotate(total_cost=Sum(F("quantity") * F("price_per_item")))
-            .values("total_cost")
+            .annotate(
+                total_cost=Sum(line_cost),
+                rebillable_cost=Sum(line_cost, filter=Q(is_rebillable=True)),
+            )
         )
 
         queryset = RepairRequest._default_manager.select_related(
@@ -96,13 +99,18 @@ class RepairRequestQuerySetMixin:
             "rental_contract",
         ).annotate(
             request_sum=Coalesce(
-                Subquery(specs_subquery),
+                Subquery(specification_totals.values("total_cost")),
                 0,
                 output_field=DecimalField(
                     max_digits=12,
                     decimal_places=2,
                 ),
-            )
+            ),
+            rebillable_sum=Coalesce(
+                Subquery(specification_totals.values("rebillable_cost")),
+                0,
+                output_field=DecimalField(max_digits=12, decimal_places=2),
+            ),
         )
 
         if self.include_rebillable:
@@ -325,7 +333,6 @@ class RepairRequestsExportAPIView(RepairRequestQuerySetMixin, BaseListAPIView):
 
     read_serializer_class = RepairRequestExportReadSerializer
     ordering = "-request_date"
-    include_rebillable = False
 
     schema_parameters = RepairRequestQuerySetMixin.filter_parameters
 
@@ -338,17 +345,3 @@ class RepairRequestsExportAPIView(RepairRequestQuerySetMixin, BaseListAPIView):
         IsAuthenticated,
         RepairRequestExportPermission,
     ]
-
-    def get_queryset(self) -> QuerySet[RepairRequest]:
-        return (
-            super()
-            .get_queryset()
-            .annotate(
-                rebillable_sum=Sum(
-                    F("specifications__quantity") * F("specifications__price_per_item"),
-                    filter=Q(specifications__is_rebillable=True),
-                    default=0,
-                    output_field=DecimalField(max_digits=12, decimal_places=2),
-                )
-            )
-        )

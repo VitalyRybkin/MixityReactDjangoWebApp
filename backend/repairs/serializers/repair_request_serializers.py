@@ -89,11 +89,15 @@ class RepairRequestListSerializer(RepairRequestSerializer):
     request_sum = serializers.DecimalField(
         read_only=True, max_digits=10, decimal_places=2
     )
+    rebillable_sum = serializers.DecimalField(
+        read_only=True, max_digits=12, decimal_places=2
+    )
 
     class Meta(RepairRequestSerializer.Meta):
         fields = RepairRequestSerializer.Meta.fields + [
             "has_rebillable_items",
             "request_sum",
+            "rebillable_sum",
         ]
 
 
