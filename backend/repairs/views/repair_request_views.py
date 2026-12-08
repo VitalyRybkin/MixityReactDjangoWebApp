@@ -1,3 +1,4 @@
+from decimal import Decimal
 from typing import Any, Protocol
 
 from django.db import transaction
@@ -51,6 +52,31 @@ class RepairRequestViewProtocol(Protocol):
     include_rebillable: bool
 
 
+def with_specification_totals(
+    queryset: QuerySet[RepairRequest],
+) -> QuerySet[RepairRequest]:
+    totals = (
+        RepairSpecification._default_manager.filter(repair_request_id=OuterRef("pk"))
+        .values("repair_request_id")
+        .annotate(
+            expenses=Sum(F("quantity") * F("price_per_item")),
+            reimbursement=Sum("rebill_amount", filter=Q(is_rebillable=True)),
+        )
+    )
+    return queryset.annotate(
+        request_sum=Coalesce(
+            Subquery(totals.values("expenses")),
+            Decimal("0.00"),
+            output_field=DecimalField(),
+        ),
+        rebillable_sum=Coalesce(
+            Subquery(totals.values("reimbursement")),
+            Decimal("0.00"),
+            output_field=DecimalField(),
+        ),
+    )
+
+
 class RepairRequestQuerySetMixin:
     ordering = "-id"
     include_rebillable = False
@@ -66,7 +92,7 @@ class RepairRequestQuerySetMixin:
             OpenApiParameter.QUERY,
             enum=[*RepairRequest.LogisticsType.values, "null"],
             description=(
-                "Filter by delivery or pickup. Use the literal 'null' for regular "
+                "Filter by delivery, pickup, or replacement. Use the literal 'null' for regular "
                 "repairs at the site or workshop. Omit to include all request types."
             ),
         ),
@@ -80,37 +106,13 @@ class RepairRequestQuerySetMixin:
     ]
 
     def get_queryset(self: RepairRequestViewProtocol) -> QuerySet[RepairRequest]:
-        line_cost = F("quantity") * F("price_per_item")
-        specification_totals = (
-            RepairSpecification._default_manager.filter(
-                repair_request_id=OuterRef("pk")
+        queryset = with_specification_totals(
+            RepairRequest._default_manager.select_related(
+                "repair_company",
+                "construction_object",
+                "construction_object__customer",
+                "rental_contract",
             )
-            .values("repair_request_id")
-            .annotate(
-                total_cost=Sum(line_cost),
-                rebillable_cost=Sum(line_cost, filter=Q(is_rebillable=True)),
-            )
-        )
-
-        queryset = RepairRequest._default_manager.select_related(
-            "repair_company",
-            "construction_object",
-            "construction_object__customer",
-            "rental_contract",
-        ).annotate(
-            request_sum=Coalesce(
-                Subquery(specification_totals.values("total_cost")),
-                0,
-                output_field=DecimalField(
-                    max_digits=12,
-                    decimal_places=2,
-                ),
-            ),
-            rebillable_sum=Coalesce(
-                Subquery(specification_totals.values("rebillable_cost")),
-                0,
-                output_field=DecimalField(max_digits=12, decimal_places=2),
-            ),
         )
 
         if self.include_rebillable:

@@ -28,6 +28,7 @@ import FilterSummary from '../../components/FilterSummary.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
 import DescriptionTableRow from '../../components/ui/DescriptionTableRow.jsx'
 import ErrorState from '../../components/ui/ErrorState.jsx'
+import RowTooltipsSwitch from '../../components/ui/RowTooltipsSwitch.jsx'
 import AddAction from '../../components/ui/buttons/AddAction.jsx'
 import ApplyAction from '../../components/ui/buttons/ApplyAction.jsx'
 import DeleteAction from '../../components/ui/buttons/DeleteAction.jsx'
@@ -38,6 +39,7 @@ import AppSnackbar from '../../components/ui/feedback/AppSnackbar.jsx'
 import ConfirmDialog from '../../components/ui/feedback/ConfirmDialog.jsx'
 import { useExcelExport } from '../../hooks/useExcelExport.js'
 import { useFilters } from '../../hooks/useFilters.js'
+import { useRowTooltipsPreference } from '../../hooks/useRowTooltipsPreference.js'
 import { useAuth } from '../../pages/auth/context/useAuth.js'
 import { filteriSummarySx as sx } from '../../styles/filterSummary.styles.js'
 import { formatDateYear } from '../../utils/DateTimeFormatting.js'
@@ -127,6 +129,7 @@ export default function AdditionalServicesList() {
 
     const [page, setPage] = useState(1)
     const [filtersOpen, setFiltersOpen] = useState(false)
+    const [tooltipsEnabled, setTooltipsEnabled] = useRowTooltipsPreference('additional_services')
     const [deleteTarget, setDeleteTarget] = useState(null)
     const [snackbar, setSnackbar] = useState({
         open: false,
@@ -290,30 +293,29 @@ export default function AdditionalServicesList() {
             <PageHeader
                 title="Дополнительные услуги"
                 actions={
-                    (canAdd || canExport) && (
-                        <>
-                            {canExport && (
-                                <DownloadAction
-                                    title="Экспорт в Excel"
-                                    onClick={handleExport}
-                                    disabled={isBusy || isExporting || Boolean(deleteTarget)}
-                                    loading={isExporting || listing.isLoading}
-                                />
-                            )}
-                            {canAdd && (
-                                <AddAction
-                                    onClick={() => {
-                                        if (isExportInProgress()) return
-                                        navigate('/additional-services/create', {
-                                            state: { from: location.pathname },
-                                        })
-                                    }}
-                                    disabled={isBusy || isExporting}
-                                    loading={listing.isLoading}
-                                />
-                            )}
-                        </>
-                    )
+                    <>
+                        <RowTooltipsSwitch checked={tooltipsEnabled} onChange={setTooltipsEnabled} />
+                        {canExport && (
+                            <DownloadAction
+                                title="Экспорт в Excel"
+                                onClick={handleExport}
+                                disabled={isBusy || isExporting || Boolean(deleteTarget)}
+                                loading={isExporting || listing.isLoading}
+                            />
+                        )}
+                        {canAdd && (
+                            <AddAction
+                                onClick={() => {
+                                    if (isExportInProgress()) return
+                                    navigate('/additional-services/create', {
+                                        state: { from: location.pathname },
+                                    })
+                                }}
+                                disabled={isBusy || isExporting}
+                                loading={listing.isLoading}
+                            />
+                        )}
+                    </>
                 }
             />
 
@@ -331,9 +333,7 @@ export default function AdditionalServicesList() {
                         }}
                     />
                 }
-                trailing={
-                    <ResetAction onClick={handleResetFilters} disabled={isBusy || isExporting} loading={isBusy} />
-                }
+                trailing={<ResetAction onClick={handleResetFilters} disabled={isBusy || isExporting} loading={isBusy} />}
                 items={summaryItems}
             />
 
@@ -467,6 +467,7 @@ export default function AdditionalServicesList() {
                                 key={request.id}
                                 description={request.description}
                                 objectTooltip={request.object_name || 'Название объекта не указано'}
+                                tooltipsEnabled={tooltipsEnabled}
                                 hover={!isExporting}
                                 onClick={() => {
                                     if (isExportInProgress()) return

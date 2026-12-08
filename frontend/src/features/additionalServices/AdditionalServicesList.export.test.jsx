@@ -105,6 +105,9 @@ afterEach(async () => {
     client.clear()
     container.remove()
     localStorage.removeItem(storageKey)
+    localStorage.removeItem('row_tooltips_enabled')
+    localStorage.removeItem('row_tooltips_enabled:repairs')
+    localStorage.removeItem('row_tooltips_enabled:additional_services')
 })
 
 it('formats the rebilled total and switches the tooltip between the row and object', async () => {
@@ -119,31 +122,94 @@ it('formats the rebilled total and switches the tooltip between the row and obje
     const deleteButton = button('Удалить')
     const anchorBounds = vi.spyOn(deleteButton.parentElement, 'getBoundingClientRect')
         .mockReturnValue(new DOMRect(300, 10, 40, 40))
-    const hover = async (target, relatedTarget = null) => {
-        await act(async () => {
-            target.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX: 120, clientY: 24, relatedTarget }))
-            target.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 120, clientY: 24 }))
-        })
-        await act(async () => vi.advanceTimersByTimeAsync(100))
-    }
+    const hover = (target, relatedTarget = null) => act(async () => {
+        target.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX: 120, clientY: 24, relatedTarget }))
+        target.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 120, clientY: 24 }))
+    })
+    const advanceTime = (milliseconds) => act(async () => vi.advanceTimersByTimeAsync(milliseconds))
     const tooltips = () => [...document.querySelectorAll('[role="tooltip"]')].map((tooltip) => tooltip.textContent)
+    const tooltipBackground = () => getComputedStyle(
+        document.querySelector('[role="tooltip"] .MuiTooltip-tooltip'),
+    ).backgroundColor
     vi.useFakeTimers()
     try {
+        await hover(objectCell)
+        expect(tooltips()).toEqual(['Площадка № 2'])
+
+        await act(async () => {
+            objectCell.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: container }))
+        })
+        // Flush the leave timer, then the exit scheduled by that render.
+        await advanceTime(1)
+        await advanceTime(1)
+        expect(tooltips()).toEqual([])
+
         await hover(row.cells[0])
+        await advanceTime(249)
+        expect(tooltips()).toEqual([])
+
+        await advanceTime(1)
         expect(tooltips()).toEqual(['Перестановка силоса'])
+        const descriptionBackground = tooltipBackground()
 
         await hover(objectCell, row.cells[0])
         expect(tooltips()).toEqual(['Площадка № 2'])
+        expect(tooltipBackground()).not.toBe(descriptionBackground)
 
         await hover(row.cells[0], objectCell)
         expect(tooltips()).toEqual(['Перестановка силоса'])
+        expect(tooltipBackground()).toBe(descriptionBackground)
 
         await hover(deleteButton, row.cells[0])
+        await advanceTime(100)
         expect(tooltips()).toEqual(['Удалить'])
     } finally {
         vi.useRealTimers()
         anchorBounds.mockRestore()
     }
+})
+
+it('toggles row tooltips, saves the setting separately from Repairs, and restores it on reopen', async () => {
+    localStorage.setItem('row_tooltips_enabled:repairs', 'false')
+    await renderList(viewPermission)
+
+    const toggle = container.querySelector('[role="switch"]')
+    expect(toggle.labels[0].textContent).toBe('Подсказки')
+    expect(toggle.checked).toBe(true)
+
+    const hover = (selector) => act(async () => {
+        container.querySelector(selector).dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    })
+    await hover('tbody [data-row-tooltip-object]')
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Площадка № 2')
+
+    await click(toggle)
+    expect(toggle.checked).toBe(false)
+    expect(document.querySelector('[role="tooltip"]')).toBeNull()
+
+    vi.useFakeTimers()
+    try {
+        await hover('tbody td')
+        await act(async () => vi.advanceTimersByTimeAsync(250))
+        expect(document.querySelector('[role="tooltip"]')).toBeNull()
+        await hover('tbody [data-row-tooltip-object]')
+        expect(document.querySelector('[role="tooltip"]')).toBeNull()
+    } finally {
+        vi.useRealTimers()
+    }
+
+    await act(async () => root.render(null))
+    await renderList(viewPermission)
+    const reopenedToggle = container.querySelector('[role="switch"]')
+    expect(reopenedToggle.checked).toBe(false)
+    await hover('tbody [data-row-tooltip-object]')
+    expect(document.querySelector('[role="tooltip"]')).toBeNull()
+
+    await click(reopenedToggle)
+    expect(reopenedToggle.checked).toBe(true)
+    expect(localStorage.getItem('row_tooltips_enabled:repairs')).toBe('false')
+    await hover('tbody [data-row-tooltip-object]')
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Площадка № 2')
 })
 
 describe('Additional Services list export', () => {
@@ -157,6 +223,8 @@ describe('Additional Services list export', () => {
 
         await renderList(viewPermission, exportPermission)
         expect(downloadButton()).not.toBeNull()
+        const toggle = container.querySelector('[role="switch"]')
+        expect(toggle.labels[0].nextElementSibling?.contains(downloadButton())).toBe(true)
         expect(button('Добавить')).toBeNull()
         expect(button('Удалить')).toBeNull()
         expect(fetchExport).not.toHaveBeenCalled()

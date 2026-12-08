@@ -1,7 +1,7 @@
 import re
 from dataclasses import dataclass
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 from typing import Literal, overload
@@ -43,7 +43,7 @@ class AgreementLine:
     name: str
     description: str
     quantity: Decimal
-    unit_price: Decimal
+    unit_price: Decimal | None
     amount: Decimal
 
 
@@ -61,45 +61,48 @@ class AgreementData:
 def _agreement_lines(repair: RepairRequest) -> list[AgreementLine]:
     lines = []
     items = (
-        repair.specifications.filter(is_rebillable=True)
+        repair.specifications.filter(is_rebillable=True, rebill_amount__gt=0)
         .select_related("part", "service")
         .order_by("pk")
     )
     for item in items:
         source = item.service or item.part
         quantity = item.quantity
-        price = item.price_per_item
+        amount = item.rebill_amount
         if (
             source is None
             or not source.name.strip()
             or not quantity.is_finite()
             or quantity < 0
             or (quantity == 0 and item.service_id is None)
-            or price is None
-            or not price.is_finite()
-            or price < 0
+            or not amount.is_finite()
         ):
             raise ValidationError(
                 {
-                    "specifications": f"Проверьте наименование, количество и цену позиции №{item.pk}."
+                    "specifications": (
+                        f"Проверьте наименование, количество и сумму возмещения позиции №{item.pk}."
+                    )
                 }
             )
-        amount = (quantity * price).quantize(KOPECK, rounding=ROUND_HALF_UP)
         lines.append(
             AgreementLine(
                 category="service" if item.service_id is not None else "part",
                 name=source.name,
                 description=source.description,
                 quantity=quantity,
-                unit_price=price,
+                unit_price=_reimbursement_unit_price(quantity, amount),
                 amount=amount,
             )
         )
-    if not lines:
-        raise ValidationError(
-            {"specifications": "Нет позиций для возмещения расходов."}
-        )
     return lines
+
+
+def _reimbursement_unit_price(quantity: Decimal, amount: Decimal) -> Decimal | None:
+    """Derive a unit price in whole kopecks only when the line amount divides exactly."""
+    if quantity == 0:
+        return None
+    unit_kopecks, remainder = divmod(amount, quantity * KOPECK)
+    return None if remainder else unit_kopecks * KOPECK
 
 
 def _agreement_data(

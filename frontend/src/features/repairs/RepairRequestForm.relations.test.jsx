@@ -139,6 +139,14 @@ const setInput = async (input, value) => {
         input.dispatchEvent(new Event('input', { bubbles: true }))
     })
 }
+const fields = (label) => [...container.querySelectorAll('input')]
+    .filter((field) => field.labels?.[0]?.textContent.startsWith(label))
+const quantities = () => fields('Кол-во')
+const prices = () => fields('Цена')
+const amounts = () => fields('К перевыставлению, ₽')
+const setRebilling = async (index) => {
+    await act(async () => fields('Перевыставить')[index].click())
+}
 const clear = async (name) => {
     const button = input(name).closest('.MuiAutocomplete-root').querySelector('button[aria-label="Clear"]')
     expect(button).not.toBeNull()
@@ -308,6 +316,7 @@ describe('repair location and logistics', () => {
         ['Ремонт', null],
         ['Доставка', 'delivery'],
         ['Вывоз', 'pickup'],
+        ['Замена', 'replacement'],
     ])('creates %s on site with a scoped rental contract', async (operation, logisticsType) => {
         await renderForm({ create: true })
         await selectMenuOption('repair-logistics-type', operation)
@@ -377,10 +386,10 @@ describe('repair location and logistics', () => {
         }))
     })
 
-    it('requires a company, then an object and a contract for logistics', async () => {
+    it('requires a company, then an object and a contract for Replacement', async () => {
         contracts = []
         await renderForm({ create: true })
-        await selectMenuOption('repair-logistics-type', 'Доставка')
+        await selectMenuOption('repair-logistics-type', 'Замена')
         await submit()
         expect(container.textContent).toContain('Выберите ремонтирующую компанию.')
         await select('company', ACTIVE_COMPANY.name)
@@ -422,11 +431,57 @@ describe('repair location and logistics', () => {
         expect(container.textContent).toContain('Выберите договор аренды выбранного контрагента.')
     })
 
-    it('disables the operation selector once a reimbursement agreement exists', async () => {
-        request = { ...request, agreement_number: 14, agreement_date: '2026-11-18', agreement_claimant: 23 }
+    it('opens a saved Replacement and can change it after a reimbursement agreement exists', async () => {
+        request = {
+            ...request,
+            logistics_type: 'replacement',
+            repair_company: ACTIVE_COMPANY.id,
+            construction_object: ACTIVE_OBJECT,
+            rental_contract: ACTIVE_CONTRACT.id,
+            agreement_number: 14,
+            agreement_date: '2026-11-18',
+            agreement_claimant: 23,
+        }
         await renderForm()
 
-        expect(container.querySelector('#repair-logistics-type').getAttribute('aria-disabled')).toBe('true')
+        expect(container.querySelector('#repair-logistics-type').textContent).toBe('Замена')
+        await selectMenuOption('repair-logistics-type', 'Вывоз')
+        await submit()
+        const payload = updatePayload()
+        expect(payload).toMatchObject({ location: 'site', logistics_type: 'pickup', is_after_return: false })
+        expect(payload).not.toHaveProperty('agreement_number')
+        expect(payload).not.toHaveProperty('specifications')
+    })
+
+    it('creates one Replacement with a service and a part with separate reimbursement amounts', { timeout: 15000 }, async () => {
+        await renderForm({ create: true })
+        await selectMenuOption('repair-logistics-type', 'Замена')
+        await select('company', ACTIVE_COMPANY.name)
+        await select('customer', CUSTOMER.name)
+        await select('object', ACTIVE_OBJECT.name)
+
+        const addButtons = [...container.querySelectorAll('[aria-label="Добавить"] button')]
+        expect(addButtons).toHaveLength(2)
+        await act(async () => addButtons[0].click())
+        await act(async () => addButtons[1].click())
+        await select('service', SERVICE.name)
+        await select('part', PART.name)
+        await setInput(quantities()[0], '1,5')
+        await setInput(prices()[0], '10')
+        await setInput(quantities()[1], '2')
+        await setInput(prices()[1], '100')
+        await setRebilling(0)
+        await setRebilling(1)
+        await setInput(amounts()[1], '150,50')
+        await submit()
+
+        expect(createRequest).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+            logistics_type: 'replacement',
+            specifications: [
+                { service: SERVICE.id, part: null, quantity: '1.5', price_per_item: '10', is_rebillable: true, rebill_amount: '15.00' },
+                { service: null, part: PART.id, quantity: '2', price_per_item: '100', is_rebillable: true, rebill_amount: '150.50' },
+            ],
+        }))
     })
 })
 
@@ -441,14 +496,12 @@ describe('repair specifications with decimal quantities', () => {
             rental_contract_number: ACTIVE_CONTRACT.contract_number,
             rental_contract_date: ACTIVE_CONTRACT.contract_date,
             specifications: [
-                { id: 77, service: SERVICE, part: null, quantity: '0.50', price_per_item: '0.20', is_rebillable: true },
-                { id: 78, service: ZERO_SERVICE, part: null, quantity: '0.00', price_per_item: '8.00', is_rebillable: false },
-                { id: 79, service: null, part: PART, quantity: '1.25', price_per_item: '0.08', is_rebillable: false },
+                { id: 77, service: SERVICE, part: null, quantity: '0.50', price_per_item: '0.20', is_rebillable: true, rebill_amount: '0.06' },
+                { id: 78, service: ZERO_SERVICE, part: null, quantity: '0.00', price_per_item: '8.00', is_rebillable: false, rebill_amount: '0.00' },
+                { id: 79, service: null, part: PART, quantity: '1.25', price_per_item: '0.08', is_rebillable: false, rebill_amount: '0.00' },
             ],
         }
     })
-
-    const quantities = () => [...container.querySelectorAll('input')].filter((field) => field.labels?.[0]?.textContent.includes('Кол-во'))
 
     it('renders exact saved decimal strings, prices and transport mode and leaves specification IDs intact for unrelated edits', async () => {
         await renderForm()
@@ -457,8 +510,9 @@ describe('repair specifications with decimal quantities', () => {
         expect(input('service').value).toBe(SERVICE.name)
         expect(input('part').value).toBe(PART.name)
         expect(quantities().map((field) => field.value)).toEqual(['0.50', '0.00', '1.25'])
-        expect(container.textContent).toContain('0,20 руб.')
-        expect(container.textContent).toContain('в том числе клиенту: 0,10 руб.')
+        expect(amounts().map((field) => field.value)).toEqual(['0,06', '0,00', '0,00'])
+        expect(container.textContent).toContain('Наши расходы: 0,20 руб.')
+        expect(container.textContent).toContain('К перевыставлению: 0,06 руб.')
 
         await editDescription()
         await submit()
@@ -472,16 +526,122 @@ describe('repair specifications with decimal quantities', () => {
         await setInput(quantities()[0], '1,50')
         await setInput(quantities()[1], '0')
         await selectMenuOption('repair-logistics-type', 'Вывоз')
-        expect(container.textContent).toContain('0,40 руб.')
-        expect(container.textContent).toContain('в том числе клиенту: 0,30 руб.')
+        expect(container.textContent).toContain('Наши расходы: 0,40 руб.')
+        expect(container.textContent).toContain('К перевыставлению: 0,06 руб.')
+        await submit()
+
+        const payload = updatePayload()
+        expect(payload).toMatchObject({
+            logistics_type: 'pickup',
+            specifications: [
+                { id: 77, quantity: '1.5' },
+                { id: 78, quantity: '0' },
+                { id: 79 },
+            ],
+        })
+        expect(payload.specifications[2]).not.toHaveProperty('quantity')
+        expect(payload.specifications[2]).not.toHaveProperty('price_per_item')
+    })
+
+    it.each([['service', 0], ['part', 2]])('autofills, edits, clears and reinitializes %s reimbursement', { timeout: 10000 }, async (_label, index) => {
+        await renderForm()
+        if (!amounts()[index].disabled) await setRebilling(index)
+        expect(amounts()[index].disabled).toBe(true)
+        expect(amounts()[index].value).toBe('0,00')
+
+        await setRebilling(index)
+        expect(amounts()[index].value).toBe('0,10')
+        await setInput(amounts()[index], '27,35')
+        await setInput(quantities()[index], '2')
+        await setInput(prices()[index], '1,20')
+        expect(amounts()[index].value).toBe('27,35')
+        expect(container.textContent).toContain('Наши расходы: 2,50 руб.')
+        expect(container.textContent).toContain(`К перевыставлению: ${index === 0 ? '27,35' : '27,41'} руб.`)
+
+        await setRebilling(index)
+        expect(amounts()[index].disabled).toBe(true)
+        expect(amounts()[index].value).toBe('0,00')
+        await setRebilling(index)
+        expect(amounts()[index].value).toBe('2,40')
+        await setInput(amounts()[index], '0,00')
+        expect(amounts()[index].value).toBe('0,00')
+        await submit()
+        expect(updatePayload().specifications[index]).toMatchObject({ is_rebillable: true, rebill_amount: '0.00' })
+    })
+
+    it('preserves edited reimbursement and omits untouched reimbursement after a refetch', async () => {
+        await renderForm()
+        await setInput(amounts()[0], '0,13')
+        await editDescription()
+        request = {
+            ...request,
+            specifications: request.specifications.map((item) => {
+                if (item.id === 77) return { ...item, rebill_amount: '0.08' }
+                if (item.id === 79) return { ...item, is_rebillable: true, rebill_amount: '0.50' }
+                return item
+            }),
+        }
+        await renderForm()
+
+        expect(amounts()[0].value).toBe('0,13')
+        await submit()
+        const [service, , part] = updatePayload().specifications
+        expect(service).toMatchObject({ id: 77, is_rebillable: true, rebill_amount: '0.13' })
+        expect(part).toEqual({ id: 79 })
+    })
+
+    it('submits a re-added catalog service as a new row on edit', { timeout: 10000 }, async () => {
+        request.specifications = [request.specifications[0]]
+        await renderForm()
+        await act(async () => container.querySelector('[aria-label="Удалить"] button').click())
+        await act(async () => container.querySelector('[aria-label="Добавить"] button').click())
+        await select('service', SERVICE.name)
+        await setInput(quantities()[0], '1')
+        await setInput(prices()[0], '20')
+        await submit()
+
+        expect(updatePayload().specifications).toEqual([
+            { id: null, service: SERVICE.id, part: null, quantity: '1', price_per_item: '20', is_rebillable: false, rebill_amount: '0.00' },
+        ])
+    })
+
+    it('can change reimbursement on a historical line with off-step service quantity and no unit price', async () => {
+        request.specifications[0] = { ...request.specifications[0], quantity: '1.25', price_per_item: null }
+        await renderForm()
+        expect(quantities()[0].value).toBe('1.25')
+        expect(prices()[0].value).toBe('')
+        await setInput(amounts()[0], '200,00')
+        await submit()
+
+        expect(updatePayload().specifications[0]).toEqual({
+            id: 77, is_rebillable: true, rebill_amount: '200.00',
+        })
+    })
+
+    it.each(['-0,01', '0,001'])('rejects invalid reimbursement %j without rounding or saving', async (value) => {
+        await renderForm()
+        await setInput(amounts()[0], value)
+        await submit()
+
+        expect(amounts()[0].value).toBe(value)
+        expect(container.textContent).toContain('Укажите неотрицательную сумму с точностью до двух знаков после запятой.')
+        expect(updateRequest).not.toHaveBeenCalled()
+    })
+
+    it('clears reimbursement when switching to workshop maintenance', async () => {
+        await renderForm()
+        await selectMenuOption('repair-location', 'В мастерской')
+        expect(amounts()[0].disabled).toBe(true)
+        expect(amounts()[0].value).toBe('0,00')
         await submit()
 
         expect(updatePayload()).toMatchObject({
-            logistics_type: 'pickup',
+            location: 'workshop',
+            logistics_type: null,
             specifications: [
-                { service: SERVICE.id, part: null, quantity: '1.5', price_per_item: '0.2', is_rebillable: true },
-                { service: ZERO_SERVICE.id, part: null, quantity: '0', price_per_item: '8', is_rebillable: false },
-                { service: null, part: PART.id, quantity: '1.25', price_per_item: '0.08', is_rebillable: false },
+                { id: 77, is_rebillable: false, rebill_amount: '0.00' },
+                { id: 78 },
+                { id: 79 },
             ],
         })
     })

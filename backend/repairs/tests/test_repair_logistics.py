@@ -55,8 +55,8 @@ class TestRepairLogistics(TestCase, TestLoggerMixin):
             field.removesuffix("_id"): value for field, value in self.context.items()
         }
 
-    def test_delivery_and_pickup_share_the_repair_journal(self) -> None:
-        self._logger_header("REPAIR LOGISTICS: DELIVERY AND PICKUP IN THE JOURNAL")
+    def test_logistics_operations_share_the_repair_journal(self) -> None:
+        self._logger_header("REPAIR LOGISTICS: ALL OPERATIONS IN THE JOURNAL")
         service = RepairService.objects.create(name="Equipment transportation")
         part = RepairPart.objects.create(name="Replacement component")
         specifications = [
@@ -65,6 +65,7 @@ class TestRepairLogistics(TestCase, TestLoggerMixin):
                 "quantity": "0.5",
                 "price_per_item": "24.00",
                 "is_rebillable": True,
+                "rebill_amount": "8.25",
             },
             {"part": part.pk, "quantity": "2.00", "price_per_item": "5.00"},
         ]
@@ -114,6 +115,7 @@ class TestRepairLogistics(TestCase, TestLoggerMixin):
                 self.assertEqual(service_item["service"]["id"], service.pk)
                 self.assertEqual(service_item["quantity"], "0.50")
                 self.assertTrue(service_item["is_rebillable"])
+                self.assertEqual(service_item["rebill_amount"], "8.25")
                 self.assertEqual(part_item["part"]["id"], part.pk)
                 self._logger_success(
                     logistics_type, "Request created and closed with both items"
@@ -129,7 +131,7 @@ class TestRepairLogistics(TestCase, TestLoggerMixin):
             self.assertEqual(item["description"], "Move equipment to the site")
             self.assertEqual(item["request_sum"], "22.00")
             self.assertTrue(item["has_rebillable_items"])
-            self.assertEqual(item["rebillable_sum"], "12.00")
+            self.assertEqual(item["rebillable_sum"], "8.25")
 
         response = self.api.get(f"{self.list_url}export/")
         self.assertEqual(response.status_code, 200, response.data)
@@ -138,7 +140,7 @@ class TestRepairLogistics(TestCase, TestLoggerMixin):
         )
         for item in response.data:
             self.assertEqual(item["request_sum"], "22.00")
-            self.assertEqual(item["rebillable_sum"], "12.00")
+            self.assertEqual(item["rebillable_sum"], "8.25")
         self._logger_success("Journal", "List and export show requests and totals")
 
     def test_post_and_model_reject_the_same_invalid_context(self) -> None:
@@ -152,24 +154,29 @@ class TestRepairLogistics(TestCase, TestLoggerMixin):
             ({"repair_company_id": None}, "repair_company"),
             ({"repair_company_id": self.inactive_company.pk}, "repair_company"),
         )
-        for updates, error_field in cases:
-            with self.subTest(updates=updates):
-                attributes = {**self.context, **updates, "logistics_type": "delivery"}
-                repair = RepairRequest(created_by=self.user, **attributes)
-                with self.assertRaises(ValidationError) as raised:
-                    repair.full_clean()
-                self.assertIn(error_field, raised.exception.message_dict)
+        for logistics_type in RepairRequest.LogisticsType.values:
+            for updates, error_field in cases:
+                with self.subTest(logistics_type=logistics_type, updates=updates):
+                    attributes = {
+                        **self.context,
+                        **updates,
+                        "logistics_type": logistics_type,
+                    }
+                    repair = RepairRequest(created_by=self.user, **attributes)
+                    with self.assertRaises(ValidationError) as raised:
+                        repair.full_clean()
+                    self.assertIn(error_field, raised.exception.message_dict)
 
-                payload = {
-                    field.removesuffix("_id"): value
-                    for field, value in attributes.items()
-                }
-                response = self.api.post(self.list_url, payload, format="json")
-                self.assertEqual(response.status_code, 400, response.data)
-                self.assertIn(error_field, response.data["errors"])
-                self._logger_success(
-                    error_field, "Model validation and POST rejected the request"
-                )
+                    payload = {
+                        field.removesuffix("_id"): value
+                        for field, value in attributes.items()
+                    }
+                    response = self.api.post(self.list_url, payload, format="json")
+                    self.assertEqual(response.status_code, 400, response.data)
+                    self.assertIn(error_field, response.data["errors"])
+                    self._logger_success(
+                        error_field, "Model validation and POST rejected the request"
+                    )
         self.assertFalse(RepairRequest.objects.exists())
 
     def test_put_and_patch_validate_retained_values(self) -> None:
@@ -203,6 +210,12 @@ class TestRepairLogistics(TestCase, TestLoggerMixin):
         repair.refresh_from_db()
         self.assertEqual(repair.logistics_type, "pickup")
         self.assertEqual(repair.rental_contract_id, self.contract.pk)
+
+        response = self.api.patch(
+            detail_url, {"logistics_type": "replacement"}, format="json"
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["logistics_type"], "replacement")
 
         response = self.api.patch(detail_url, {"logistics_type": None}, format="json")
         self.assertEqual(response.status_code, 200, response.data)
@@ -243,6 +256,10 @@ class TestRepairLogistics(TestCase, TestLoggerMixin):
                     logistics_type, "Database rejected the workshop location"
                 )
 
+    def test_database_rejects_an_unknown_logistics_type(self) -> None:
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            RepairRequest.objects.create(**self.context, logistics_type="unknown")
+
     def test_list_defaults_to_request_date_desc_then_id_desc(self) -> None:
         self._logger_header("REPAIR LOGISTICS: DEFAULT REQUEST ORDERING")
         # Create the older-dated row LAST to catch accidental ordering by -id.
@@ -268,22 +285,26 @@ class TestRepairLogistics(TestCase, TestLoggerMixin):
         site = RepairRequest.objects.create(**self.context)
         workshop = RepairRequest.objects.create(location="workshop")
         delivery = RepairRequest.objects.create(
+            **self.context, logistics_type="delivery"
+        )
+        pickup = RepairRequest.objects.create(**self.context, logistics_type="pickup")
+        replacement = RepairRequest.objects.create(
             **self.context,
-            logistics_type="delivery",
+            logistics_type="replacement",
             status="closed",
             request_date=date(2026, 12, 7),
         )
-        pickup = RepairRequest.objects.create(**self.context, logistics_type="pickup")
         cases: tuple[tuple[dict[str, str | int], set[int]], ...] = (
-            ({}, {site.pk, workshop.pk, delivery.pk, pickup.pk}),
+            ({}, {site.pk, workshop.pk, delivery.pk, pickup.pk, replacement.pk}),
             ({"logistics_type": "delivery"}, {delivery.pk}),
             ({"logistics_type": "pickup"}, {pickup.pk}),
+            ({"logistics_type": "replacement"}, {replacement.pk}),
             ({"logistics_type": "null"}, {site.pk, workshop.pk}),
             ({"logistics_type": "null", "location": "workshop"}, {workshop.pk}),
-            ({"logistics_type": "delivery", "status": "open"}, set()),
+            ({"logistics_type": "replacement", "status": "open"}, set()),
             (
                 {
-                    "logistics_type": "delivery",
+                    "logistics_type": "replacement",
                     "status": "closed",
                     "location": "site",
                     "customer_id": self.construction_object.customer_id,
@@ -292,7 +313,7 @@ class TestRepairLogistics(TestCase, TestLoggerMixin):
                     "date_from": "2026-12-07",
                     "date_to": "2026-12-07",
                 },
-                {delivery.pk},
+                {replacement.pk},
             ),
         )
         for filters, expected in cases:
@@ -342,7 +363,7 @@ class TestRepairLogisticsSchema(SimpleTestCase, TestLoggerMixin):
                 self.assertIn("NullEnum", enum_refs)
                 enum_ref = next(ref for ref in enum_refs if ref != "NullEnum")
                 self.assertCountEqual(
-                    components[enum_ref]["enum"], ["delivery", "pickup"]
+                    components[enum_ref]["enum"], ["delivery", "pickup", "replacement"]
                 )
                 if name in write_components:
                     self.assertNotIn("logistics_type", component.get("required", []))
@@ -362,6 +383,7 @@ class TestRepairLogisticsSchema(SimpleTestCase, TestLoggerMixin):
                 self.assertFalse(logistics_filter.get("required", False))
                 self.assertIn("null", logistics_filter["description"])
                 self.assertCountEqual(
-                    logistics_filter["schema"]["enum"], ["delivery", "pickup", "null"]
+                    logistics_filter["schema"]["enum"],
+                    ["delivery", "pickup", "replacement", "null"],
                 )
                 self._logger_success(path, "Optional logistics filter documented")

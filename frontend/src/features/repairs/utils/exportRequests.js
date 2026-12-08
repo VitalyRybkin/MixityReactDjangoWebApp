@@ -14,6 +14,14 @@ import { locationOptions, statusOptions } from './request.form.constants.js'
 
 export { formatFilteringDate }
 
+const excelAmount = (value) => {
+    if (value == null) return null
+
+    const amount = Number(value)
+    // Excel retains fifteen significant digits in numeric cells.
+    return Math.abs(amount) < 1e13 ? amount : String(value)
+}
+
 export async function exportRequestsToExcel(requests, filters = {}) {
     const jsonData = requireExcelRows(requests)
 
@@ -25,12 +33,8 @@ export async function exportRequestsToExcel(requests, filters = {}) {
         'Объект': request.construction_object ?? '',
         'Адрес объекта': request.construction_object_address ?? '',
         'Ремонтирующая организация': request.repair_company ?? '',
-        'Сумма заявки': request.request_sum != null
-            ? Number(request.request_sum)
-            : null,
-        'Перевыставлено': request.rebillable_sum != null
-            ? Number(request.rebillable_sum)
-            : null,
+        'Сумма заявки': excelAmount(request.request_sum),
+        'Перевыставлено': excelAmount(request.rebillable_sum),
         'Статус': statusOptions[request.status] ?? request.status ?? '',
         'Место ремонта': locationOptions[request.location] ?? request.location ?? '',
         'Вид заявки': getRepairScenarioLabel(request),

@@ -98,13 +98,15 @@ def repair_context_errors(
             )
 
     if logistics_type is not None:
-        if logistics_type not in ("delivery", "pickup"):
-            errors["logistics_type"] = "Выберите доставку или вывоз."
+        if logistics_type not in ("delivery", "pickup", "replacement"):
+            errors["logistics_type"] = "Выберите доставку, вывоз или замену."
         elif location != "site":
-            errors["logistics_type"] = "Доставка и вывоз выполняются на объекте."
+            errors["logistics_type"] = "Логистические операции выполняются на объекте."
 
         if is_after_return:
-            errors["is_after_return"] = "Для доставки и вывоза этот признак недоступен."
+            errors["is_after_return"] = (
+                "Для логистических операций этот признак недоступен."
+            )
         if construction_object_id is None:
             errors["construction_object"] = "Выберите объект."
         if rental_contract_id is None:

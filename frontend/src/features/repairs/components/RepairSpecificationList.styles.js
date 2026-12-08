@@ -15,7 +15,7 @@ export const repairSpecificationListSx = {
         display: 'grid',
         gridTemplateColumns: {
             xs: 'minmax(0, 1fr)',
-            md: 'minmax(0, 1fr) 40px minmax(76px, 0.35fr) minmax(100px, 0.45fr) auto 48px',
+            md: 'minmax(0, 1fr) 40px minmax(76px, 0.35fr) minmax(85px, 0.45fr) auto minmax(160px, 0.6fr) 48px',
         },
         gap: 0.75,
         alignItems: 'center',

@@ -19,7 +19,6 @@ export default function RepairRequestExecutionFields({
     onChange,
     onSelectChange,
     onAfterReturnChange,
-    hasAgreement,
 
     requestId,
     closingFiles,
@@ -71,7 +70,6 @@ export default function RepairRequestExecutionFields({
                         options={toSelectOptions({ repair: 'Ремонт', ...repairLogisticsLabels })}
                         onChange={(value) => onSelectChange('logistics_type', value === 'repair' ? null : value)}
                         includeAll={false}
-                        disabled={hasAgreement}
                         fullWidth
                     />
                 )}
