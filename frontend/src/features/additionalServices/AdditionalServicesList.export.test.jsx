@@ -89,7 +89,11 @@ beforeEach(() => {
     fetchExport = vi.fn().mockResolvedValue({ data: exportedRows })
     vi.mocked(exportAdditionalServicesToExcel).mockReset()
     vi.mocked(api.get).mockReset().mockImplementation(async (url, config) => {
-        if (url === additionalServicePaths.list) return { data: { count: 11, results: [{ ...listRow, totals }] } }
+        if (url === additionalServicePaths.list) {
+            return {
+                data: { count: 11, results: [{ ...listRow, totals, object_name: 'Площадка № 2', description: 'Перестановка силоса' }] },
+            }
+        }
         if (url === additionalServicePaths.export) return fetchExport(config.params)
         if (url === additionalServicePaths.providers) return { data: [] }
         throw new Error(`Unexpected GET ${url}`)
@@ -103,12 +107,43 @@ afterEach(async () => {
     localStorage.removeItem(storageKey)
 })
 
-it('shows the request’s rebilled total with spaces between thousands', async () => {
-    await renderList(viewPermission)
+it('formats the rebilled total and switches the tooltip between the row and object', async () => {
+    await renderList(viewPermission, deletePermission)
 
-    const headers = [...container.querySelectorAll('thead th')]
-    const rebilledColumn = headers.findIndex((header) => header.textContent === 'Перевыставлено')
+    const headers = [...container.querySelectorAll('thead th')].map((header) => header.textContent)
+    const rebilledColumn = headers.indexOf('Перевыставлено')
     expect(container.querySelectorAll('tbody td')[rebilledColumn]?.textContent).toBe('15 046.40 руб.')
+
+    const row = container.querySelector('tbody tr')
+    const objectCell = row.cells[headers.indexOf('Объект')]
+    const deleteButton = button('Удалить')
+    const anchorBounds = vi.spyOn(deleteButton.parentElement, 'getBoundingClientRect')
+        .mockReturnValue(new DOMRect(300, 10, 40, 40))
+    const hover = async (target, relatedTarget = null) => {
+        await act(async () => {
+            target.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX: 120, clientY: 24, relatedTarget }))
+            target.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 120, clientY: 24 }))
+        })
+        await act(async () => vi.advanceTimersByTimeAsync(100))
+    }
+    const tooltips = () => [...document.querySelectorAll('[role="tooltip"]')].map((tooltip) => tooltip.textContent)
+    vi.useFakeTimers()
+    try {
+        await hover(row.cells[0])
+        expect(tooltips()).toEqual(['Перестановка силоса'])
+
+        await hover(objectCell, row.cells[0])
+        expect(tooltips()).toEqual(['Площадка № 2'])
+
+        await hover(row.cells[0], objectCell)
+        expect(tooltips()).toEqual(['Перестановка силоса'])
+
+        await hover(deleteButton, row.cells[0])
+        expect(tooltips()).toEqual(['Удалить'])
+    } finally {
+        vi.useRealTimers()
+        anchorBounds.mockRestore()
+    }
 })
 
 describe('Additional Services list export', () => {

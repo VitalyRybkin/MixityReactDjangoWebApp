@@ -92,15 +92,16 @@ function RegularRepairAgreementDialog({ request, onClose, onPrinted }) {
             onPrinted()
         } catch (err) {
             const data = err.response?.data
-            const fieldError = data?.errors?.agreement_claimant
+            const errors = data?.errors
+            const fieldError = errors?.agreement_claimant
             if (fieldError) {
                 setClaimantError(Array.isArray(fieldError) ? fieldError.join(' ') : String(fieldError))
             } else {
-                const printError = data?.errors?.with_seal || data?.errors?.customer
-                setError(
-                    (Array.isArray(printError) ? printError.join(' ') : printError) ||
-                    data?.messages?.[0] || firstError(err),
-                )
+                const printError = errors?.with_seal || errors?.customer || Object.values(errors ?? {})[0]
+                const fieldMessage = Array.isArray(printError) ? printError.join(' ') : printError
+                const message = (typeof fieldMessage === 'string' && fieldMessage) ||
+                    data?.messages?.[0] || firstError(err)
+                setError(message?.replace(/^[a-z][a-z0-9_]*:\s*/, ''))
             }
         } finally {
             submitting.current = false

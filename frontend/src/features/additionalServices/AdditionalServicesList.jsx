@@ -18,7 +18,6 @@ import {
     TableHead,
     TableRow,
     TextField,
-    Tooltip,
     Typography,
 } from '@mui/material'
 
@@ -27,6 +26,7 @@ import AppSelectField from '../../components/AppSelectField.jsx'
 import DateRangeFields from '../../components/DateRangeFields.jsx'
 import FilterSummary from '../../components/FilterSummary.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
+import DescriptionTableRow from '../../components/ui/DescriptionTableRow.jsx'
 import ErrorState from '../../components/ui/ErrorState.jsx'
 import AddAction from '../../components/ui/buttons/AddAction.jsx'
 import ApplyAction from '../../components/ui/buttons/ApplyAction.jsx'
@@ -62,6 +62,11 @@ const headerCellSx = {
     fontWeight: 700,
     borderBottom: '1px solid rgba(255, 255, 255, 0.16)',
     backgroundColor: 'rgba(255, 255, 255, 0.08)',
+}
+
+const statusCellSx = {
+    open: sx.filterSummaryValue,
+    closed: { color: 'success.main' },
 }
 
 const toOptions = (record) => Object.entries(record).map(([value, label]) => ({ value, label }))
@@ -458,8 +463,10 @@ export default function AdditionalServicesList() {
 
                     <TableBody>
                         {rows.map((request) => (
-                            <TableRow
+                            <DescriptionTableRow
                                 key={request.id}
+                                description={request.description}
+                                objectTooltip={request.object_name || 'Название объекта не указано'}
                                 hover={!isExporting}
                                 onClick={() => {
                                     if (isExportInProgress()) return
@@ -473,24 +480,20 @@ export default function AdditionalServicesList() {
                                 <TableCell>
                                     {request.customer_name || (request.customer ? `№ ${request.customer}` : '—')}
                                 </TableCell>
-                                <TableCell>
-                                    <Tooltip title={request.object_name || 'Название объекта не указано'}>
-                                        <span>
-                                            {request.object_name ||
-                                                (request.construction_object
-                                                    ? `№ ${request.construction_object}`
-                                                    : '—')}
-                                        </span>
-                                    </Tooltip>
+                                <TableCell data-row-tooltip-object>
+                                    {request.object_name ||
+                                        (request.construction_object ? `№ ${request.construction_object}` : '—')}
                                 </TableCell>
                                 <TableCell>
                                     {request.carrier_name || (request.carrier ? `№ ${request.carrier}` : '—')}
                                 </TableCell>
-                                <TableCell>{STATUSES[request.status] || request.status}</TableCell>
+                                <TableCell sx={statusCellSx[request.status]}>
+                                    {STATUSES[request.status] || request.status}
+                                </TableCell>
                                 <TableCell sx={{ whiteSpace: 'nowrap' }}>
                                     {formatRubles(request.totals?.charge)}
                                 </TableCell>
-                                <TableCell align="right" onClick={(event) => event.stopPropagation()}>
+                                <TableCell data-row-tooltip-excluded align="right" onClick={(event) => event.stopPropagation()}>
                                     {canDelete && (
                                         <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 2 }}>
                                             <DeleteAction
@@ -505,7 +508,7 @@ export default function AdditionalServicesList() {
                                         </Box>
                                     )}
                                 </TableCell>
-                            </TableRow>
+                            </DescriptionTableRow>
                         ))}
                     </TableBody>
                 </Table>
