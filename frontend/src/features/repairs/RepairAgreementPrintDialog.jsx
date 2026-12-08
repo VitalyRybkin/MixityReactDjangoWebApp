@@ -23,7 +23,7 @@ import { firstError } from '../../utils/apiError.js'
 import { useGetClients } from '../clients/utils/clients.queries.js'
 
 import { usePrintRepairAgreement } from './utils/repair.queries.js'
-import { isRepairAgreementEligible } from './utils/request.form.constants.js'
+import { isRepairAgreementEligible } from './utils/repair.request.presentation.js'
 
 const dialogPaddingX = { xs: 3, sm: 5 }
 

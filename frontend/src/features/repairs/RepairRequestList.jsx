@@ -56,8 +56,12 @@ import {
     useGetRepairCompanies,
     useGetRepairRequests,
 } from './utils/repair.queries.js'
-import { getRepairScenarioLabel, repairLogisticsFilterOptions } from './utils/repair.request.presentation.js'
-import { isRepairAgreementEligible, locationOptions, statusOptions } from './utils/request.form.constants.js'
+import {
+    getRepairScenarioLabel,
+    isRepairAgreementEligible,
+    repairLogisticsFilterOptions,
+} from './utils/repair.request.presentation.js'
+import { locationOptions, statusOptions } from './utils/request.form.constants.js'
 
 const PAGE_SIZE = 10
 const STORAGE_KEY = 'repair_requests_filters'
@@ -243,7 +247,6 @@ export default function RepairRequestListPage() {
         if (
             !canPrint ||
             !isRepairAgreementEligible(request) ||
-            !request.has_rebillable_items ||
             exportInProgress.current ||
             agreementLoading.current
         ) {
@@ -258,7 +261,13 @@ export default function RepairRequestListPage() {
                 queryFn: () => fetchRepairRequestDetail(request.id),
                 staleTime: 0,
             })
-            if (!exportInProgress.current && isRepairAgreementEligible(detail)) setAgreementRequest(detail)
+            if (exportInProgress.current) return
+            if (!isRepairAgreementEligible(detail)) {
+                showSnackbar('Сумма возмещения должна быть больше нуля.', 'warning')
+                void queryClient.invalidateQueries({ queryKey: repairRequestsKeys.lists() })
+                return
+            }
+            setAgreementRequest(detail)
         } catch (error) {
             showSnackbar(firstError(error), 'error')
         } finally {
@@ -564,12 +573,12 @@ export default function RepairRequestListPage() {
                                             gap: 2,
                                         }}
                                     >
-                                        {canPrint && isRepairAgreementEligible(request) && (
+                                        {canPrint && (
                                             <PrintAction
                                                 title="Печать соглашения"
                                                 aria-label="Печать соглашения"
                                                 disabled={
-                                                    isExporting || !request.has_rebillable_items || loadingAgreementId !== null
+                                                    isExporting || !isRepairAgreementEligible(request) || loadingAgreementId !== null
                                                 }
                                                 loading={loadingAgreementId === request.id}
                                                 onClick={(event) => handlePrintClaim(event, request)}

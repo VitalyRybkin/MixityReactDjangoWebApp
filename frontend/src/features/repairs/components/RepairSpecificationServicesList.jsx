@@ -9,6 +9,7 @@ import ReferenceItemCreateDialog from '../../../components/ui/dialogs/ReferenceI
 import { withCurrentRepairOption } from '../utils/repair.form.mappers.js'
 import { useCreateRepairService } from '../utils/repair.services.queries.js'
 
+import RepairRebillAmountField from './RepairRebillAmountField.jsx'
 import { repairSpecificationListSx as sx } from './RepairSpecificationList.styles.js'
 
 export default function RepairSpecificationServicesList({
@@ -123,6 +124,8 @@ export default function RepairSpecificationServicesList({
                                 sx={sx.rebillableField}
                             />
 
+                            <RepairRebillAmountField row={row} onChange={onChange} error={rowErrors.rebill_amount} />
+
                             <Box sx={sx.deleteAction}>
                                 <DeleteAction onClick={() => onRemove(row.id)} />
                             </Box>
@@ -140,7 +143,7 @@ export default function RepairSpecificationServicesList({
                 </Typography>
 
                 <Typography variant="body2" color="text.secondary">
-                    (в том числе клиенту: {totalServicesPriceRebillable} руб.)
+                    К перевыставлению: {totalServicesPriceRebillable} руб.
                 </Typography>
             </Box>
 
