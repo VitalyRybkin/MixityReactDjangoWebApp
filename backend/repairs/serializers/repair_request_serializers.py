@@ -1,3 +1,5 @@
+from decimal import Decimal, localcontext
+
 from django.db import transaction
 from rest_framework import serializers
 
@@ -26,6 +28,9 @@ AGREEMENT_METADATA_FIELDS = (
     "agreement_number",
     "agreement_date",
     "agreement_claimant",
+)
+TOTAL_MAX_DIGITS = (
+    38  # A 19-digit amount per line and up to 19 digits in the row count.
 )
 
 
@@ -84,25 +89,32 @@ class RepairRequestSerializer(serializers.ModelSerializer):
         ]
 
 
-class RepairRequestListSerializer(RepairRequestSerializer):
-    has_rebillable_items = serializers.BooleanField(read_only=True)
+class RepairRequestFinancialSerializer(RepairRequestSerializer):
     request_sum = serializers.DecimalField(
-        read_only=True, max_digits=10, decimal_places=2
+        read_only=True, max_digits=TOTAL_MAX_DIGITS, decimal_places=2
     )
     rebillable_sum = serializers.DecimalField(
-        read_only=True, max_digits=12, decimal_places=2
+        read_only=True, max_digits=TOTAL_MAX_DIGITS, decimal_places=2
     )
 
     class Meta(RepairRequestSerializer.Meta):
         fields = RepairRequestSerializer.Meta.fields + [
-            "has_rebillable_items",
-            "description",
             "request_sum",
             "rebillable_sum",
         ]
 
 
-class RepairRequestReadSerializer(RepairRequestSerializer):
+class RepairRequestListSerializer(RepairRequestFinancialSerializer):
+    has_rebillable_items = serializers.BooleanField(read_only=True)
+
+    class Meta(RepairRequestFinancialSerializer.Meta):
+        fields = RepairRequestFinancialSerializer.Meta.fields + [
+            "has_rebillable_items",
+            "description",
+        ]
+
+
+class RepairRequestReadSerializer(RepairRequestFinancialSerializer):
     """
     Serializer for reading RepairRequest.
     """
@@ -116,8 +128,8 @@ class RepairRequestReadSerializer(RepairRequestSerializer):
         allow_null=True,
     )
 
-    class Meta(RepairRequestSerializer.Meta):
-        fields = RepairRequestSerializer.Meta.fields + [
+    class Meta(RepairRequestFinancialSerializer.Meta):
+        fields = RepairRequestFinancialSerializer.Meta.fields + [
             "description",
             "inspection_description",
             "closing_description",
@@ -128,6 +140,24 @@ class RepairRequestReadSerializer(RepairRequestSerializer):
             "agreement_claimant_name",
         ]
         read_only_fields = AGREEMENT_METADATA_FIELDS
+
+    def to_representation(self, instance: RepairRequest) -> dict:
+        data = super().to_representation(instance)
+        # Use the same specification snapshot as the rows in this response.
+        with localcontext(prec=TOTAL_MAX_DIGITS):
+            expenses = reimbursement = Decimal("0.00")
+            for row in data["specifications"]:
+                if row["price_per_item"] is not None:
+                    expenses += Decimal(row["quantity"]) * Decimal(
+                        row["price_per_item"]
+                    )
+                if row["is_rebillable"]:
+                    reimbursement += Decimal(row["rebill_amount"])
+        data["request_sum"] = self.fields["request_sum"].to_representation(expenses)
+        data["rebillable_sum"] = self.fields["rebillable_sum"].to_representation(
+            reimbursement
+        )
+        return data
 
 
 class RepairRequestWriteSerializer(serializers.ModelSerializer):
@@ -145,7 +175,7 @@ class RepairRequestWriteSerializer(serializers.ModelSerializer):
         choices=RepairRequest.LogisticsType.choices,
         required=False,
         allow_null=True,
-        help_text="Доставка, вывоз или null для ремонта.",
+        help_text="Доставка, вывоз, замена или null для ремонта.",
     )
     construction_object = serializers.PrimaryKeyRelatedField(
         queryset=ConstructionObject.objects.active(),
@@ -367,12 +397,12 @@ class RepairRequestExportReadSerializer(serializers.ModelSerializer):
         read_only=True,
     )
     request_sum = serializers.DecimalField(
-        max_digits=12,
+        max_digits=TOTAL_MAX_DIGITS,
         decimal_places=2,
         read_only=True,
     )
     rebillable_sum = serializers.DecimalField(
-        max_digits=12,
+        max_digits=TOTAL_MAX_DIGITS,
         decimal_places=2,
         read_only=True,
     )

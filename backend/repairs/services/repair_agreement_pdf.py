@@ -192,23 +192,32 @@ def _specification_table(
             )
         ]
     ]
+    number_widths = [57.0, 78.0, 99.0]
     for index, line in enumerate(lines, start=1):
         description = escape(" ".join(line.description.split()))
         name = escape(" ".join(line.name.split()))
         if description:
             name = f"<b>{name}</b><br/>{description}"
+        values = (
+            _money(line.quantity),
+            "-" if line.unit_price is None else _money(line.unit_price),
+            _money(line.amount),
+        )
+        for column, value in enumerate(values):
+            number_widths[column] = max(
+                number_widths[column],
+                pdfmetrics.stringWidth(value, number.fontName, number.fontSize) + 13,
+            )
         rows.append(
             [
                 _paragraph(str(index), number),
                 Paragraph(name, body),
-                _paragraph(_money(line.quantity), number),
-                _paragraph(_money(line.unit_price), number),
-                _paragraph(_money(line.amount), number),
+                *[_paragraph(value, number) for value in values],
             ]
         )
     table = LongTable(
         rows,
-        colWidths=[26, width - 260, 57, 78, 99],
+        colWidths=[26, width - 26 - sum(number_widths), *number_widths],
         repeatRows=1,
         splitInRow=1,
         hAlign="LEFT",
@@ -468,6 +477,14 @@ def render_agreement_pdf(
                     _specification_table(lines, width, cell, cell_head, number),
                 ]
             )
+
+    if any(line.unit_price is None for line in data.lines):
+        story.append(
+            _paragraph(
+                "Если цена за единицу не указана, возмещение установлено за всю позицию.",
+                ParagraphStyle("AgreementTableNote", parent=body, spaceBefore=4),
+            )
+        )
 
     rubles, kopecks = f"{data.total:,.2f}".replace(",", " ").split(".")
     words = num2words(
