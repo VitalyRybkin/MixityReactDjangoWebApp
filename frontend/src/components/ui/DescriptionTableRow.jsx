@@ -23,7 +23,13 @@ export default function DescriptionTableRow({ description, objectTooltip, ...row
             onOpen={(event) => setActiveTooltip(getTooltip(event.target))}
             onClose={() => setActiveTooltip(null)}
             slotProps={{
-                tooltip: { sx: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } },
+                tooltip: {
+                    sx: {
+                        whiteSpace: 'pre-wrap',
+                        overflowWrap: 'anywhere',
+                        ...(activeTooltip === 'description' && { maxWidth: 'min(400px, calc(100vw - 32px))' }),
+                    },
+                },
                 transition: { timeout: { exit: 0 } },
             }}
         >

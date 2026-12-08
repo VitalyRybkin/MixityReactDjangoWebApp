@@ -472,33 +472,32 @@ describe('repair request operations in the journal and export', () => {
             '15 046.40 руб.', '0.00 руб.',
         ])
         const [describedRow, blankRow] = rows
-        await act(async () => {
-            blankRow.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
-            await new Promise((resolve) => setTimeout(resolve, 120))
-        })
-        expect(document.querySelector('[role="tooltip"]')).toBeNull()
-
-        await act(async () => {
-            describedRow.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
-            await new Promise((resolve) => setTimeout(resolve, 120))
-        })
-        expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Замена шланга')
-
-        await act(async () => {
-            target(describedRow).dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
-            await new Promise((resolve) => setTimeout(resolve, 120))
-        })
-        expect([...document.querySelectorAll('[role="tooltip"]')].map((tooltip) => tooltip.textContent)).toEqual([
-            tooltipText,
-        ])
-
-        if (tooltipText === 'Address') {
+        const tooltips = () => [...document.querySelectorAll('[role="tooltip"]')].map((tooltip) => tooltip.textContent)
+        const hover = async (element) => {
             await act(async () => {
-                describedRow.cells[0].dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+                element.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
             })
-            expect([...document.querySelectorAll('[role="tooltip"]')].map((tooltip) => tooltip.textContent)).toEqual([
-                'Замена шланга',
-            ])
+            // Let the hover update commit before advancing the tooltip transition.
+            await act(async () => vi.advanceTimersByTimeAsync(100))
+        }
+
+        vi.useFakeTimers()
+        try {
+            await hover(blankRow)
+            expect(tooltips()).toEqual([])
+
+            await hover(describedRow)
+            expect(tooltips()).toEqual(['Замена шланга'])
+
+            await hover(target(describedRow))
+            expect(tooltips()).toEqual([tooltipText])
+
+            if (tooltipText === 'Address') {
+                await hover(describedRow.cells[0])
+                expect(tooltips()).toEqual(['Замена шланга'])
+            }
+        } finally {
+            vi.useRealTimers()
         }
     })
 
