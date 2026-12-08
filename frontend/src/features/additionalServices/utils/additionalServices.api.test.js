@@ -5,7 +5,7 @@ import api from '../../../api.js'
 import {
     additionalServicePaths,
     createAdditionalService,
-    getAdditionalServiceProviders,
+    getAdditionalServiceCarriers,
     updateAdditionalService,
 } from './additionalServices.api.js'
 import { toForm, toPayload } from './additionalServices.logic.js'
@@ -32,16 +32,18 @@ const saved = {
     carrier: 4,
     carrier_name: 'Транспорт Север',
     description: '',
-    items: [{
-        id: 30,
-        name: 'Манипулятор',
-        transport_service: 15,
-        quantity: '0.000',
-        cost_per_unit: '100.00',
-        rebill_amount: '150.00',
-        is_rebillable: true,
-        sort_order: 0,
-    }],
+    items: [
+        {
+            id: 30,
+            name: 'Манипулятор',
+            transport_service: 15,
+            quantity: '0.000',
+            cost_per_unit: '100.00',
+            rebill_amount: '150.00',
+            is_rebillable: true,
+            sort_order: 0,
+        },
+    ],
     totals: { cost: '0.00', charge: '150.00', margin: '150.00' },
 }
 
@@ -54,14 +56,16 @@ const expectedPayload = {
     rental_contract: 8,
     carrier: 4,
     description: '',
-    items: [{
-        name: 'Манипулятор',
-        transport_service: 15,
-        quantity: '0',
-        cost_per_unit: '100.00',
-        rebill_amount: '150.00',
-        is_rebillable: true,
-    }],
+    items: [
+        {
+            name: 'Манипулятор',
+            transport_service: 15,
+            quantity: '0',
+            cost_per_unit: '100.00',
+            rebill_amount: '150.00',
+            is_rebillable: true,
+        },
+    ],
 }
 
 beforeEach(() => vi.resetAllMocks())
@@ -75,11 +79,11 @@ describe('Additional Services carrier and transport API', () => {
         api.get.mockResolvedValueOnce({ data: carriers }).mockResolvedValueOnce({ data: services })
         api.post.mockResolvedValueOnce({ data: newService })
 
-        await expect(getAdditionalServiceProviders()).resolves.toEqual(carriers)
+        await expect(getAdditionalServiceCarriers()).resolves.toEqual(carriers)
         await expect(fetchAdditionalTransportServices()).resolves.toEqual(services)
         await expect(createAdditionalTransportService(newService.name)).resolves.toEqual(newService)
 
-        expect(api.get.mock.calls).toEqual([[additionalServicePaths.providers], [transportUrl]])
+        expect(api.get.mock.calls).toEqual([[additionalServicePaths.carriers], [transportUrl]])
         expect(api.post).toHaveBeenCalledExactlyOnceWith(transportUrl, { name: newService.name })
     })
 
@@ -98,11 +102,14 @@ describe('Additional Services carrier and transport API', () => {
 
     it('omits unchanged relations on PATCH and includes a changed carrier and transport specification', async () => {
         const form = toForm(saved)
-        const payload = toPayload({
-            ...form,
-            carrier: '9',
-            items: [{ ...form.items[0], quantity: '1,5' }],
-        }, saved)
+        const payload = toPayload(
+            {
+                ...form,
+                carrier: '9',
+                items: [{ ...form.items[0], quantity: '1,5' }],
+            },
+            saved,
+        )
         const updated = {
             ...saved,
             carrier: 9,

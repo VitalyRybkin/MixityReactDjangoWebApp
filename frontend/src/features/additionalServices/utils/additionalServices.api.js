@@ -1,10 +1,11 @@
 import api from '../../../api.js'
+
 import { makeFilterParams, makeParams } from './additionalServices.logic.js'
 
 export const additionalServicePaths = {
     list: '/api/additional_services/',
     detail: (id) => `/api/additional_services/${id}/`,
-    providers: '/api/additional_services/providers/',
+    carriers: '/api/additional_services/carriers/',
     export: '/api/additional_services/export/',
 }
 
@@ -39,8 +40,8 @@ export const deleteAdditionalService = async (id) => {
     return id
 }
 
-export const getAdditionalServiceProviders = async () => {
-    const { data } = await api.get(additionalServicePaths.providers)
+export const getAdditionalServiceCarriers = async () => {
+    const { data } = await api.get(additionalServicePaths.carriers)
     return data
 }
 

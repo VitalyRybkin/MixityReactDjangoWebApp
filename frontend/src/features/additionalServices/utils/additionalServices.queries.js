@@ -7,7 +7,7 @@ import {
     deleteAdditionalService,
     fetchExportAdditionalServices,
     getAdditionalService,
-    getAdditionalServiceProviders,
+    getAdditionalServiceCarriers,
     getAdditionalServices,
     updateAdditionalService,
 } from './additionalServices.api.js'
@@ -21,7 +21,7 @@ export const additionalServiceKeys = {
     all,
     list: (filters, page) => [...all, 'list', filterKey(filters), page],
     detail: (id) => [...all, 'detail', String(id)],
-    providers: () => [...all, 'providers'],
+    carriers: () => [...all, 'carriers'],
     services_export: (filters) => [...all, 'services_export', filterKey(filters)],
 }
 
@@ -40,8 +40,8 @@ export const useAdditionalService = (id) =>
 
 export const useAdditionalServiceProviders = () =>
     useQuery({
-        queryKey: additionalServiceKeys.providers(),
-        queryFn: getAdditionalServiceProviders,
+        queryKey: additionalServiceKeys.carriers(),
+        queryFn: getAdditionalServiceCarriers,
         staleTime: 5 * 60 * 1000,
     })
 
