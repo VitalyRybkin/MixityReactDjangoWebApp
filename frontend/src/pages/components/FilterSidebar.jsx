@@ -27,6 +27,7 @@ export default function FilterSidebar({
     setOpen,
     draftFilters,
     handleDraftFilterChange,
+    onDateBlur,
     onApply,
     onPresetClick,
     selectedPreset,
@@ -49,6 +50,7 @@ export default function FilterSidebar({
             <DateRangeFields
                 filters={draftFilters}
                 onChange={handleDraftFilterChange}
+                onDateBlur={onDateBlur}
                 fromField="dateFrom"
                 toField="dateTo"
                 fromId="orders-date-from"

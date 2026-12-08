@@ -2,9 +2,10 @@ import { useFilters } from '../../../hooks/useFilters.js'
 import { getPresetRange } from '../../../pages/utils/orders.date-filters.js'
 
 export function useOrdersFilters(storageKey, initialDefaults) {
-    const { filters, draftFilters, setDraftFilters, applyFilters, handleDraftFilterChange } = useFilters(
+    const { filters, draftFilters, setDraftFilters, applyFilters, handleDraftFilterChange, handleDateBlur } = useFilters(
         initialDefaults,
         storageKey,
+        { clampDateRange: true },
     )
 
     const selectedPreset = draftFilters.selectedPreset ?? null
@@ -35,5 +36,6 @@ export function useOrdersFilters(storageKey, initialDefaults) {
         applyFilters,
         handlePresetClick,
         handleDraftFilterChange,
+        handleDateBlur,
     }
 }

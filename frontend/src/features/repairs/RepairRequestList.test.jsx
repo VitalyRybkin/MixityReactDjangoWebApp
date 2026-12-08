@@ -4,7 +4,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, defaultScheduler, notifyManager } from '@tanstack/react-query'
 import { saveAs } from 'file-saver'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -154,6 +154,10 @@ const refreshVisibleList = async () => {
 }
 
 beforeEach(() => {
+    // Let async act flush query notifications before a test action completes.
+    notifyManager.setScheduler(queueMicrotask)
+    // jsdom has no layout. Give the dropdown anchors a measurable rectangle.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 200, 40))
     vi.mocked(api.get).mockReset()
     vi.mocked(api.delete).mockReset()
     vi.mocked(api.post).mockReset()
@@ -195,6 +199,8 @@ beforeEach(() => {
 afterEach(async () => {
     await act(async () => root.unmount())
     client.clear()
+    notifyManager.setScheduler(defaultScheduler)
+    vi.restoreAllMocks()
     globalThis.Blob = browserBlob
     container.remove()
     localStorage.clear()
@@ -414,20 +420,56 @@ const pdfResponse = () => ({
 const chooseFilter = async (id, name) => {
     const select = container.querySelector(`#${id}[role="combobox"]`)
     expect(select).not.toBeNull()
-    const anchorBounds = vi.spyOn(select.parentElement, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 200, 40))
-    try {
-        await act(async () => select.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })))
-        const option = [...document.querySelectorAll('[role="option"]')].find((item) => item.textContent === name)
-        await click(option)
-    } finally {
-        anchorBounds.mockRestore()
-    }
+    await act(async () => select.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })))
+    const option = [...document.querySelectorAll('[role="option"]')].find((item) => item.textContent === name)
+    await click(option)
 }
 const openFilters = () => click(
     [...container.querySelectorAll('button')].find((element) => element.textContent === 'Фильтры'),
 )
 
 describe('repair request operations in the journal and export', () => {
+    it('corrects a reversed date range before requesting repairs', async () => {
+        localStorage.setItem('repair_requests_filters', JSON.stringify({
+            dateFrom: '2026-11-01',
+            dateTo: '2026-11-19',
+        }))
+        await renderList(1)
+        await openFilters()
+
+        const from = container.querySelector('#repair-date-from')
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(from, '2026-11-20')
+            from.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+        expect(from.value).toBe('2026-11-20')
+        await act(async () => from.dispatchEvent(new FocusEvent('focusout', { bubbles: true })))
+        expect(from.value).toBe('2026-11-19')
+
+        await click(button('Применить'))
+        await eventually(() => expect(api.get).toHaveBeenLastCalledWith(LIST_URL, {
+            params: expect.objectContaining({ date_from: '2026-11-19', date_to: '2026-11-19' }),
+        }))
+    })
+
+    it('displays grouped request and rebillable totals, including zero rebilled', async () => {
+        await renderList(2, {
+            rows: [
+                { ...request(1), request_sum: '20000.00', rebillable_sum: '15046.40' },
+                { ...request(2), rebillable_sum: '0.00' },
+            ],
+        })
+
+        const headers = [...container.querySelectorAll('thead th')].map((cell) => cell.textContent)
+        const rows = [...container.querySelectorAll('tbody tr')]
+        expect(rows.map((row) => row.cells[headers.indexOf('Сумма')].textContent)).toEqual([
+            '20 000.00 руб.', '100.00 руб.',
+        ])
+        expect(rows.map((row) => row.cells[headers.indexOf('Перевыставлено')].textContent)).toEqual([
+            '15 046.40 руб.', '0.00 руб.',
+        ])
+    })
+
     it('labels all four scenarios and limits agreement actions to regular repairs', async () => {
         enablePrinting()
         await renderList(4, { rows: scenarios })

@@ -2,7 +2,7 @@ import { Box, Card, CardActions, CardContent, Divider, Stack, Typography } from 
 
 import FileUploadAction from '../../../components/FileUploadAction.jsx'
 import DeleteAction from '../../../components/ui/buttons/DeleteAction.jsx'
-import { formatDateTime, formatTime } from '../../../utils/DateTimeFormatting.js'
+import { formatDateTime, formatDeliveryWindow } from '../../../utils/DateTimeFormatting.js'
 import { ORDER_STATUS_LABELS } from '../../../utils/localeDataGridText.js'
 
 const sx = {
@@ -85,7 +85,7 @@ export default function OrderMobileCard({
     canDelete = false,
     canManageUpd = false,
 }) {
-    const deliveryWindow = `${formatTime(order.delivery_from)} – ${formatTime(order.delivery_to)}`
+    const deliveryWindow = formatDeliveryWindow(order.delivery_from, order.delivery_to)
     const status = ORDER_STATUS_LABELS[order.status] ?? order.status ?? '—'
 
     return (

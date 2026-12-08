@@ -43,6 +43,7 @@ import { filteriSummarySx as sx } from '../../styles/filterSummary.styles.js'
 import { formatDateYear } from '../../utils/DateTimeFormatting.js'
 import { firstError } from '../../utils/apiError.js'
 import { formatFilteringDate } from '../../utils/excelExport.js'
+import { formatRubles } from '../../utils/formatRubles.js'
 import { useGetCustomerContracts, useGetCustomerObjects, useGetCustomers } from '../customers/utils/customers.queries.js'
 
 import { DIRECTIONS, INITIAL_FILTERS, STATUS_OPTIONS, STATUSES } from './utils/additionalServices.constants.js'
@@ -90,6 +91,7 @@ function MultiFilter({ id, label, value = [], choices, onChange }) {
                 labelId={`${id}-label`}
                 id={id}
                 label={label}
+                variant="outlined"
                 multiple
                 value={Array.isArray(value) ? value : []}
                 onChange={(event) => {
@@ -127,9 +129,10 @@ export default function AdditionalServicesList() {
         severity: 'success',
     })
 
-    const { filters, draftFilters, applyFilters, resetFilters, handleDraftFilterChange } = useFilters(
+    const { filters, draftFilters, applyFilters, resetFilters, handleDraftFilterChange, handleDateBlur } = useFilters(
         INITIAL_FILTERS,
         STORAGE_KEY,
+        { clampDateRange: true },
     )
 
     const fetchExport = useExportAdditionalServices()
@@ -184,6 +187,11 @@ export default function AdditionalServicesList() {
             handleDraftFilterChange('objectId', '')
             handleDraftFilterChange('rentalContractId', '')
         }
+    }
+
+    const handleFilterDateBlur = (field) => {
+        if (isExportInProgress()) return
+        handleDateBlur(field)
     }
 
     const handleApplyFilters = () => {
@@ -329,6 +337,7 @@ export default function AdditionalServicesList() {
                     <DateRangeFields
                         filters={draftFilters}
                         onChange={updateDraft}
+                        onDateBlur={handleFilterDateBlur}
                         fromId="as-date-from"
                         toId="as-date-to"
                     />
@@ -440,6 +449,7 @@ export default function AdditionalServicesList() {
                             <TableCell sx={headerCellSx}>Объект</TableCell>
                             <TableCell sx={headerCellSx}>Перевозчик</TableCell>
                             <TableCell sx={headerCellSx}>Статус</TableCell>
+                            <TableCell sx={headerCellSx}>Перевыставлено</TableCell>
                             <TableCell sx={headerCellSx} align="right">
                                 Действия
                             </TableCell>
@@ -477,6 +487,9 @@ export default function AdditionalServicesList() {
                                     {request.carrier_name || (request.carrier ? `№ ${request.carrier}` : '—')}
                                 </TableCell>
                                 <TableCell>{STATUSES[request.status] || request.status}</TableCell>
+                                <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                                    {formatRubles(request.totals?.charge)}
+                                </TableCell>
                                 <TableCell align="right" onClick={(event) => event.stopPropagation()}>
                                     {canDelete && (
                                         <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 2 }}>

@@ -59,7 +59,7 @@ export default function OrderFilteringPage() {
     const products = orderResources?.products ?? []
     const uploadUpd = useUploadUpd()
 
-    const { formattedFilters, draftFilters, applyFilters, handleDraftFilterChange } = useOrdersFilters(
+    const { formattedFilters, draftFilters, applyFilters, handleDraftFilterChange, handleDateBlur } = useOrdersFilters(
         STORAGE_KEY,
         initialDefaults,
     )
@@ -148,6 +148,7 @@ export default function OrderFilteringPage() {
                 <DateRangeFields
                     filters={draftFilters}
                     onChange={handleDraftFilterChange}
+                    onDateBlur={handleDateBlur}
                     fromId="orders-date-from"
                     toId="orders-date-to"
                 />

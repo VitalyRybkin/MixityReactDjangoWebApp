@@ -261,26 +261,24 @@ const TopBarNav = () => {
                     <Can any={SERVICE_PERMISSIONS}>
                         <MenuItems items={SERVICE_ITEMS} onClick={handleCloseMobileMenu} />
                     </Can>
-                ) : (
-                    <>
-                        <Can any={REFERENCE_PERMISSIONS}>
-                            <MenuItem onClick={() => setMobileReferencesOpen(true)}>
-                                Справочники
-                            </MenuItem>
-                        </Can>
-                        <Can any={SERVICE_PERMISSIONS}>
-                            <MenuItem onClick={() => setMobileServicesOpen(true)}>
-                                Услуги
-                            </MenuItem>
-                        </Can>
-                        <MenuItems items={NAV_ITEMS} onClick={handleCloseMobileMenu} />
-                        <Can permission={PERMISSIONS.catalog.view}>
-                            <MenuItem component={NavLink} to="/catalog" onClick={handleCloseMobileMenu} sx={sx.menuItem}>
-                                Каталог
-                            </MenuItem>
-                        </Can>
-                    </>
-                )}
+                ) : [
+                    <Can key="references" any={REFERENCE_PERMISSIONS}>
+                        <MenuItem onClick={() => setMobileReferencesOpen(true)}>
+                            Справочники
+                        </MenuItem>
+                    </Can>,
+                    <Can key="services" any={SERVICE_PERMISSIONS}>
+                        <MenuItem onClick={() => setMobileServicesOpen(true)}>
+                            Услуги
+                        </MenuItem>
+                    </Can>,
+                    <MenuItems key="navigation" items={NAV_ITEMS} onClick={handleCloseMobileMenu} />,
+                    <Can key="catalog" permission={PERMISSIONS.catalog.view}>
+                        <MenuItem component={NavLink} to="/catalog" onClick={handleCloseMobileMenu} sx={sx.menuItem}>
+                            Каталог
+                        </MenuItem>
+                    </Can>,
+                ]}
             </Menu>
         </>
     )

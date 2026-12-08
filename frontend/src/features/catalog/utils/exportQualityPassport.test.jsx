@@ -1,3 +1,5 @@
+import { act } from 'react'
+
 import { expect, it, vi } from 'vitest'
 
 import { exportQualityPassport } from './exportQualityPassport.jsx'
@@ -19,7 +21,7 @@ it.each(['28.345', '28.340', '29.000'])(
         }
         html2pdf.mockReturnValue(worker)
 
-        const file = await exportQualityPassport(
+        const file = await act(() => exportQualityPassport(
             {
                 id: 42,
                 number: 54672,
@@ -29,7 +31,7 @@ it.each(['28.345', '28.340', '29.000'])(
                 specifications: [],
             },
             { mode: 'file' },
-        )
+        ))
 
         const [[page]] = worker.from.mock.calls
         expect(page.querySelector('h1').textContent).toBe('ПАСПОРТ КАЧЕСТВА № 54672')

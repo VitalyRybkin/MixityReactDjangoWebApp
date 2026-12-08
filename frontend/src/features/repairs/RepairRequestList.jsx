@@ -40,6 +40,7 @@ import { formatDate } from '../../pages/utils/orders.date-filters.js'
 import { filteriSummarySx as sx } from '../../styles/filterSummary.styles.js'
 import { formatDateYear } from '../../utils/DateTimeFormatting.js'
 import { firstError } from '../../utils/apiError.js'
+import { formatRubles } from '../../utils/formatRubles.js'
 import { useGetCustomerObjects, useGetCustomers } from '../customers/utils/customers.queries.js'
 
 import RepairAgreementPrintDialog from './RepairAgreementPrintDialog.jsx'
@@ -78,6 +79,8 @@ const headerCellSx = {
     backgroundColor: 'rgba(255, 255, 255, 0.08)',
 }
 
+const amountCellSx = { whiteSpace: 'nowrap' }
+
 export default function RepairRequestListPage() {
     const navigate = useNavigate()
     const queryClient = useQueryClient()
@@ -113,9 +116,10 @@ export default function RepairRequestListPage() {
         })
     }
 
-    const { filters, draftFilters, applyFilters, resetFilters, handleDraftFilterChange } = useFilters(
+    const { filters, draftFilters, applyFilters, resetFilters, handleDraftFilterChange, handleDateBlur } = useFilters(
         initialDefaults,
         STORAGE_KEY,
+        { clampDateRange: true },
     )
 
     const fetchExport = useExportRequests()
@@ -154,6 +158,11 @@ export default function RepairRequestListPage() {
     const handleFilterChange = (field, value) => {
         if (exportInProgress.current) return
         handleDraftFilterChange(field, value)
+    }
+
+    const handleFilterDateBlur = (field) => {
+        if (exportInProgress.current) return
+        handleDateBlur(field)
     }
 
     const handleCustomerChange = (value) => {
@@ -400,6 +409,7 @@ export default function RepairRequestListPage() {
                     <DateRangeFields
                         filters={draftFilters}
                         onChange={handleFilterChange}
+                        onDateBlur={handleFilterDateBlur}
                         disabled={isExporting}
                         fromId="repair-date-from"
                         toId="repair-date-to"
@@ -496,6 +506,7 @@ export default function RepairRequestListPage() {
                             <TableCell sx={headerCellSx}>Статус</TableCell>
                             <TableCell sx={headerCellSx}>Вид заявки</TableCell>
                             <TableCell sx={headerCellSx}>Сумма</TableCell>
+                            <TableCell sx={headerCellSx}>Перевыставлено</TableCell>
                             <TableCell sx={headerCellSx}>Действия</TableCell>
                         </TableRow>
                     </TableHead>
@@ -527,7 +538,13 @@ export default function RepairRequestListPage() {
 
                                 <TableCell>{getRepairScenarioLabel(request)}</TableCell>
 
-                                <TableCell>{request.request_sum} руб.</TableCell>
+                                <TableCell sx={amountCellSx}>
+                                    {formatRubles(request.request_sum)}
+                                </TableCell>
+
+                                <TableCell sx={amountCellSx}>
+                                    {formatRubles(request.rebillable_sum)}
+                                </TableCell>
 
                                 <TableCell align="right" onClick={(event) => event.stopPropagation()}>
                                     <Box

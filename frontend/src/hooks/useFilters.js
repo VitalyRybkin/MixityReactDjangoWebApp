@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import dayjs from 'dayjs'
 
@@ -50,26 +50,49 @@ const saveFiltersToStorage = (storageKey, filters) => {
     }
 }
 
-export function useFilters(initialDefaults, storageKey = null) {
-    const [filters, setFilters] = useState(() => loadFiltersFromStorage(storageKey, initialDefaults))
+const clampRange = (filters, field) => {
+    const { dateFrom, dateTo } = filters
+    if (!dateFrom || !dateTo || dateFrom <= dateTo) return filters
 
-    const [draftFilters, setDraftFilters] = useState(() => loadFiltersFromStorage(storageKey, initialDefaults))
+    return {
+        ...filters,
+        [field]: field === 'dateTo' ? dateFrom : dateTo,
+        selectedPreset: null,
+    }
+}
+
+export function useFilters(initialDefaults, storageKey = null, { clampDateRange = false } = {}) {
+    const loadInitialFilters = () => {
+        const saved = loadFiltersFromStorage(storageKey, initialDefaults)
+        return clampDateRange ? clampRange(saved, 'dateFrom') : saved
+    }
+
+    const [filters, setFilters] = useState(loadInitialFilters)
+    const [draftFilters, setDraftFilters] = useState(loadInitialFilters)
+    const lastEditedDate = useRef('dateFrom')
 
     const applyFilters = () => {
         const nextFilters = { ...draftFilters }
+        const applied = clampDateRange ? clampRange(nextFilters, lastEditedDate.current) : nextFilters
 
-        setFilters(nextFilters)
-        saveFiltersToStorage(storageKey, nextFilters)
+        if (applied !== nextFilters) setDraftFilters(applied)
+        setFilters(applied)
+        saveFiltersToStorage(storageKey, applied)
     }
 
     const handleDraftFilterChange = (field, value) => {
         const isDateField = field === 'dateFrom' || field === 'dateTo'
+        if (isDateField) lastEditedDate.current = field
 
         setDraftFilters((prev) => ({
             ...prev,
-            [field]: isDateField && value ? dayjs(value).format('YYYY-MM-DD') : value,
+            [field]: isDateField && value && !clampDateRange ? dayjs(value).format('YYYY-MM-DD') : value,
             ...(isDateField ? { selectedPreset: null } : {}),
         }))
+    }
+
+    const handleDateBlur = (field) => {
+        if (clampDateRange) setDraftFilters((prev) => clampRange(prev, field))
     }
 
     const resetFilters = () => {
@@ -90,5 +113,6 @@ export function useFilters(initialDefaults, storageKey = null) {
         applyFilters,
         resetFilters,
         handleDraftFilterChange,
+        handleDateBlur,
     }
 }
