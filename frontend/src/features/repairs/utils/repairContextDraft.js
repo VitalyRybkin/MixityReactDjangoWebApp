@@ -1,7 +1,6 @@
 import { changeRepairContext, getRepairRelationId } from './repair.form.mappers.js'
 
 // Preserve only the rental-related fields, using their original representations.
-// In particular, null rental_contract retains the existing auto-selection logic.
 const pickRentalContext = (form) => ({
     customerId: form.customerId,
     construction_object: form.construction_object,

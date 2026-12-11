@@ -75,7 +75,8 @@ class TestRepairLogistics(TestCase, TestLoggerMixin):
                 response = self.api.post(
                     self.list_url,
                     {
-                        **self.payload,
+                        "repair_company": self.company.pk,
+                        "construction_object": self.construction_object.pk,
                         "logistics_type": logistics_type,
                         "description": "Move equipment to the site",
                         "specifications": specifications,
@@ -86,6 +87,7 @@ class TestRepairLogistics(TestCase, TestLoggerMixin):
                 request_id = response.data["id"]
                 created[request_id] = logistics_type
                 self.assertEqual(response.data["logistics_type"], logistics_type)
+                self.assertIsNone(response.data["rental_contract"])
                 RepairRequest.objects.get(pk=request_id).full_clean()
                 detail_url = f"{self.list_url}{request_id}/"
                 response = self.api.patch(
@@ -149,7 +151,6 @@ class TestRepairLogistics(TestCase, TestLoggerMixin):
             ({"location": "workshop"}, "logistics_type"),
             ({"is_after_return": True}, "is_after_return"),
             ({"construction_object_id": None}, "construction_object"),
-            ({"rental_contract_id": None}, "rental_contract"),
             ({"rental_contract_id": self.other_contract.pk}, "rental_contract"),
             ({"repair_company_id": None}, "repair_company"),
             ({"repair_company_id": self.inactive_company.pk}, "repair_company"),
@@ -199,7 +200,6 @@ class TestRepairLogistics(TestCase, TestLoggerMixin):
 
         for changes, error_field in (
             ({"location": "workshop"}, "logistics_type"),
-            ({"rental_contract": None}, "rental_contract"),
             ({"rental_contract": self.other_contract.pk}, "rental_contract"),
         ):
             with self.subTest(changes=changes):
@@ -212,17 +212,20 @@ class TestRepairLogistics(TestCase, TestLoggerMixin):
         self.assertEqual(repair.rental_contract_id, self.contract.pk)
 
         response = self.api.patch(
-            detail_url, {"logistics_type": "replacement"}, format="json"
+            detail_url,
+            {"logistics_type": "replacement", "rental_contract": None},
+            format="json",
         )
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["logistics_type"], "replacement")
+        self.assertIsNone(response.data["rental_contract"])
 
         response = self.api.patch(detail_url, {"logistics_type": None}, format="json")
         self.assertEqual(response.status_code, 200, response.data)
         self.assertIsNone(response.data["logistics_type"])
         self._logger_success("PATCH", "Cleared the logistics type")
 
-    def test_legacy_site_request_requires_links_before_conversion(self) -> None:
+    def test_legacy_site_request_requires_an_object_before_conversion(self) -> None:
         self._logger_header("REPAIR LOGISTICS: CONVERT A LEGACY SITE REQUEST")
         legacy = RepairRequest.objects.create(repair_company=self.company)
         detail_url = f"{self.list_url}{legacy.pk}/"
@@ -236,10 +239,10 @@ class TestRepairLogistics(TestCase, TestLoggerMixin):
         )
         self.assertEqual(response.status_code, 400, response.data)
         self.assertIn("construction_object", response.data["errors"])
-        self.assertIn("rental_contract", response.data["errors"])
+        self.assertNotIn("rental_contract", response.data["errors"])
         self._logger_success(
             "Legacy site request",
-            "Accepted a description update and required rental links for pickup",
+            "Accepted a description update and required an object for pickup",
         )
 
     def test_database_rejects_workshop_logistics(self) -> None:

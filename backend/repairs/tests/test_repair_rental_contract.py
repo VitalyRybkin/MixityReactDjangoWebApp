@@ -11,6 +11,7 @@ from order.tests.factories import (
     CustomerFactory,
     RentalContractFactory,
 )
+from repairs.models import RepairCompany
 from repairs.models.repair_request import RepairRequest
 from repairs.serializers.repair_request_serializers import (
     RepairRequestReadSerializer,
@@ -29,13 +30,27 @@ class TestRepairRentalContract(TestCase, TestLoggerMixin):
             location=RepairRequest.Location.SITE,
         )
 
-    def test_new_repair_requires_rental_contract(self) -> None:
-        self._logger_header("REPAIR REQUEST: REQUIRE A RENTAL CONTRACT")
-        serializer = RepairRequestWriteSerializer()
-        with self.assertRaises(ValidationError) as raised:
-            serializer.validate({"construction_object": self.object})
-        self.assertIn("rental_contract", raised.exception.detail)
-        self._logger_success("rental_contract", "Missing contract rejected")
+    def test_new_repair_can_omit_rental_contract(self) -> None:
+        self._logger_header("REPAIR REQUEST: CREATE WITHOUT A RENTAL CONTRACT")
+        company = RepairCompany.objects.create(name="Repair company")
+        for location, is_after_return in (
+            (RepairRequest.Location.SITE, False),
+            (RepairRequest.Location.WORKSHOP, True),
+        ):
+            with self.subTest(location=location):
+                serializer = RepairRequestWriteSerializer(
+                    data={
+                        "repair_company": company.pk,
+                        "construction_object": self.object.pk,
+                        "location": location,
+                        "is_after_return": is_after_return,
+                    }
+                )
+                self.assertTrue(serializer.is_valid(), serializer.errors)
+                repair = serializer.save()
+                repair.clean()
+                self.assertIsNone(repair.rental_contract_id)
+        self._logger_success("rental_contract", "Requests saved without contracts")
 
     def test_contract_from_other_customer_is_rejected(self) -> None:
         self._logger_header("REPAIR REQUEST: CONTRACT FROM ANOTHER CUSTOMER")
@@ -80,8 +95,8 @@ class TestRepairRentalContract(TestCase, TestLoggerMixin):
             "is_after_return", "Workshop repair saved with open status"
         )
 
-    def test_unrelated_patch_to_legacy_repair_is_allowed(self) -> None:
-        self._logger_header("REPAIR REQUEST: UPDATE A LEGACY REPAIR WITHOUT A CONTRACT")
+    def test_unrelated_patch_to_repair_without_contract_is_allowed(self) -> None:
+        self._logger_header("REPAIR REQUEST: UPDATE A REPAIR WITHOUT A CONTRACT")
         self.repair.rental_contract = None
         self.repair.save(update_fields=["rental_contract"])
         serializer = RepairRequestWriteSerializer(
@@ -96,16 +111,18 @@ class TestRepairRentalContract(TestCase, TestLoggerMixin):
         self.assertIsNone(self.repair.rental_contract_id)
         self._logger_success("description", "Updated without assigning a contract")
 
-    def test_existing_contract_cannot_be_removed(self) -> None:
+    def test_existing_contract_can_be_removed(self) -> None:
         self._logger_header("REPAIR REQUEST: REMOVE A RENTAL CONTRACT")
         serializer = RepairRequestWriteSerializer(
             instance=self.repair,
             data={"rental_contract": None},
             partial=True,
         )
-        self.assertFalse(serializer.is_valid())
-        self.assertIn("rental_contract", serializer.errors)
-        self._logger_success("rental_contract", "Contract removal rejected")
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        serializer.save()
+        self.repair.refresh_from_db()
+        self.assertIsNone(self.repair.rental_contract_id)
+        self._logger_success("rental_contract", "Contract removed")
 
     def test_changing_object_rejects_mismatched_contract(self) -> None:
         self._logger_header("REPAIR REQUEST: CHANGE TO ANOTHER CUSTOMER'S OBJECT")

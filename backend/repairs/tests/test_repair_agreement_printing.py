@@ -447,6 +447,39 @@ class TestRepairAgreementAPI(TestLoggerMixin, APITestCase):
             "Missing or conflicting customer relationships block printing",
         )
 
+    def test_prints_without_a_rental_contract(self) -> None:
+        company = RepairCompany.objects.create(
+            name="Ремонтная компания", is_active=True
+        )
+        self.repair.rental_contract = None
+        contexts = [
+            (RepairRequest.Location.SITE, False, None),
+            (RepairRequest.Location.WORKSHOP, True, None),
+            (RepairRequest.Location.SITE, False, RepairRequest.LogisticsType.PICKUP),
+        ]
+        with patch(
+            "repairs.services.repair_agreement.reserve_agreement_number",
+            return_value=(self.repair, 42),
+        ):
+            for location, is_after_return, logistics_type in contexts:
+                with self.subTest(location=location, logistics_type=logistics_type):
+                    self.repair.location = location
+                    self.repair.is_after_return = is_after_return
+                    self.repair.logistics_type = logistics_type
+                    self.repair.repair_company = company if logistics_type else None
+                    self.repair.save()
+
+                    response = self.client.post(self.url, self.payload, format="json")
+
+                    self.assertEqual(response.status_code, 200)
+                    text = pdf_text(response.content)
+                    self.assertIn("переданного «Ответственному лицу».", text)
+                    self.assertIn("ООО «Ответственное лицо»", text)
+                    self.assertIn("Адрес эксплуатации", text)
+                    self.assertNotIn("Договор аренды оборудования", text)
+                    self.assertNotIn("АР-42", text)
+                    self.assertNotIn("15.01.2026", text)
+
     def test_rejects_missing_required_document_identity(self) -> None:
         """Missing required party details block printing."""
         self._logger_header("REPAIR AGREEMENT: PARTY IDENTITY")

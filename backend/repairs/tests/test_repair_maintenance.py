@@ -84,32 +84,28 @@ class TestRepairMaintenance(TestLoggerMixin, TestCase):
             "Request persisted without an object or contract",
         )
 
-    def test_new_site_still_requires_object_and_contract(self) -> None:
-        self._logger_header(
-            "REPAIR MAINTENANCE: " "NEW SITE STILL REQUIRES OBJECT AND CONTRACT"
-        )
+    def test_new_site_requires_an_object(self) -> None:
+        self._logger_header("REPAIR MAINTENANCE: NEW SITE REQUIRES AN OBJECT")
         serializer = RepairRequestWriteSerializer()
         with self.assertRaises(ValidationError) as raised:
             serializer.validate({"location": "site"})
         self.assertIn("construction_object", raised.exception.detail)
-        self.assertIn("rental_contract", raised.exception.detail)
+        self.assertNotIn("rental_contract", raised.exception.detail)
         self._logger_success(
-            "New site still requires object and contract",
-            "Validation reported both required links",
+            "New site requires an object",
+            "Validation reported the missing object",
         )
 
-    def test_after_return_still_requires_both_links(self) -> None:
-        self._logger_header(
-            "REPAIR MAINTENANCE: " "AFTER RETURN STILL REQUIRES BOTH LINKS"
-        )
+    def test_after_return_requires_an_object(self) -> None:
+        self._logger_header("REPAIR MAINTENANCE: AFTER RETURN REQUIRES AN OBJECT")
         serializer = RepairRequestWriteSerializer()
         with self.assertRaises(ValidationError) as raised:
             serializer.validate({"location": "workshop", "is_after_return": True})
         self.assertIn("construction_object", raised.exception.detail)
-        self.assertIn("rental_contract", raised.exception.detail)
+        self.assertNotIn("rental_contract", raised.exception.detail)
         self._logger_success(
-            "After return still requires both links",
-            "Validation reported both required links",
+            "After return requires an object",
+            "Validation reported the missing object",
         )
 
     def test_new_workshop_without_return_cannot_keep_rental_links(self) -> None:
@@ -175,7 +171,7 @@ class TestRepairMaintenance(TestLoggerMixin, TestCase):
             "Validation rejected the retained links",
         )
 
-    def test_legacy_workshop_remains_linked_on_unrelated_patch(self) -> None:
+    def test_legacy_workshop_keeps_object_when_contract_is_cleared(self) -> None:
         self._logger_header(
             "REPAIR MAINTENANCE: " "LEGACY WORKSHOP REMAINS LINKED ON UNRELATED PATCH"
         )
@@ -199,6 +195,27 @@ class TestRepairMaintenance(TestLoggerMixin, TestCase):
         self._logger_success(
             "Legacy workshop remains linked on unrelated patch",
             "Existing object and contract IDs preserved",
+        )
+
+        other_contract = RentalContractFactory.create(customer=self.customer)
+        serializer = RepairRequestWriteSerializer(
+            legacy, data={"rental_contract": other_contract.pk}, partial=True
+        )
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("rental_contract", serializer.errors)
+
+        serializer = RepairRequestWriteSerializer(
+            legacy, data={"rental_contract": None}, partial=True
+        )
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        serializer.save()
+        legacy.refresh_from_db()
+        self.assertEqual(legacy.construction_object_id, self.object.pk)
+        self.assertIsNone(legacy.rental_contract_id)
+        legacy.clean()
+        self._logger_success(
+            "Legacy workshop contract cleared",
+            "The original object remains linked",
         )
 
     def test_legacy_workshop_cannot_change_object_without_reclassification(

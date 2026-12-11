@@ -103,7 +103,7 @@ const input = (name) => {
         company: 'Ремонтирующая компания',
         customer: 'Контрагент',
         object: 'Объект',
-        contract: 'Договор аренды',
+        contract: 'Договор аренды (необязательно)',
         service: 'Услуга',
         part: 'Запчасть',
     }[name]
@@ -262,6 +262,15 @@ describe('repair edits with historical company and object relations', () => {
         expect(payload).not.toHaveProperty('construction_object')
     })
 
+    it('sends an explicit null after clearing an existing rental contract', async () => {
+        request = { ...request, rental_contract: ACTIVE_CONTRACT.id }
+        await renderForm()
+        await clear('contract')
+        await submit()
+
+        expect(updatePayload()).toMatchObject({ rental_contract: null })
+    })
+
     it('blocks saving a site repair after clearing its required construction object', async () => {
         await renderForm()
         await clear('object')
@@ -271,16 +280,21 @@ describe('repair edits with historical company and object relations', () => {
         expect(container.textContent).toContain('Выберите объект ремонта.')
     })
 
-    it('includes selected company and object IDs when creating a new repair request', async () => {
+    it('leaves the rental contract blank on create even when the customer has an active contract', async () => {
         await renderForm({ create: true })
         await select('company', ACTIVE_COMPANY.name)
         await select('customer', CUSTOMER.name)
         await select('object', ACTIVE_OBJECT.name)
+        expect(input('contract').value).toBe('')
         await submit()
 
         expect(updateRequest).not.toHaveBeenCalled()
         expect(createRequest).toHaveBeenCalledTimes(1)
-        expect(createRequest.mock.calls[0][0]).toMatchObject({ repair_company: 8, construction_object: 10 })
+        expect(createRequest.mock.calls[0][0]).toMatchObject({
+            repair_company: 8,
+            construction_object: 10,
+            rental_contract: null,
+        })
         expect(navigate).toHaveBeenCalledWith('/repair/requests')
     })
 
@@ -317,12 +331,13 @@ describe('repair location and logistics', () => {
         ['Доставка', 'delivery'],
         ['Вывоз', 'pickup'],
         ['Замена', 'replacement'],
-    ])('creates %s on site with a scoped rental contract', async (operation, logisticsType) => {
+    ])('creates %s on site with a manually selected rental contract', async (operation, logisticsType) => {
         await renderForm({ create: true })
         await selectMenuOption('repair-logistics-type', operation)
         await select('company', ACTIVE_COMPANY.name)
         await select('customer', CUSTOMER.name)
         await select('object', ACTIVE_OBJECT.name)
+        await select('contract', CONTRACT_LABEL)
         await submit()
 
         expect(createRequest).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -342,6 +357,7 @@ describe('repair location and logistics', () => {
         await select('company', ACTIVE_COMPANY.name)
         await select('customer', CUSTOMER.name)
         await select('object', ACTIVE_OBJECT.name)
+        await select('contract', CONTRACT_LABEL)
         await selectMenuOption('repair-location', 'В мастерской')
         expect(container.querySelector('#repair-logistics-type')).toBeNull()
         expect(input('object')).toBeNull()
@@ -363,6 +379,7 @@ describe('repair location and logistics', () => {
         await select('company', ACTIVE_COMPANY.name)
         await select('customer', CUSTOMER.name)
         await select('object', ACTIVE_OBJECT.name)
+        await select('contract', CONTRACT_LABEL)
         await selectMenuOption('repair-location', 'В мастерской')
         const afterReturn = container.querySelector('input[type="checkbox"]')
         await act(async () => afterReturn.click())
@@ -386,7 +403,7 @@ describe('repair location and logistics', () => {
         }))
     })
 
-    it('requires a company, then an object and a contract for Replacement', async () => {
+    it('requires a company and object for Replacement and saves without a contract', async () => {
         contracts = []
         await renderForm({ create: true })
         await selectMenuOption('repair-logistics-type', 'Замена')
@@ -398,8 +415,12 @@ describe('repair location and logistics', () => {
         await select('customer', CUSTOMER.name)
         await select('object', ACTIVE_OBJECT.name)
         await submit()
-        expect(container.textContent).toContain('Выберите договор аренды выбранного контрагента.')
-        expect(createRequest).not.toHaveBeenCalled()
+        expect(createRequest).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+            logistics_type: 'replacement',
+            repair_company: ACTIVE_COMPANY.id,
+            construction_object: ACTIVE_OBJECT.id,
+            rental_contract: null,
+        }))
     })
 
     it('clears a pickup contract when switching to another customer', async () => {
@@ -407,28 +428,32 @@ describe('repair location and logistics', () => {
         const otherObject = { id: 22, customer: 21, name: 'Other construction object' }
         customers.push(otherCustomer)
         objects.push(otherObject)
+        contracts.push({ ...ACTIVE_CONTRACT, id: 72, customer: otherCustomer.id, contract_number: '72/26' })
         await renderForm({ create: true })
         await selectMenuOption('repair-logistics-type', 'Вывоз')
         await select('company', ACTIVE_COMPANY.name)
         await select('customer', CUSTOMER.name)
         await select('object', ACTIVE_OBJECT.name)
-        expect(input('contract').value).toBe(CONTRACT_LABEL)
+        await select('contract', CONTRACT_LABEL)
         await select('customer', otherCustomer.name)
         await select('object', otherObject.name)
         expect(input('contract').value).toBe('')
         await submit()
-        expect(container.textContent).toContain('Выберите договор аренды выбранного контрагента.')
-        expect(createRequest).not.toHaveBeenCalled()
+        expect(createRequest).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+            construction_object: otherObject.id,
+            rental_contract: null,
+        }))
     })
 
-    it('requires a contract when converting a previously incomplete site repair to pickup', async () => {
+    it('converts a contractless site repair to pickup', async () => {
         await renderForm()
         await select('company', ACTIVE_COMPANY.name)
         await selectMenuOption('repair-logistics-type', 'Вывоз')
         await submit()
 
-        expect(updateRequest).not.toHaveBeenCalled()
-        expect(container.textContent).toContain('Выберите договор аренды выбранного контрагента.')
+        const payload = updatePayload()
+        expect(payload).toMatchObject({ logistics_type: 'pickup', repair_company: ACTIVE_COMPANY.id })
+        expect(payload).not.toHaveProperty('rental_contract')
     })
 
     it('opens a saved Replacement and can change it after a reimbursement agreement exists', async () => {
