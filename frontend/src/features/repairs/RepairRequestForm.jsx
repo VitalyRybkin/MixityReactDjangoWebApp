@@ -41,7 +41,6 @@ import {
     getRepairRelationId,
     isLegacyLinkedWorkshop,
     isRegulatoryRepair,
-    resolveRentalContractSelection,
     toRepairRequestPayload,
 } from './utils/repair.form.mappers.js'
 import { useGetSpareParts } from './utils/repair.parts.queries.js'
@@ -173,9 +172,7 @@ export default function RepairRequestFormPage() {
     } = useRepairSpecifications()
 
     const markCleanRef = useRef(null)
-    const [contractSubmitAttempted, setContractSubmitAttempted] = useState(false)
-    // The active contract is fetched asynchronously; read the latest value on submit.
-    const selectedContractIdRef = useRef('')
+    const [showObjectError, setShowObjectError] = useState(false)
 
     // Kept only in memory while the form is open; never included in the payload.
     const rentalContextDraftRef = useRef(null)
@@ -204,7 +201,6 @@ export default function RepairRequestFormPage() {
                 form,
                 !isEdit || specificationsChanged ? buildSpecificationsPayload(specifications, isEdit) : undefined,
                 isEdit ? repairRequest : null,
-                selectedContractIdRef.current,
             ),
 
         // Validate the specification only when it will be submitted.
@@ -237,8 +233,7 @@ export default function RepairRequestFormPage() {
         isLoading: contractsLoading,
         isError: contractsError,
     } = useGetCustomerContracts(form.customerId)
-    const selectedContractId = resolveRentalContractSelection(form, customerContracts)
-    selectedContractIdRef.current = selectedContractId
+    const selectedContractId = getRepairRelationId(form.rental_contract) ?? ''
     const isLegacyWorkshop = isLegacyLinkedWorkshop(isEdit ? repairRequest : null)
     const showRentalContext =
         form.location === 'site' ||
@@ -252,33 +247,8 @@ export default function RepairRequestFormPage() {
     )
     const contextWillBeCleared = isEdit && isRegulatory && originalHadRentalContext
     const isLogistics = form.location === 'site' && form.logistics_type != null
-    const needContract = form.location === 'site' || Boolean(form.is_after_return)
-    const missingObject = needContract && !getRepairRelationId(form.construction_object)
-    const originalObjectId = getRepairRelationId(repairRequest?.construction_object)
-    const currentObjectId = getRepairRelationId(form.construction_object)
-    const customerChanged = String(form.customerId || '') !== String(repairRequest?.construction_object?.customer ?? '')
-    const objectChanged = String(currentObjectId ?? '') !== String(originalObjectId ?? '')
-    const isUnchangedLegacySite =
-        isEdit &&
-        !isLogistics &&
-        repairRequest?.logistics_type == null &&
-        repairRequest?.location === 'site' &&
-        !repairRequest?.rental_contract &&
-        !customerChanged &&
-        !objectChanged &&
-        !form.is_after_return
-    const missingRequiredContract = needContract && !selectedContractId && !isUnchangedLegacySite
-    const removingExistingContract =
-        needContract && isEdit && Boolean(repairRequest?.rental_contract) && !selectedContractId
-    const contractValidationMessage = missingObject
-        ? 'Выберите объект ремонта.'
-        : removingExistingContract || missingRequiredContract
-          ? contractsLoading
-              ? 'Дождитесь загрузки договоров аренды.'
-              : contractsError
-                ? 'Не удалось загрузить договоры аренды.'
-                : 'Выберите договор аренды выбранного контрагента.'
-          : ''
+    const requiresObject = form.location === 'site' || Boolean(form.is_after_return)
+    const missingObject = requiresObject && !getRepairRelationId(form.construction_object)
 
     const handleSpecificationChange = (rowId, updates) => {
         // Defensive guard: a regulatory repair cannot mark a line for rebilling.
@@ -290,13 +260,11 @@ export default function RepairRequestFormPage() {
 
     const handleSelectChange = (field, value) => {
         if (
-            field === 'rental_contract' ||
             field === 'location' ||
-            field === 'logistics_type' ||
             field === 'is_after_return' ||
             field === 'construction_object'
         ) {
-            setContractSubmitAttempted(false)
+            setShowObjectError(false)
         }
         // Only mode toggles can restore an unsaved rental context. The saved
         // regulatory form itself continues to have empty rental relations.
@@ -324,30 +292,30 @@ export default function RepairRequestFormPage() {
             setError('Выберите ремонтирующую компанию.')
             return
         }
-        if (contractValidationMessage) {
+        if (missingObject) {
             event.preventDefault()
-            setContractSubmitAttempted(true)
+            setShowObjectError(true)
             return
         }
-        setContractSubmitAttempted(false)
+        setShowObjectError(false)
         setError(null)
         onSubmit(event)
     }
 
     const handleCustomerChange = (value) => {
-        setContractSubmitAttempted(false)
+        setShowObjectError(false)
         const nextForm = {
             ...form,
             customerId: value,
             construction_object: '',
-            rental_contract: null,
+            rental_contract: '',
         }
         setSpecifications((items) => clearRebillableOnRegulatorySwitch(items, form, nextForm))
         setForm((prev) => ({
             ...prev,
             customerId: value,
             construction_object: '',
-            rental_contract: null,
+            rental_contract: '',
         }))
     }
 
@@ -406,7 +374,7 @@ export default function RepairRequestFormPage() {
                                 contractsLoading={contractsLoading}
                                 contractsError={contractsError}
                                 selectedContractId={selectedContractId}
-                                contractError={contractSubmitAttempted ? contractValidationMessage : ''}
+                                showObjectError={showObjectError && missingObject}
                                 showRentalContext={showRentalContext}
                                 isRegulatory={isRegulatory}
                                 contextWillBeCleared={contextWillBeCleared}

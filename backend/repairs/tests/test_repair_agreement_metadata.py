@@ -241,7 +241,7 @@ class TestRepairAgreementMetadata(TestCase, TestLoggerMixin):
 
         for invalid, field in (
             ({"location": "workshop"}, "logistics_type"),
-            ({"rental_contract": None}, "rental_contract"),
+            ({"construction_object": None}, "construction_object"),
         ):
             with self.subTest(invalid=invalid):
                 response = self.api.patch(self.detail_url, invalid, format="json")
@@ -249,6 +249,13 @@ class TestRepairAgreementMetadata(TestCase, TestLoggerMixin):
                 self.assertIn(field, response.data["errors"])
                 self.assert_metadata(expected)
                 self.assertEqual(self.repair.logistics_type, "delivery")
+
+        response = self.api.patch(
+            self.detail_url, {"rental_contract": None}, format="json"
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assert_metadata(expected)
+        self.assertIsNone(self.repair.rental_contract_id)
         self._logger_success(
             "logistics_type", "Normal context checks survive agreement issue"
         )
