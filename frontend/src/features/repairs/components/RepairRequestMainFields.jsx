@@ -27,7 +27,7 @@ export default function RepairRequestMainFields({
     contractsLoading,
     contractsError,
     selectedContractId,
-    contractError,
+    showObjectError,
     showRentalContext,
     isRegulatory,
     contextWillBeCleared,
@@ -123,7 +123,7 @@ export default function RepairRequestMainFields({
 
                         <AppSelectField
                             id="repair-rental-contract"
-                            label="Договор аренды"
+                            label="Договор аренды (необязательно)"
                             value={selectedContractId}
                             options={contractOptions}
                             onChange={(value) => onSelectChange('rental_contract', value)}
@@ -136,20 +136,15 @@ export default function RepairRequestMainFields({
                 )}
             </Box>
 
-            {showRentalContext && contractError && (
+            {showObjectError && (
                 <Typography role="alert" variant="caption" color="error.main" sx={{ display: 'block', mt: 1, lineHeight: 1.4 }}>
-                    {contractError}
+                    Выберите объект ремонта.
                 </Typography>
             )}
 
             {showRentalContext && form.customerId && contractsError && (
                 <Typography variant="caption" color="warning.main" sx={{ display: 'block', mt: 1, lineHeight: 1.4 }}>
                     Не удалось загрузить договоры аренды. Повторите попытку позже.
-                </Typography>
-            )}
-            {showRentalContext && form.customerId && !contractsLoading && !contractsError && customerContracts.length === 0 && !originalContract && (
-                <Typography variant="caption" color="warning.main" sx={{ display: 'block', mt: 1, lineHeight: 1.4 }}>
-                    Договоров аренды нет. Добавьте договор в карточке заказчика.
                 </Typography>
             )}
 

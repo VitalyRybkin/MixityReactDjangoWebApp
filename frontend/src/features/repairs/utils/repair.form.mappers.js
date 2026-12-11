@@ -6,18 +6,6 @@ export const getRepairRelationId = (value) => {
 const sameRelationId = (first, second) =>
     first === second || (first != null && second != null && String(first) === String(second))
 
-// null means propose the customer's active contract; an explicit empty string
-// prevents automatic selection (important for editing legacy repairs).
-export const resolveRentalContractSelection = (form, customerContracts = []) => {
-    if (form.rental_contract !== null && form.rental_contract !== undefined) {
-        const id = getRepairRelationId(form.rental_contract)
-        return id == null ? '' : String(id)
-    }
-    if (!form.customerId) return ''
-    const active = customerContracts.find((contract) => contract.is_active)
-    return active ? String(active.id) : ''
-}
-
 export const isRegulatoryRepair = (form) =>
     form.location === 'workshop' && !form.is_after_return &&
     !getRepairRelationId(form.construction_object) &&
@@ -45,25 +33,15 @@ export const isLegacyLinkedWorkshop = (originalRequest) =>
 export const changeRepairContext = (previous, field, value) => {
     if (field === 'location') {
         if (value === previous.location) return previous
-        return value === 'workshop'
-            ? {
-                ...previous,
-                location: 'workshop',
-                logistics_type: null,
-                is_after_return: false,
-                customerId: '',
-                construction_object: '',
-                rental_contract: '',
-            }
-            : {
-                ...previous,
-                location: 'site',
-                logistics_type: null,
-                is_after_return: false,
-                customerId: '',
-                construction_object: '',
-                rental_contract: null,
-            }
+        return {
+            ...previous,
+            location: value === 'workshop' ? 'workshop' : 'site',
+            logistics_type: null,
+            is_after_return: false,
+            customerId: '',
+            construction_object: '',
+            rental_contract: '',
+        }
     }
     if (field === 'logistics_type' && previous.location === 'site') {
         return { ...previous, logistics_type: value || null, is_after_return: false }
@@ -74,7 +52,7 @@ export const changeRepairContext = (previous, field, value) => {
             ? {
                 ...previous,
                 is_after_return: true,
-                rental_contract: previous.customerId ? previous.rental_contract : null,
+                rental_contract: previous.customerId ? previous.rental_contract : '',
             }
             : {
                 ...previous,
@@ -87,7 +65,7 @@ export const changeRepairContext = (previous, field, value) => {
     return { ...previous, [field]: value }
 }
 
-export const toRepairRequestPayload = (form, specifications, originalRequest = null, selectedContractId = form.rental_contract) => {
+export const toRepairRequestPayload = (form, specifications, originalRequest = null) => {
     const payload = {
         request_date: form.request_date,
         closing_date: form.closing_date || null,
@@ -96,7 +74,7 @@ export const toRepairRequestPayload = (form, specifications, originalRequest = n
         logistics_type: form.location === 'site' ? form.logistics_type || null : null,
         repair_company: getRepairRelationId(form.repair_company),
         construction_object: getRepairRelationId(form.construction_object),
-        rental_contract: getRepairRelationId(selectedContractId),
+        rental_contract: getRepairRelationId(form.rental_contract)?.toString() ?? null,
         is_after_return: form.location === 'workshop' && Boolean(form.is_after_return),
         description: form.description,
         inspection_description: form.inspection_description,

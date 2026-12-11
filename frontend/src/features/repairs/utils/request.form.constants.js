@@ -15,8 +15,7 @@ export const createEmptyRequestForm = () => ({
     logistics_type: null,
     customerId: '',
     construction_object: '',
-    // null: suggest an active contract; '': explicitly no contract (legacy edit).
-    rental_contract: null,
+    rental_contract: '',
     is_after_return: false,
     description: '',
     closing_description: '',
