@@ -16,7 +16,7 @@ def is_legacy_linked_workshop(
     construction_object_id: int | None,
     rental_contract_id: int | None,
 ) -> bool:
-    """Grandfather a linked workshop repair only while its context stays unchanged."""
+    """Keep historical workshop links while allowing the contract to be cleared."""
     return bool(
         existing is not None
         and existing.pk is not None
@@ -29,7 +29,10 @@ def is_legacy_linked_workshop(
         and location == "workshop"
         and not is_after_return
         and construction_object_id == existing.construction_object_id
-        and rental_contract_id == existing.rental_contract_id
+        and (
+            rental_contract_id == existing.rental_contract_id
+            or (construction_object_id is not None and rental_contract_id is None)
+        )
     )
 
 
@@ -47,10 +50,7 @@ def is_legacy_site_without_context(
         and existing.pk is not None
         and existing.location == "site"
         and not existing.is_after_return
-        and (
-            existing.construction_object_id is None
-            or existing.rental_contract_id is None
-        )
+        and existing.construction_object_id is None
         and location == "site"
         and not is_after_return
         and construction_object_id == existing.construction_object_id
@@ -109,8 +109,6 @@ def repair_context_errors(
             )
         if construction_object_id is None:
             errors["construction_object"] = "Выберите объект."
-        if rental_contract_id is None:
-            errors["rental_contract"] = "Выберите договор аренды."
         if not has_active_repair_company:
             errors["repair_company"] = "Выберите действующую ремонтную компанию."
         return errors
@@ -134,11 +132,8 @@ def repair_context_errors(
     )
 
     if location == "site" or is_after_return:
-        if not legacy_site:
-            if construction_object_id is None:
-                errors["construction_object"] = "Выберите объект ремонта."
-            if rental_contract_id is None:
-                errors["rental_contract"] = "Выберите договор аренды."
+        if construction_object_id is None and not legacy_site:
+            errors["construction_object"] = "Выберите объект ремонта."
     elif location == "workshop" and not legacy_workshop:
         # A new standard workshop request is maintenance. No implicit rebilling.
         if construction_object_id is not None:

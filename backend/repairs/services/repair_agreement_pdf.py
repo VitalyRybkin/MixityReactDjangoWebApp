@@ -418,6 +418,7 @@ def render_agreement_pdf(
         "AgreementDetails", parent=body, fontSize=9, leading=12, spaceAfter=4
     )
 
+    contract = data.contract
     story: list[Flowable] = [
         _paragraph(f"{TITLE} № {agreement_number}", title),
         _paragraph(f"{data.date:%d.%m.%Y}", date_style),
@@ -432,15 +433,16 @@ def render_agreement_pdf(
         _paragraph(
             "1.1. Настоящее Соглашение заключено на основании ст. 1064 Гражданского кодекса Российской Федерации "
             "и акта осмотра строительного оборудования и принадлежностей для пневмотранспортной установки, "
-            "переданного «Ответственному лицу» по:",
+            "переданного «Ответственному лицу»"
+            + (" по:" if contract is not None else "."),
             body,
         ),
     ]
-    if data.contract is not None:
+    if contract is not None:
         story.append(
             _paragraph(
-                f"Договор аренды оборудования №{data.contract.contract_number} "
-                f"от {data.contract.contract_date:%d.%m.%Y}.",
+                f"Договор аренды оборудования №{contract.contract_number} "
+                f"от {contract.contract_date:%d.%m.%Y}.",
                 body,
             )
         )
