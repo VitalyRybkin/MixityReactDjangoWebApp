@@ -195,7 +195,7 @@ class RepairRequestListAPIView(RepairRequestQuerySetMixin, BaseListCreateAPIView
     def get(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         paginator = self.pagination_class()
         result_page = paginator.paginate_queryset(
-            self.get_queryset(),
+            self.get_queryset().prefetch_related("closing_files"),
             request,
             view=self,
         )
