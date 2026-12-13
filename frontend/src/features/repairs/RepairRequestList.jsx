@@ -46,6 +46,7 @@ import { formatRubles } from '../../utils/formatRubles.js'
 import { useGetCustomerObjects, useGetCustomers } from '../customers/utils/customers.queries.js'
 
 import RepairAgreementPrintDialog from './RepairAgreementPrintDialog.jsx'
+import RepairClosingFilesMenu from './components/RepairClosingFilesMenu.jsx'
 import { exportRequestsToExcel } from './utils/exportRequests.js'
 import {
     fetchRepairRequestDetail,
@@ -566,11 +567,11 @@ export default function RepairRequestListPage() {
                                     {formatRubles(request.rebillable_sum)}
                                 </TableCell>
 
-                                <TableCell data-row-tooltip-excluded align="right" onClick={(event) => event.stopPropagation()}>
+                                <TableCell data-row-tooltip-excluded onClick={(event) => event.stopPropagation()}>
                                     <Box
                                         sx={{
                                             display: 'flex',
-                                            gap: 2,
+                                            gap: 1,
                                         }}
                                     >
                                         {canPrint && (
@@ -591,6 +592,10 @@ export default function RepairRequestListPage() {
                                                 loading={deleteRepairRequest.isPending && deleteTarget?.id === request.id}
                                                 onClick={(event) => handleDeleteClick(event, request)}
                                             />
+                                        )}
+
+                                        {request.closing_files?.length > 0 && (
+                                            <RepairClosingFilesMenu files={request.closing_files} disabled={isExporting} />
                                         )}
                                     </Box>
                                 </TableCell>

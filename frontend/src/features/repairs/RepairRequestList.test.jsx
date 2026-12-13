@@ -510,6 +510,69 @@ describe('repair request operations in the journal and export', () => {
         }
     })
 
+    it('shows a closing-files menu at the right of rows with usable links', async () => {
+        enablePrinting()
+        const files = [
+            { id: 21, file_name: 'Акт', file: '/media/closing/act.pdf' },
+            { id: 22, file_name: '', file: '/media/closing/photo.jpg' },
+            { id: 23, file_name: 'Недоступный файл', file: null },
+        ]
+        await renderList(4, {
+            rows: [
+                { ...rebillableRequest(1), closing_files: files },
+                { ...request(2), closing_files: [] },
+                { ...request(3), closing_files: [files[2]] },
+                request(4),
+            ],
+        })
+        const [withFiles, empty, unavailable, missing] = container.querySelectorAll('tbody tr')
+        const closingFilesButton = (row) => button('Файлы закрытия', row)
+        const view = closingFilesButton(withFiles)
+        const headers = [...container.querySelectorAll('th')].map((cell) => cell.textContent)
+        const actions = withFiles.cells[headers.indexOf('Действия')]
+        expect(view?.getAttribute('aria-label')).toBe('Файлы закрытия')
+        expect(view?.getAttribute('aria-haspopup')).toBe('menu')
+        expect(view.querySelector('[data-testid="MoreVertIcon"]')).not.toBeNull()
+        expect(view.textContent.trim()).toBe('')
+        expect([...actions.querySelectorAll('button')]).toEqual([
+            button('Печать соглашения', withFiles),
+            button('Удалить', withFiles),
+            view,
+        ])
+        expect(closingFilesButton(empty)).toBeNull()
+        expect(closingFilesButton(unavailable)).toBeNull()
+        expect(closingFilesButton(missing)).toBeNull()
+
+        vi.useFakeTimers()
+        try {
+            await act(async () => view.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
+            await act(async () => vi.advanceTimersByTimeAsync(250))
+            expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Файлы закрытия')
+            expect(document.querySelector('[role="menu"]')).toBeNull()
+
+            await click(view)
+            const menu = document.querySelector('[role="menu"]')
+            expect(menu).not.toBeNull()
+            expect(view.getAttribute('aria-expanded')).toBe('true')
+
+            const links = [...menu.querySelectorAll('a[role="menuitem"]')]
+            expect(links.map((link) => [link.textContent, link.getAttribute('href'), link.target, link.rel])).toEqual([
+                ['Акт', '/media/closing/act.pdf', '_blank', 'noopener noreferrer'],
+                ['Файл 22', '/media/closing/photo.jpg', '_blank', 'noopener noreferrer'],
+            ])
+
+            links[0].addEventListener('click', (event) => event.preventDefault(), { once: true })
+            await click(links[0])
+            await act(async () => vi.runOnlyPendingTimersAsync())
+            expect(document.querySelector('[role="menu"]')).toBeNull()
+            expect(view.getAttribute('aria-expanded')).not.toBe('true')
+            expect(container.querySelector('[data-testid="location"]').textContent).toBe('/')
+            expect(api.get).not.toHaveBeenCalledWith(repairRequestsApiPaths.detail(1))
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
     it('opens the object tooltip immediately on a row without a description', async () => {
         await renderList(1)
         const row = container.querySelector('tbody tr')
