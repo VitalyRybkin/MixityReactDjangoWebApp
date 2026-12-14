@@ -17,6 +17,14 @@ ROLE_MATRIX: Final[dict[str, dict[str, bool]]] = {
         "export": True,
         "print_claim": True,
     },
+    "General Manager": {
+        "view": True,
+        "add": True,
+        "change": True,
+        "delete": True,
+        "export": True,
+        "print_claim": True,
+    },
     "Order Manager": {
         "view": True,
         "add": True,
@@ -29,7 +37,7 @@ ROLE_MATRIX: Final[dict[str, dict[str, bool]]] = {
         "view": True,
         "add": True,
         "change": True,
-        "delete": False,
+        "delete": True,
         "export": True,
         "print_claim": True,
     },

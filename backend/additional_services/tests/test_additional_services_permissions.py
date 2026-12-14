@@ -1,4 +1,4 @@
-"""Check the agreed AdditionalServiceRequest permissions for all four Mixity roles."""
+"""Check the agreed AdditionalServiceRequest permissions for all Mixity roles."""
 
 from datetime import date
 from io import StringIO
@@ -20,6 +20,7 @@ from order.tests.factories import ConstructionObjectFactory
 
 ROLE_MATRIX: Final[dict[str, dict[str, bool]]] = {
     "Admins": {"view": True, "add": True, "change": True, "delete": True},
+    "General Manager": {"view": True, "add": True, "change": True, "delete": True},
     "Order Manager": {"view": True, "add": True, "change": True, "delete": False},
     "Logistic Manager": {"view": True, "add": True, "change": True, "delete": True},
     "Accountant": {"view": True, "add": True, "change": True, "delete": False},
@@ -118,12 +119,14 @@ class TestAdditionalServicePermissionMatrix(TestLoggerMixin, APITestCase):
                 perm = f"additional_services.{action}_additionalservicerequest"
                 with self.subTest(role=role, permission=perm):
                     self.assertEqual(user.has_perm(perm), allowed)
-            # Nested items have no standalone CRUD endpoints or grants.
+            # Only roles with full app access receive nested item grants.
             for action in ("view", "add", "change", "delete"):
                 perm = f"additional_services.{action}_additionalserviceitem"
                 with self.subTest(role=role, permission=perm):
-                    if role != "Admins":
-                        self.assertFalse(user.has_perm(perm))
+                    self.assertEqual(
+                        user.has_perm(perm),
+                        role in {"Admins", "General Manager", "Logistic Manager"},
+                    )
             self._logger_success(role, "Django model permissions verified")
 
     def test_api_permissions(self) -> None:
@@ -217,5 +220,5 @@ class TestAdditionalServicePermissionMatrix(TestLoggerMixin, APITestCase):
         self.assertEqual(self.client.get(url).status_code, status.HTTP_403_FORBIDDEN)
         self._logger_success(
             "Export permissions verified",
-            "All four roles allowed, view-only and anonymous access denied",
+            "All roles allowed, view-only and anonymous access denied",
         )

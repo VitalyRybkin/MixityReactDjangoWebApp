@@ -15,6 +15,12 @@ PASSPORT_ROLE_MATRIX = {
         "change": True,
         "delete": True,
     },
+    "General Manager": {
+        "view": True,
+        "add": True,
+        "change": True,
+        "delete": True,
+    },
     "Order Manager": {
         "view": True,
         "add": True,

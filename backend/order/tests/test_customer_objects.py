@@ -17,6 +17,9 @@ class TestCustomerConstructionObjectsAPIList(
     factory = ConstructionObjectFactory
     pk_url_name = f"order_customers:{ConstructionObjectsRoutes.LIST_CREATE.name}"
 
+    def get_url_kwargs(self) -> dict[str, Any]:
+        return {"pk": self.obj.customer_id}
+
     def _get_parent(self) -> Customer:
         return self.obj.customer
 

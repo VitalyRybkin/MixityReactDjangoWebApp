@@ -62,7 +62,8 @@ class TestDocumentationFilesRegression(TestLoggerMixin, APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         assert isinstance(response, FileResponse)
         archive = io.BytesIO(b"".join(response.streaming_content))
-        response.close()
+        # The test client closes the response when the stream is exhausted.
+        self.assertTrue(response.closed)
         with zipfile.ZipFile(archive) as zf:
             self.assertEqual(zf.namelist(), ["zip-one.pdf"])
         self._logger_success("documentation", "One file in streaming ZIP")

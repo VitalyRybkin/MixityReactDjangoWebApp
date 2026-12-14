@@ -13,6 +13,14 @@ from rest_framework.test import APITestCase
 
 from core.tests.utils import TestLoggerMixin
 
+ROLE_NAMES = (
+    "Admins",
+    "General Manager",
+    "Order Manager",
+    "Logistic Manager",
+    "Accountant",
+)
+
 
 class BasePermissionMatrixTestCase(TestLoggerMixin, APITestCase):
     """Compare role grants and API responses with a configured permission matrix.
@@ -135,6 +143,7 @@ class BasePermissionMatrixTestCase(TestLoggerMixin, APITestCase):
         label = self.permission_matrix_label or self.app_label.upper()
         self._logger_header(f"{label}: GROUP PERMISSIONS")
 
+        self.assertSetEqual(set(self.role_matrix), set(ROLE_NAMES))
         for role, permissions in self.role_matrix.items():
             self._logger_header(f"ROLE: {role}", level=1)
             user = self.create_user_for_role(role)
