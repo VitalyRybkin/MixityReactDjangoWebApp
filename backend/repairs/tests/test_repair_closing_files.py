@@ -55,7 +55,10 @@ class TestRepairListClosingFiles(APITestCase, TestLoggerMixin):
                 {
                     "id": self.attachment.pk,
                     "file_name": "Акт закрытия",
-                    "file": "http://testserver/media/repair_closing/act.pdf",
+                    "file": (
+                        f"http://testserver{self.list_url}{self.closed.pk}/"
+                        f"closing_files/{self.attachment.pk}/content/"
+                    ),
                 },
                 {"id": self.empty_attachment.pk, "file_name": "", "file": None},
             ],
