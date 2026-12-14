@@ -1,6 +1,7 @@
 from collections.abc import Iterable
 from contextlib import nullcontext
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import cast
 
 from django.conf import settings
@@ -10,6 +11,7 @@ from django.db import models, router, transaction
 from django.db.models.base import ModelBase
 from django.utils import timezone
 
+from common.services.private_documents import document_filename
 from repairs.services.repair_request_context import (
     is_maintenance,
     repair_context_errors,
@@ -20,6 +22,14 @@ from repairs.services.specification_quantity import (
 )
 
 ZERO_REBILL_AMOUNT = Decimal("0.00")
+CLOSING_FILE_EXTENSIONS = ("pdf", "jpg", "jpeg")
+
+
+def closing_file_upload_to(instance: "ClosingFile", filename: str) -> str:
+    extension = Path(filename).suffix.lower()
+    if extension[1:] not in CLOSING_FILE_EXTENSIONS:
+        raise ValidationError("Для закрытия заявки загрузите файл PDF или JPEG.")
+    return f"repair_closing/{document_filename(extension)}"
 
 
 class RepairRequest(models.Model):
@@ -269,10 +279,8 @@ class ClosingFile(models.Model):
         help_text="Название файла заявки на ремонт",
     )
     file = models.FileField(
-        upload_to="repair_closing/",
-        validators=[
-            FileExtensionValidator(allowed_extensions=["pdf", "jpeg", "doc", "docx"])
-        ],
+        upload_to=closing_file_upload_to,
+        validators=[FileExtensionValidator(allowed_extensions=CLOSING_FILE_EXTENSIONS)],
         verbose_name="Файл",
         blank=True,
         help_text="Файл при закрытии заявки",

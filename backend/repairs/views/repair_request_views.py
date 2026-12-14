@@ -247,7 +247,7 @@ class RepairRequestRetrieveUpdateDestroyAPIView(
 
     def get_queryset(self) -> QuerySet[RepairRequest]:
         queryset = super().get_queryset()
-        if self.request.method in ("PUT", "PATCH"):
+        if self.request.method in ("PUT", "PATCH", "DELETE"):
             return queryset.select_for_update(of=("self",))
         return queryset
 
@@ -256,6 +256,7 @@ class RepairRequestRetrieveUpdateDestroyAPIView(
         # Validate against the same locked row that agreement generation uses.
         return super().update(request, *args, **kwargs)
 
+    @transaction.atomic
     def destroy(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         instance = self.get_object()
         serializer = self.write_serializer_class(

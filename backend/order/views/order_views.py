@@ -1,18 +1,25 @@
-from pathlib import Path
 from typing import Any
 
+from django.db import transaction
 from django.db.models import QuerySet
 from django.http import FileResponse
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiParameter
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import generics, status
-from rest_framework.exceptions import NotFound
+from rest_framework.generics import get_object_or_404
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.serializers import BaseSerializer
 
 from catalog.models import Product
+from common.services.private_documents import (
+    PRIVATE_DOCUMENT_MEDIA_TYPES,
+    PrivateDocumentAPIViewMixin,
+    private_document_response,
+    private_document_write,
+)
 from core.api.permissions import (
     OrderUpdPermission,
     OrderViewPermission,
@@ -38,7 +45,10 @@ from order.serializers.order_serializers.create_order_serializers import (
     OrdersExportReadSerializer,
     OrderWriteSerializer,
 )
-from order.serializers.order_serializers.order_upd import OrderUpdSerializer
+from order.serializers.order_serializers.order_upd import (
+    OrderUpdReadSerializer,
+    OrderUpdSerializer,
+)
 from stock.models import Warehouse
 
 
@@ -193,6 +203,15 @@ class OrderRetrieveUpdateDestroyAPIView(BaseRetrieveUpdateDestroyAPIView):
             return self.write_serializer_class
         return self.read_serializer_class
 
+    def get_queryset(self) -> QuerySet[Order]:
+        queryset = super().get_queryset()
+        if self.request.method == "DELETE":
+            # Coordinate order deletion with UPD replacement so cleanup sees
+            # the current document reference.
+            return queryset.select_for_update()
+        return queryset
+
+    @transaction.atomic
     def destroy(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         instance = self.get_object()
         serializer = self.write_serializer_class(
@@ -272,8 +291,42 @@ class OrderUpdUploadAPIView(generics.UpdateAPIView):
         "options",
     ]
 
+    @extend_schema(
+        tags=["Order"],
+        summary="Upload, replace, or remove an order UPD PDF",
+        description=(
+            "Upload PDF content with multipart/form-data. Send "
+            '`{"upd_pdf": null}` as JSON to remove the current document.'
+        ),
+        request={
+            "multipart/form-data": OrderUpdSerializer,
+            "application/json": {
+                "type": "object",
+                "properties": {
+                    "upd_pdf": {"type": "string", "nullable": True, "enum": [None]}
+                },
+            },
+        },
+        responses={200: OrderUpdReadSerializer, **ERRORS_DETAIL_WRITE},
+    )
+    def patch(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        return super().patch(request, *args, **kwargs)
 
-class OrderUpdViewAPIView(generics.GenericAPIView):
+    def perform_update(self, serializer: BaseSerializer[Any]) -> None:
+        # DRF has validated the file before this hook. Reload the current row
+        # under lock so cleanup never acts on a stale file reference.
+        original = serializer.instance
+        assert isinstance(original, Order)
+        with private_document_write() as track:
+            order = get_object_or_404(
+                self.get_queryset().select_for_update(), pk=original.pk
+            )
+            serializer.instance = order
+            track(order, "upd_pdf")
+            serializer.save()
+
+
+class OrderUpdViewAPIView(PrivateDocumentAPIViewMixin, generics.GenericAPIView):
     queryset = Order.objects.all()
     serializer_class = OrderReadSerializer
 
@@ -284,15 +337,44 @@ class OrderUpdViewAPIView(generics.GenericAPIView):
         OrderViewPermission,
     ]
 
+    @extend_schema(
+        tags=["Order"],
+        summary="View or download an order UPD",
+        description="HEAD returns the same headers without a response body.",
+        parameters=[
+            OpenApiParameter(
+                "download",
+                OpenApiTypes.BOOL,
+                OpenApiParameter.QUERY,
+                description="Download the document as an attachment.",
+            ),
+            OpenApiParameter(
+                "Content-Disposition",
+                OpenApiTypes.STR,
+                OpenApiParameter.HEADER,
+                response=[200],
+            ),
+        ],
+        responses={
+            **{
+                (200, media_type): OpenApiTypes.BINARY
+                for media_type in PRIVATE_DOCUMENT_MEDIA_TYPES
+            },
+            **{
+                (code, "application/json"): error
+                for code, error in ERRORS_DETAIL.items()
+            },
+        },
+    )
     def get(self, request: Request, *args: Any, **kwargs: Any) -> FileResponse:
         order = self.get_object()
-
-        if not order.upd_pdf:
-            raise NotFound("УПД не найден.")
-
-        return FileResponse(
-            order.upd_pdf.open("rb"),
-            content_type="application/pdf",
-            as_attachment=False,
-            filename=Path(order.upd_pdf.name).name,
+        return private_document_response(
+            order.upd_pdf,
+            download=request.query_params.get("download") in ("1", "true"),
+            preview_jpeg=False,
         )
+
+    def head(self, request: Request, *args: Any, **kwargs: Any) -> FileResponse:
+        response = self.get(request, *args, **kwargs)
+        response.streaming_content = ()
+        return response
