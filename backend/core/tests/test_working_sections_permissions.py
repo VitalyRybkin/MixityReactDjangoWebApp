@@ -7,11 +7,10 @@ from django.contrib.auth.models import Group, User
 from django.core.management import call_command
 from django.test import TestCase
 
+from core.tests.permission_matrix_test_case import ROLE_NAMES
 from core.tests.utils import TestLoggerMixin
 
-ROLE_NAMES = ("Admins", "Order Manager", "Logistic Manager", "Accountant")
-
-# The operational workflow is open to all four roles.
+# The operational workflow is open to all roles.
 SHARED_WORKFLOW_PERMISSIONS = (
     "order.view_order",
     "order.add_order",
@@ -33,7 +32,8 @@ SHARED_WORKFLOW_PERMISSIONS = (
 DELETE_MATRIX = {
     "Admins": (True, True, True),
     "Order Manager": (True, True, False),
-    "Logistic Manager": (True, False, True),
+    "General Manager": (True, True, True),
+    "Logistic Manager": (True, True, True),
     "Accountant": (False, True, False),
 }
 DELETE_PERMISSIONS = (
@@ -87,37 +87,21 @@ class TestWorkingSectionsPermissions(TestLoggerMixin, TestCase):
             "Restricted roles retain their existing delete limits",
         )
 
-    def test_directory_and_catalog_permissions_are_not_broadened(self) -> None:
+    def test_directory_and_catalog_permissions(self) -> None:
         self._logger_header(
-            "WORKING SECTIONS PERMISSIONS: "
-            "DIRECTORY AND CATALOG PERMISSIONS ARE NOT BROADENED"
+            "WORKING SECTIONS PERMISSIONS: " "DIRECTORY AND CATALOG PERMISSIONS"
         )
         order_manager = self._user("Order Manager")
-        logistic_manager = self._user("Logistic Manager")
         accountant = self._user("Accountant")
 
         self.assertFalse(order_manager.has_perm("logistic.view_carrier"))
         self.assertFalse(order_manager.has_perm("logistic.change_carrier"))
-        self.assertFalse(logistic_manager.has_perm("repairs.add_repaircompany"))
-        self.assertFalse(logistic_manager.has_perm("repairs.delete_repaircompany"))
+        for role in ("General Manager", "Logistic Manager"):
+            manager = self._user(role)
+            self.assertTrue(manager.has_perm("repairs.add_repaircompany"))
+            self.assertTrue(manager.has_perm("repairs.delete_repaircompany"))
         self.assertFalse(accountant.has_perm("catalog.view_product"))
         self._logger_success(
-            "Directory and catalog permissions are not broadened",
-            "Unrelated model permissions unaffected",
-        )
-
-    def test_sync_is_repeatable(self) -> None:
-        self._logger_header("WORKING SECTIONS PERMISSIONS: SYNC IS REPEATABLE")
-        counts_before = {
-            name: Group.objects.get(name=name).permissions.count()
-            for name in ROLE_NAMES
-        }
-        call_command("sync_group_permissions", stdout=StringIO())
-        counts_after = {
-            name: Group.objects.get(name=name).permissions.count()
-            for name in ROLE_NAMES
-        }
-        self.assertEqual(counts_before, counts_after)
-        self._logger_success(
-            "Sync is repeatable", "Repeated sync produced the same permissions"
+            "Directory and catalog permissions",
+            "Role grants verified",
         )

@@ -39,7 +39,7 @@ COMPOSE := docker compose -f ../docker-compose.yml
 ENV_FILE := credentials/.env
 DOCKER_ENV_FILE := .env.docker
 SEED_FILE := credentials/seed_users.json
-GROUPS_FIXTURE := django_groups_fixture.json
+
 
 # Database defaults. Can be overridden, for example:
 #   make db-backup POSTGRES_USER=other POSTGRES_DB=other_db
@@ -62,7 +62,7 @@ BW_SESSION_CMD = BW_SESSION="$${BW_SESSION:-$$(bw unlock --raw)}"
 	run shell migrations migrate show collectstatic \
 	env-pull env-push docker-env-pull docker-env-push \
 	env-check seeds-pull seeds-push seeds-check \
-	fixtures users seed bootstrap prod-seeds-apply \
+	users seed bootstrap prod-seeds-apply \
 	db-backup db-backups db-restore \
 	media-backup media-backups \
 	merge-release release-master
@@ -313,23 +313,23 @@ seeds-push: seeds-check
 # Local database bootstrap / seed
 # ----------------------------------------------------------------------------
 
-# Load groups/permissions fixture into the LOCAL database.
-fixtures:
-	$(DJANGO) loaddata "$(GROUPS_FIXTURE)"
-
 # Apply seed users/groups to the LOCAL database.
 users:
 	$(DJANGO) seed_data
 
 # Prepare LOCAL database from files already present on disk.
-seed: migrate fixtures users
+seed: migrate
+	$(MAKE) users
 
 # Full LOCAL bootstrap from Bitwarden.
 # Unlock Bitwarden only once, then pass BW_SESSION to all child make targets.
 bootstrap:
-	@BW_SESSION="$${BW_SESSION:-$$(bw unlock --raw)}"; \
+	@set -e; \
+	BW_SESSION="$${BW_SESSION:-$$(bw unlock --raw)}"; \
 	export BW_SESSION; \
-	$(MAKE) env-pull seeds-pull seed
+	$(MAKE) env-pull; \
+	$(MAKE) seeds-pull; \
+	$(MAKE) seed
 	@echo "Bootstrap complete (Bitwarden)."
 
 
@@ -344,7 +344,6 @@ bootstrap:
 #   - pull/replace .env.docker
 #   - rebuild containers
 #   - run migrations
-#   - load fixtures separately
 #
 # It only refreshes seed_users.json from Bitwarden and executes seed_data inside
 # the already-running backend container.

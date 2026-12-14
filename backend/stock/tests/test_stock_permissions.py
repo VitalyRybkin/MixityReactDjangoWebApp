@@ -17,6 +17,12 @@ ROLE_MATRIX: Final[dict[str, dict[str, bool]]] = {
         "change": True,
         "delete": True,
     },
+    "General Manager": {
+        "view": True,
+        "add": True,
+        "change": True,
+        "delete": True,
+    },
     "Order Manager": {
         "view": False,
         "add": False,

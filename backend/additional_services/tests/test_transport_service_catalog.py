@@ -165,7 +165,7 @@ class TestTransportServiceCatalog(TestLoggerMixin, APITestCase):
         contract = RentalContract.objects.create(
             customer=obj.customer,
             contract_date=date(2026, 11, 27),
-            contract_number="AS-TRANSPORT-CATALOG-TEST",
+            contract_number="AS-TRANSPORT-TEST",
             is_active=True,
         )
         carrier = Carrier.objects.create(name="Транспортный исполнитель")

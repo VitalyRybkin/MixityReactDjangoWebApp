@@ -11,6 +11,15 @@ SHARED_APPS = {
 
 
 GROUP_FULL_APPS = {
+    "General Manager": SHARED_APPS
+    | {
+        "order",
+        "repairs",
+        "catalog",
+        "logistic",
+        "stock",
+        "additional_services",
+    },
     "Order Manager": SHARED_APPS
     | {
         "order",
@@ -20,9 +29,11 @@ GROUP_FULL_APPS = {
     "Logistic Manager": SHARED_APPS
     | {
         "order",
+        "repairs",
         "catalog",
         "logistic",
         "stock",
+        "additional_services",
     },
     "Accountant": SHARED_APPS
     | {
@@ -34,6 +45,7 @@ GROUP_FULL_APPS = {
 
 
 ADDITIONAL_SERVICE_ACTIONS = {
+    "General Manager": ("view", "add", "change", "delete"),
     "Order Manager": ("view", "add", "change"),
     "Logistic Manager": ("view", "add", "change", "delete"),
     "Accountant": ("view", "add", "change"),
