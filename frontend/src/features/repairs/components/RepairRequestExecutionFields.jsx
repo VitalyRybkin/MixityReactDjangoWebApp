@@ -24,7 +24,10 @@ export default function RepairRequestExecutionFields({
     closingFiles,
     onUploadFile,
     onDeleteFile,
+    onViewFile,
     uploadingFile,
+    deletingFileId,
+    disabled,
 }) {
     return (
         <Box component="fieldset" sx={[fieldsetStyles, sx.fieldset]}>
@@ -39,6 +42,7 @@ export default function RepairRequestExecutionFields({
                     size="small"
                     value={form.closing_date || ''}
                     onChange={onChange('closing_date')}
+                    disabled={disabled}
                     slotProps={{ inputLabel: { shrink: true } }}
                     sx={sx.field}
                 />
@@ -49,6 +53,7 @@ export default function RepairRequestExecutionFields({
                     value={form.status}
                     options={toSelectOptions(statusOptions)}
                     onChange={(value) => onSelectChange('status', value)}
+                    disabled={disabled}
                     includeAll={false}
                     fullWidth
                 />
@@ -59,6 +64,7 @@ export default function RepairRequestExecutionFields({
                     value={form.location}
                     options={toSelectOptions(locationOptions)}
                     onChange={(value) => onSelectChange('location', value)}
+                    disabled={disabled}
                     includeAll={false}
                     fullWidth
                 />
@@ -69,6 +75,7 @@ export default function RepairRequestExecutionFields({
                         value={form.logistics_type ?? 'repair'}
                         options={toSelectOptions({ repair: 'Ремонт', ...repairLogisticsLabels })}
                         onChange={(value) => onSelectChange('logistics_type', value === 'repair' ? null : value)}
+                        disabled={disabled}
                         includeAll={false}
                         fullWidth
                     />
@@ -78,6 +85,7 @@ export default function RepairRequestExecutionFields({
                     isAfterReturn={form.is_after_return}
                     onChange={onAfterReturnChange}
                     requestId={requestId}
+                    disabled={disabled}
                 />
             </Box>
 
@@ -87,8 +95,10 @@ export default function RepairRequestExecutionFields({
                     files={closingFiles}
                     onUpload={onUploadFile}
                     onDelete={onDeleteFile}
+                    onView={onViewFile}
                     uploading={uploadingFile}
-                    disabled={!requestId}
+                    deletingId={deletingFileId}
+                    disabled={disabled || !requestId}
                 />
             </Box>
         </Box>

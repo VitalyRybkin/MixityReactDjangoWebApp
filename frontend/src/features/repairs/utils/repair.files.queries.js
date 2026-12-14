@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import api from '../../../api.js'
+import { readDocumentResponse } from '../../../utils/documentResponse.js'
 
 import { repairFilesApiPaths } from './repairApiPaths.js'
 import { repairRequestsKeys } from './repair.queries.js'
@@ -52,6 +53,11 @@ export const deleteClosingFile = async ({ requestId, fileId }) => {
 
     return fileId
 }
+
+export const fetchClosingFileContent = (requestId, fileId) =>
+    readDocumentResponse(api.get(repairFilesApiPaths.closingFileContent(requestId, fileId), {
+        responseType: 'blob',
+    }))
 
 // --- HOOKS ---
 

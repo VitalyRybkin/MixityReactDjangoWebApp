@@ -27,4 +27,6 @@ export const repairFilesApiPaths = {
     requestFileDetail: (id, fileId) => `/api/repair/requests/${id}/request_files/${fileId}/`,
     closingFileListCreate: (id) => `/api/repair/requests/${id}/closing_files/`,
     closingFileDetail: (id, fileId) => `/api/repair/requests/${id}/closing_files/${fileId}/`,
+    closingFileContent: (id, fileId) =>
+        `/api/repair/requests/${encodeURIComponent(id)}/closing_files/${encodeURIComponent(fileId)}/content/`,
 }

@@ -32,6 +32,7 @@ import { useOrdersFilters } from '../features/orders/hooks/useOrdersFilters.js'
 import { useExportOrders, useGetOrderResources, useGetOrders, useUploadUpd, viewUpd } from '../features/orders/utils/orders.queries.js'
 import { useFileUpload } from '../hooks/useUploadFile.js'
 import { sidebarPageSx } from '../layouts/AppSidebar.styles.js'
+import { reserveDocumentTab, showProtectedDocument } from '../utils/documentResponse.js'
 import { localeText } from '../utils/localeDataGridText.js'
 
 import { getHomeContentSx, homeSx as sx } from './Home.styles.js'
@@ -172,17 +173,13 @@ const Home = () => {
         errorMessage: 'Не удалось изменить УПД.',
     })
 
-    // Open the preview tab in the click event, then load a protected PDF as a Blob.
+    // Reserve the preview tab during the click before loading the protected file.
     const handleViewUpd = useCallback(async (orderId) => {
-        const previewTab = window.open('', '_blank')
+        const previewTab = reserveDocumentTab(`УПД заявки № ${orderId}`, 'Загрузка УПД…')
         if (!previewTab) {
             showSnackbar('Браузер заблокировал окно просмотра УПД. Разрешите всплывающие окна.', 'warning')
             return
         }
-
-        previewTab.opener = null
-        previewTab.document.title = `УПД заявки № ${orderId}`
-        previewTab.document.body.textContent = 'Загрузка УПД…'
 
         const reportPreviewError = (error) => {
             if (!previewTab.closed) previewTab.close()
@@ -191,20 +188,16 @@ const Home = () => {
         }
 
         try {
-            const blob = await viewUpd(orderId)
-            if (!(blob instanceof Blob) || !blob.size) {
+            const document = await viewUpd(orderId)
+            if (!(document?.blob instanceof Blob) || !document.blob.size) {
                 reportPreviewError(new Error('Пустой ответ УПД'))
                 return
             }
 
-            const pdfUrl = URL.createObjectURL(blob)
-            if (previewTab.closed) {
-                URL.revokeObjectURL(pdfUrl)
-                return
-            }
-
-            previewTab.location.replace(pdfUrl)
-            window.setTimeout(() => URL.revokeObjectURL(pdfUrl), 5 * 60 * 1000)
+            showProtectedDocument(previewTab, document, {
+                fallbackName: `upd-${orderId}.pdf`,
+                lifetime: 5 * 60 * 1000,
+            })
         } catch (error) {
             reportPreviewError(error)
         }

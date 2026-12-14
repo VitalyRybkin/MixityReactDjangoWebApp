@@ -9,7 +9,7 @@ import IconAction from '../../../components/ui/buttons/IconAction.jsx'
 const label = 'Файлы закрытия'
 const menuViewportMargin = 16
 
-export default function BasicMenu({ files, disabled }) {
+export default function RepairClosingFilesMenu({ files, onView, disabled }) {
     const [anchor, setAnchor] = useState({ element: null, menuWidth: 192 })
     const id = useId()
     const buttonId = `${id}-button`
@@ -63,17 +63,16 @@ export default function BasicMenu({ files, disabled }) {
                     },
                 }}
             >
-                {availableFiles.map(({ id: fileId, file, file_name: fileName }) => (
+                {availableFiles.map((file) => (
                     <MenuItem
-                        key={fileId}
-                        component="a"
-                        href={file}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={closeMenu}
+                        key={file.id}
+                        onClick={() => {
+                            closeMenu()
+                            onView(file)
+                        }}
                         sx={{ lineHeight: 1.5, whiteSpace: 'normal', overflowWrap: 'anywhere' }}
                     >
-                        {fileName || `Файл ${fileId}`}
+                        {file.file_name || `Файл ${file.id}`}
                     </MenuItem>
                 ))}
             </Menu>

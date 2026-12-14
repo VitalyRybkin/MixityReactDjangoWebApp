@@ -63,6 +63,7 @@ import {
     repairLogisticsFilterOptions,
 } from './utils/repair.request.presentation.js'
 import { locationOptions, statusOptions } from './utils/request.form.constants.js'
+import { viewClosingFile } from './utils/viewClosingFile.js'
 
 const PAGE_SIZE = 10
 const STORAGE_KEY = 'repair_requests_filters'
@@ -595,7 +596,11 @@ export default function RepairRequestListPage() {
                                         )}
 
                                         {request.closing_files?.length > 0 && (
-                                            <RepairClosingFilesMenu files={request.closing_files} disabled={isExporting} />
+                                            <RepairClosingFilesMenu
+                                                files={request.closing_files}
+                                                onView={(file) => viewClosingFile(request.id, file, showSnackbar)}
+                                                disabled={isExporting}
+                                            />
                                         )}
                                     </Box>
                                 </TableCell>

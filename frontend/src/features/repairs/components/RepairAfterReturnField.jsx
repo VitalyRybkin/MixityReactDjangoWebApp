@@ -1,6 +1,6 @@
 import { Box, Checkbox, FormControlLabel, Typography } from '@mui/material'
 
-export default function RepairAfterReturnField({ location, isAfterReturn, onChange, requestId }) {
+export default function RepairAfterReturnField({ location, isAfterReturn, onChange, requestId, disabled }) {
     if (location !== 'workshop') return null
 
     return (
@@ -12,6 +12,7 @@ export default function RepairAfterReturnField({ location, isAfterReturn, onChan
                         size="small"
                         sx={{ p: 0.5, mr: 0.75 }}
                         checked={Boolean(isAfterReturn)}
+                        disabled={disabled}
                         onChange={(event) => onChange(event.target.checked)}
                     />
                 }

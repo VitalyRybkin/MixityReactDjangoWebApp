@@ -510,7 +510,7 @@ describe('repair request operations in the journal and export', () => {
         }
     })
 
-    it('shows a closing-files menu at the right of rows with usable links', async () => {
+    it('shows a closing-files menu at the right of rows and opens files through the API', async () => {
         enablePrinting()
         const files = [
             { id: 21, file_name: 'Акт', file: '/media/closing/act.pdf' },
@@ -555,19 +555,25 @@ describe('repair request operations in the journal and export', () => {
             expect(menu).not.toBeNull()
             expect(view.getAttribute('aria-expanded')).toBe('true')
 
-            const links = [...menu.querySelectorAll('a[role="menuitem"]')]
-            expect(links.map((link) => [link.textContent, link.getAttribute('href'), link.target, link.rel])).toEqual([
-                ['Акт', '/media/closing/act.pdf', '_blank', 'noopener noreferrer'],
-                ['Файл 22', '/media/closing/photo.jpg', '_blank', 'noopener noreferrer'],
-            ])
+            const actions = [...menu.querySelectorAll('[role="menuitem"]')]
+            expect(actions.map((action) => action.textContent)).toEqual(['Акт', 'Файл 22'])
+            expect(menu.querySelector('a[href]')).toBeNull()
 
-            links[0].addEventListener('click', (event) => event.preventDefault(), { once: true })
-            await click(links[0])
+            vi.spyOn(window, 'open').mockReturnValue(null)
+            vi.mocked(api.get).mockResolvedValueOnce({
+                data: new Blob(['legacy document'], { type: 'application/octet-stream' }),
+                headers: { 'content-disposition': 'attachment; filename="legacy.doc"' },
+            })
+            await click(actions[0])
             await act(async () => vi.runOnlyPendingTimersAsync())
             expect(document.querySelector('[role="menu"]')).toBeNull()
             expect(view.getAttribute('aria-expanded')).not.toBe('true')
             expect(container.querySelector('[data-testid="location"]').textContent).toBe('/')
             expect(api.get).not.toHaveBeenCalledWith(repairRequestsApiPaths.detail(1))
+            expect(api.get).toHaveBeenLastCalledWith('/api/repair/requests/1/closing_files/21/content/', {
+                responseType: 'blob',
+            })
+            expect(saveAs).toHaveBeenCalledExactlyOnceWith(expect.any(Blob), 'legacy.doc')
         } finally {
             vi.useRealTimers()
         }
