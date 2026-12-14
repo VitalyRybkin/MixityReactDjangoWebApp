@@ -79,6 +79,7 @@ const initialDefaults = {
 const Home = () => {
     const { hasPermission } = useAuth()
 
+    const canCopyOrders = hasPermission(PERMISSIONS.orders.add) && hasPermission(PERMISSIONS.orders.view)
     const canChangeOrders = hasPermission(PERMISSIONS.orders.change)
     const canDeleteOrders = hasPermission(PERMISSIONS.orders.delete)
     const canManageOrderUpd = hasPermission(PERMISSIONS.orders.manageUpd)
@@ -203,13 +204,23 @@ const Home = () => {
         }
     }, [showSnackbar])
 
-    const columns = getHomeGridOrderColumns({
+    const creationLocked = exportLocked || loadingOrders || uploadUpd.isPending
+    const openCreateForm = (copyFrom) => {
+        if (creationLocked) return
+        const path = copyFrom == null ? '/orders/create' : `/orders/create?copyFrom=${copyFrom}`
+        navigate(path, { state: { from: location.pathname } })
+    }
+
+    const orderActions = {
+        onCopy: openCreateForm,
         onDelete: setOrderToDelete,
         onUploadUpd: handleUploadUpd,
         onViewUpd: handleViewUpd,
+        canCopy: canCopyOrders && !creationLocked && !isDeleting,
         canDelete: canDeleteOrders && !exportLocked,
         canManageUpd: canManageOrderUpd && !exportLocked,
-    })
+    }
+    const columns = getHomeGridOrderColumns(orderActions)
 
     // Validates filters and prepares documents for orders with the created status.
     const handleExport = async () => {
@@ -384,16 +395,8 @@ const Home = () => {
 
                                 <Can permission={PERMISSIONS.orders.add}>
                                     <AddAction
-                                        onClick={
-                                            // Opens order creation and records the current page for return navigation.
-                                            () =>
-                                                navigate('/orders/create', {
-                                                    state: {
-                                                        from: location.pathname,
-                                                    },
-                                                })
-                                        }
-                                        disabled={exportLocked || loadingOrders || uploadUpd.isPending}
+                                        onClick={() => openCreateForm()}
+                                        disabled={creationLocked}
                                         loading={loadingOrders}
                                     />
                                 </Can>
@@ -430,11 +433,7 @@ const Home = () => {
                         orders={orders ?? []}
                         loading={loadingOrders}
                         onOpen={handleOpenOrder}
-                        onDelete={setOrderToDelete}
-                        onUploadUpd={handleUploadUpd}
-                        onViewUpd={handleViewUpd}
-                        canDelete={canDeleteOrders && !exportLocked}
-                        canManageUpd={canManageOrderUpd && !exportLocked}
+                        {...orderActions}
                     />
 
                     <Box sx={sx.desktopGrid}>

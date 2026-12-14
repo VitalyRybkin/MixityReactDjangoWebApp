@@ -1,5 +1,7 @@
 import dayjs from 'dayjs'
 
+import { emptyOrderForm } from './order.form.constants.js'
+
 export const toTimeValue = (time) => {
     if (!time) return null
     return dayjs(`1970-01-01T${time}`)
@@ -120,6 +122,48 @@ export const mapOrderToForm = (order, orderResources) => {
         description: order.description ?? '',
         samples: order.samples ?? false,
     }
+}
+
+// Unlike edits, a new order may only reference options available in the creation form.
+export const mapOrderToCreateForm = (order, resources) => {
+    const defaults = emptyOrderForm()
+    const unavailable = []
+    const resolve = (source, options, label) => {
+        const id = getEntityId(source)
+        if (id == null) return null
+
+        const match = options?.find((option) => isSameId(option.id, id))
+        if (match && match.is_active !== false && match.isActive !== false) return match
+
+        unavailable.push(`${label} №${id}`)
+        return null
+    }
+
+    const customer = resolve(order.customer, resources.customers, 'заказчик')
+    const form = {
+        ...defaults,
+        delivery_date: defaults.order_date,
+        delivery_from: toTimeValue(order.delivery_from),
+        delivery_to: toTimeValue(order.delivery_to),
+        client: resolve(order.client, resources.clients, 'поставщик')?.id ?? null,
+        customer,
+        customer_object: resolve(order.customer_object, customer?.customer_objects, 'объект'),
+        contacts: (order.contacts ?? [])
+            .map((contact) => resolve(contact, customer?.contacts, 'контакт'))
+            .filter(Boolean),
+        warehouse: resolve(order.warehouse, resources.warehouses, 'склад'),
+    }
+
+    // Omit line IDs and prices so the normal row initializer generates fresh
+    // keys and leaves both prices unresolved for the directory lookups.
+    const items = order.order_products.map((item, index) => ({
+        product: resolve(item.product, resources.products, `строка ${index + 1}, товар`),
+        piece_based_quantity: item.piece_based_quantity,
+        weight_quantity: item.weight_quantity,
+        pack_type: resolve(item.pack_type, resources.pack_types, `строка ${index + 1}, упаковка`),
+    }))
+
+    return { form, items, unavailable }
 }
 
 const DELIVERY_RELATIONS = ['carrier', 'driver', 'truck']

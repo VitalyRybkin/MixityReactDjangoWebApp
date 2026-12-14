@@ -5,9 +5,11 @@ from typing import Any
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.urls import reverse
 from rest_framework import status
 
-from catalog.models import AppUnit, Product, ProductUnit
+from catalog.models import AppUnit, Product, ProductUnit, QualityPassport
+from catalog.services.quality_passports import QualityPassportsService
 from catalog.tests.api.factories import ProductFactory, QualityPassportFactory
 from catalog.utils.unit_choices import TitleChoices
 from contacts.factories import ContactFactory
@@ -73,6 +75,72 @@ class TestOrderAPIList(BaseAPIMixin):
     def test_create_order_with_minimal_payload(self) -> None:
         """Test creating an order with minimal payload."""
         self._create_logic(self.payload_generator()[0])
+
+    def test_create_independent_draft_from_completed_order(self) -> None:
+        source = self.obj
+        source.status = Order.Status.COMPLETED
+        source.upd_pdf = "docs/upd/original.pdf"
+        source.save()
+        OrderDeliveryDataFactory.create(order=source, delivery_cost=Decimal("950"))
+        passport = QualityPassportFactory.create()
+        item = OrderItemFactory.create(
+            order=source,
+            product=passport.product,
+            quality_passport=passport,
+            piece_based_quantity=12,
+            weight_quantity=None,
+        )
+        used = QualityPassportsService.used_quantity(passport)
+        count = Order.objects.count()
+        detail_url = reverse(
+            f"order_orders:{OrderRoutes.DETAIL.name}", args=[source.pk]
+        )
+        original = self.client.get(detail_url).data
+        self.assertEqual(Order.objects.count(), count)
+
+        payload = {
+            "status": Order.Status.DRAFT,
+            "client": original["client"]["id"],
+            "customer": original["customer"]["id"],
+            "warehouse": original["warehouse"]["id"],
+            "delivery_date": date.today(),
+            "products": [
+                {
+                    "product": item.product_id,
+                    "quantity": str(item.piece_based_quantity),
+                    "package": item.pack_type_id,
+                    "price_at_sale": "1200.00",
+                    "price_at_purchase": "900.00",
+                }
+            ],
+            "delivery": {
+                "carrier": None,
+                "driver": None,
+                "truck": None,
+                "delivery_cost": "",
+                "delivery_compensation": "",
+                "demurrage": "",
+            },
+        }
+        response = self.client.post(self.url, payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(Order.objects.count(), count + 1)
+        draft = Order.objects.get(pk=response.data["id"])
+        self.assertNotEqual(draft.pk, source.pk)
+        self.assertEqual(draft.status, Order.Status.DRAFT)
+        self.assertEqual(draft.user, self.authenticated_user)
+        self.assertFalse(draft.upd_pdf)
+        self.assertEqual(draft.delivery.delivery_cost, 0)
+        line = draft.order_items.get()
+        self.assertNotEqual(line.pk, item.pk)
+        self.assertEqual(line.product_id, item.product_id)
+        self.assertEqual(line.piece_based_quantity, item.piece_based_quantity)
+        self.assertEqual(line.price_at_sale, Decimal("1200.00"))
+        self.assertEqual(line.price_at_purchase, Decimal("900.00"))
+        self.assertIsNone(line.quality_passport_id)
+        self.assertEqual(QualityPassport.objects.count(), 1)
+        self.assertEqual(QualityPassportsService.used_quantity(passport), used)
+        self.assertEqual(self.client.get(detail_url).data, original)
 
     def test_create_order(self) -> None:
         """Test creating an order with valid data."""

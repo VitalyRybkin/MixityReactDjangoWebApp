@@ -10,7 +10,13 @@ from core.tests.authentication_tests import AuthenticationContractMixin
 from core.tests.order_form_access_tests import OrderFormAccessContractMixin
 from core.tests.utils import TestLoggerMixin
 from order.routes import OrderRoutes
-from order.tests.factories import ClientFactory, CustomerFactory, PackTypeFactory
+from order.tests.factories import (
+    ClientFactory,
+    ConstructionObjectFactory,
+    CustomerFactory,
+    OrderFactory,
+    PackTypeFactory,
+)
 from stock.tests.factories import WarehouseFactory
 
 
@@ -99,6 +105,23 @@ class TestOrderResourcesAPIView(
             "Client visibility",
             "Only active clients returned",
         )
+
+    def test_archived_site_is_readable_on_its_order_but_not_selectable(self) -> None:
+        customer = CustomerFactory.create()
+        active = ConstructionObjectFactory.create(customer=customer)
+        archived = ConstructionObjectFactory.create(customer=customer, is_active=False)
+        order = OrderFactory.create(customer=customer, customer_object=archived)
+
+        detail = self.client.get(
+            reverse(f"order_orders:{OrderRoutes.DETAIL.name}", args=[order.pk])
+        )
+        self.assertEqual(detail.status_code, status.HTTP_200_OK)
+        self.assertEqual(detail.data["customer_object"]["id"], archived.pk)
+
+        resources = self.client.get(self.url)
+        self.assertEqual(resources.status_code, status.HTTP_200_OK)
+        sites = resources.data["customers"][0]["customer_objects"]
+        self.assertEqual([site["id"] for site in sites], [active.pk])
 
     def test_with_add_order_permission_returns_200(self) -> None:
         self._with_add_order_permission_logic()
