@@ -1,7 +1,7 @@
 from typing import Any
 
 from django.db import transaction
-from django.db.models import QuerySet
+from django.db.models import Prefetch, QuerySet
 from django.http import FileResponse
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
@@ -37,7 +37,7 @@ from core.openapi.base_views import (
     BaseRetrieveUpdateDestroyAPIView,
 )
 from order.filters.order_filter import OrderFilter
-from order.models import Client, Customer, Order, PackType
+from order.models import Client, ConstructionObject, Customer, Order, PackType
 from order.permissions import OrderExportPermission, OrderFormAccessPermission
 from order.serializers.order_serializers.create_order_serializers import (
     OrderReadSerializer,
@@ -82,7 +82,9 @@ class OrderResourcesAPIView(BaseGenericAPIView):
 
     def get(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         clients = Client.objects.active()
-        customers = Customer.objects.active().prefetch_related("customer_objects")
+        customers = Customer.objects.active().prefetch_related(
+            Prefetch("customer_objects", queryset=ConstructionObject.objects.active())
+        )
         products = Product.objects.prefetch_related(
             "unit_config",
             "product_pallets",

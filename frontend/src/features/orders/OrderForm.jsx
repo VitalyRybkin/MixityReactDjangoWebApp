@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 
 import {
     Alert,
@@ -52,6 +52,7 @@ import {
 } from './utils/orders.queries.js'
 
 const EMPTY_PRICES = []
+const INVALID_SOURCE = new Error('Не удалось загрузить исходную заявку. Проверьте номер заявки.')
 
 const REFERENCE_PRICE_WARNINGS = {
     price_at_sale: {
@@ -73,12 +74,25 @@ const formatTons = (value) => {
 
 export default function OrderFormPage({ readOnly = false }) {
     const { id } = useParams()
+    const [searchParams] = useSearchParams()
+    const copyFrom = id ? null : searchParams.get('copyFrom')
+
+    // A different source (or switching to ordinary creation) starts a new form.
+    const key = id ? `edit:${id}` : copyFrom === null ? 'create' : `copy:${copyFrom}`
+    return <OrderForm key={key} id={id} copyFrom={copyFrom} readOnly={readOnly} />
+}
+
+function OrderForm({ id, copyFrom, readOnly }) {
     const isEdit = Boolean(id)
+    const isCopy = copyFrom !== null
+    const copyId = /^[1-9]\d*$/.test(copyFrom) && Number.isSafeInteger(Number(copyFrom)) ? copyFrom : undefined
+    const detailId = id ?? copyId
 
     const [open, setOpen] = useState(false)
     const [orderDelivery, setOrderDelivery] = useState(emptyDeliveryInfo)
     const [passportConflict, setPassportConflict] = useState(null)
     const formRef = useRef(null)
+    const submittingRef = useRef(false)
     const confirmedPassportIdsRef = useRef([])
 
     const { snack, showSnackbar, closeSnackbar } = useSnackbar()
@@ -88,19 +102,35 @@ export default function OrderFormPage({ readOnly = false }) {
         showSnackbar(REFERENCE_PRICE_WARNINGS[field][missing ? 'missing' : 'updated'], 'warning')
     }
 
+    // Verify current access and selectable references before using cached data.
+    const refreshOnCopy = isCopy ? { refetchOnMount: 'always' } : {}
     const {
         data: orderResources,
         isPending: loadingResources,
+        isFetchedAfterMount: resourcesRefreshed,
         error: loadResourceError,
         refetch,
-    } = useGetOrderResources({ enabled: true })
+    } = useGetOrderResources(refreshOnCopy)
 
     const {
         data: order,
         isPending: loadingOrder,
+        isFetchedAfterMount: orderRefreshed,
         error: loadOrderError,
         refetch: refetchOrder,
-    } = useGetOrder(id, { enabled: isEdit })
+    } = useGetOrder(detailId, { enabled: Boolean(detailId), ...refreshOnCopy })
+
+    const awaitingSource = isCopy && (resourcesRefreshed === false || orderRefreshed === false)
+    const loadingDetails = Boolean(detailId) && loadingOrder
+    const isLoadingPage = loadingResources || !orderResources || awaitingSource || loadingDetails || (isEdit && !order)
+    const validSource = String(order?.id) === copyId && Array.isArray(order?.order_products)
+    const invalidSource = isCopy && (!copyId || (!isLoadingPage && !validSource))
+    const pageLoadError = loadResourceError || loadOrderError || (invalidSource ? INVALID_SOURCE : null)
+
+    const retryLoad = () => {
+        void refetch()
+        if (detailId) void refetchOrder()
+    }
 
     const showPassportSaveConflict = (error) => {
         const response = error?.response?.data
@@ -162,7 +192,6 @@ export default function OrderFormPage({ readOnly = false }) {
     const handleViewUpd = useViewUpd(showSnackbar)
 
     const saving = createOrder.isPending || updateOrder.isPending || uploadUpd.isPending
-    const controlsReadOnly = readOnly || saving
 
     const {
         orderProducts,
@@ -240,11 +269,9 @@ export default function OrderFormPage({ readOnly = false }) {
     const invalidItemPrices = orderProducts.some((row) => getProductId(row) && !hasValidOrderPrices(row))
     const pricesNotReady = isFetchingCustomerPrices || isFetchingWarehousePrices || invalidItemPrices
 
-    const isLoadingPage = loadingResources || !orderResources || (isEdit && (loadingOrder || !order))
-    const pageLoadError = loadResourceError || loadOrderError
-
-    const { isDirty, isInitialized, markClean } = useOrderFormData({
+    const { isDirty, isInitialized, unavailable, markClean } = useOrderFormData({
         isEdit,
+        isCopy,
         order,
         orderResources,
         isLoadingPage,
@@ -259,6 +286,36 @@ export default function OrderFormPage({ readOnly = false }) {
     })
 
     markCleanRef.current = markClean
+
+    const loadingForm = isLoadingPage || (isCopy && !isInitialized)
+    const controlsReadOnly = readOnly || saving || (isCopy && (loadingForm || Boolean(pageLoadError)))
+    const copyErrors = []
+    if (isCopy) {
+        if (!form.client) copyErrors.push('Выберите поставщика.')
+        if (!form.customer) copyErrors.push('Выберите заказчика.')
+        if (orderProducts.some((row) => !row.productId && row.quantity)) {
+            copyErrors.push('Выберите товар для каждой строки с количеством или удалите строку.')
+        }
+    }
+    const saveDisabled = controlsReadOnly || pricesNotReady || copyErrors.length > 0 || (isEdit && !isDirty)
+
+    const handleSubmit = async (event) => {
+        event.preventDefault()
+        if (saveDisabled || submittingRef.current) {
+            if (pricesNotReady) {
+                showSnackbar('Дождитесь загрузки цен или заполните отсутствующие цены.', 'warning')
+            }
+            return
+        }
+
+        // A second submit can arrive before React Query renders its pending state.
+        submittingRef.current = true
+        try {
+            await onSubmit()
+        } finally {
+            submittingRef.current = false
+        }
+    }
 
     const { confirmOpen, handleConfirm, handleCancel } = useUnsavedGuard(!readOnly && isDirty && !saving)
 
@@ -279,7 +336,7 @@ export default function OrderFormPage({ readOnly = false }) {
 
     return (
         <DeliveryContext.Provider value={deliveryContextValue}>
-            <Box sx={sidebarPageSx.page} inert={saving ? '' : undefined} aria-busy={saving}>
+            <Box sx={sidebarPageSx.page} inert={saving} aria-busy={saving}>
                 <OrderDetailSideBar
                     readOnly={controlsReadOnly}
                     isEdit={isEdit}
@@ -291,7 +348,7 @@ export default function OrderFormPage({ readOnly = false }) {
                     loadingWarehousePrices={isLoadingWarehousePrices}
                     customerPricesReady={!customerId || (customerPricesLoaded && !isFetchingCustomerPrices)}
                     warehousePricesReady={!warehouseId || (warehousePricesLoaded && !isFetchingWarehousePrices)}
-                    pricesHydrated={!isEdit || isInitialized}
+                    pricesHydrated={(!isEdit && !isCopy) || isInitialized}
                     onReferencePricesChange={handleReferencePricesChange}
                     orderProducts={orderProducts}
                     setOrderProducts={setOrderProducts}
@@ -304,32 +361,14 @@ export default function OrderFormPage({ readOnly = false }) {
                     <Container maxWidth="lg" sx={sx.container}>
                         <AppBreadcrumbs />
 
-                        <Box
-                            component="form"
-                            ref={formRef}
-                            noValidate
-                            onSubmit={(event) => {
-                                if (readOnly || saving || pricesNotReady) {
-                                    event.preventDefault()
-                                    if (pricesNotReady) {
-                                        showSnackbar(
-                                            'Дождитесь загрузки цен или заполните отсутствующие цены.',
-                                            'warning',
-                                        )
-                                    }
-                                    return
-                                }
-                                return onSubmit(event)
-                            }}
-                            sx={sx.form}
-                        >
+                        <Box component="form" ref={formRef} noValidate onSubmit={handleSubmit} sx={sx.form}>
                             <Box sx={sx.header}>
                                 <PageHeaderCreateUpdate
                                     isEdit={isEdit}
                                     orderId={form.id}
                                     saving={saving}
-                                    saveDisabled={readOnly || pricesNotReady || (isEdit && !isDirty)}
-                                    newOrder="Создание заявки"
+                                    saveDisabled={saveDisabled}
+                                    newOrder={copyId ? `Создание заявки на основе заявки №${copyId}` : 'Создание заявки'}
                                     editOrder={readOnly ? 'Просмотр заявки' : 'Редактирование заявки'}
                                 />
                             </Box>
@@ -345,20 +384,26 @@ export default function OrderFormPage({ readOnly = false }) {
                             {pageLoadError ? (
                                 <ErrorState
                                     error={pageLoadError}
-                                    onRetry={() => {
-                                        void refetch()
-                                        if (isEdit) {
-                                            void refetchOrder()
-                                        }
-                                    }}
-                                    loading={loadingResources || loadingOrder}
+                                    onRetry={isCopy && !copyId ? undefined : retryLoad}
+                                    loading={loadingResources || loadingDetails}
                                 />
-                            ) : isLoadingPage ? (
+                            ) : loadingForm ? (
                                 <Box sx={sx.loading}>
                                     <CircularProgress aria-label="Загрузка..." />
                                 </Box>
                             ) : (
                                 <>
+                                    {unavailable?.length > 0 && (
+                                        <Alert severity="warning" sx={{ mb: 2 }}>
+                                            Не удалось перенести недоступные данные ({unavailable.join(', ')}).
+                                            Проверьте поля и выберите замену.
+                                        </Alert>
+                                    )}
+                                    {copyErrors.length > 0 && (
+                                        <Alert severity="error" sx={{ mb: 2 }}>
+                                            {copyErrors.join(' ')}
+                                        </Alert>
+                                    )}
                                     <Box sx={sx.mainFields}>
                                         <OrderMainFields
                                             readOnly={controlsReadOnly}
@@ -367,7 +412,7 @@ export default function OrderFormPage({ readOnly = false }) {
                                             onChange={onChange}
                                             orderResources={orderResources}
                                             isEdit={isEdit}
-                                            order={order}
+                                            order={isEdit ? order : null}
                                             onDownloadUpd={handleUploadUpd}
                                             onViewUpd={handleViewUpd}
                                         />
@@ -395,7 +440,7 @@ export default function OrderFormPage({ readOnly = false }) {
                                 </>
                             )}
 
-                            {!pageLoadError && !isLoadingPage && (
+                            {!pageLoadError && !loadingForm && (
                                 <Box sx={sx.products}>
                                     <OrderProductsList
                                         readOnly={controlsReadOnly}

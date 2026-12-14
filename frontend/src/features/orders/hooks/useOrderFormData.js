@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { mapOrderToForm } from '../utils/order.form.mappers.js'
+import { emptyDeliveryInfo } from '../utils/order.form.constants.js'
+import { mapOrderToCreateForm, mapOrderToForm } from '../utils/order.form.mappers.js'
 
-const makeSnapshot = ({ form, products, delivery }) =>
-    JSON.stringify({
-        form,
-        products,
-        delivery,
-    })
+// Directory prices arrive after initialization. Manual changes still affect
+// the snapshot through the price revision fields set by handlePriceChange.
+const ignoreDirectoryPrices = (key, value) =>
+    key === 'price_at_sale' || key === 'price_at_purchase' ? undefined : value
+
+const makeSnapshot = ({ form, products, delivery, isCopy }) =>
+    JSON.stringify({ form, products, delivery }, isCopy ? ignoreDirectoryPrices : undefined)
 
 export function useOrderFormData({
     isEdit,
+    isCopy = false,
     order,
     orderResources,
     isLoadingPage,
@@ -26,6 +29,7 @@ export function useOrderFormData({
     const [initialSnapshot, setInitialSnapshot] = useState(null)
     const [isInitialized, setIsInitialized] = useState(false)
     const [isDirty, setIsDirty] = useState(false)
+    const [unavailable, setUnavailable] = useState([])
 
     // A ref is updated synchronously, so a background query refresh (or a
     // second effect run in StrictMode) cannot reinitialize the same order.
@@ -40,24 +44,26 @@ export function useOrderFormData({
             form,
             products: orderProducts,
             delivery: orderDelivery,
+            isCopy,
         })
 
         setIsDirty(currentSnapshot !== initialSnapshot)
-    }, [form, orderProducts, orderDelivery, initialSnapshot, isInitialized])
+    }, [form, orderProducts, orderDelivery, initialSnapshot, isInitialized, isCopy])
 
     useEffect(() => {
-        if (!isEdit || !order?.id || !orderResources || isLoadingPage || pageLoadError) {
+        if ((!isEdit && !isCopy) || !order?.id || !orderResources || isLoadingPage || pageLoadError) {
             return
         }
 
-        const initializationKey = `order:${order.id}`
+        const initializationKey = `${isCopy ? 'copy' : 'order'}:${order.id}`
         if (initializedForRef.current === initializationKey) {
             return
         }
 
-        const mappedForm = mapOrderToForm(order, orderResources)
-        const mappedProducts = normalizeOrderProducts(order.order_products)
-        const mappedDelivery = order.order_delivery ?? order.delivery ?? orderDelivery
+        const copy = isCopy ? mapOrderToCreateForm(order, orderResources) : null
+        const mappedForm = copy ? copy.form : mapOrderToForm(order, orderResources)
+        const mappedProducts = normalizeOrderProducts(copy ? copy.items : order.order_products)
+        const mappedDelivery = copy ? emptyDeliveryInfo : order.order_delivery ?? order.delivery ?? orderDelivery
 
         // Mark the order as initialized before any state updates. A refetch of
         // resources/order data must not overwrite unsaved form or passport edits.
@@ -66,12 +72,14 @@ export function useOrderFormData({
         setForm(mappedForm)
         setOrderProducts(mappedProducts)
         setOrderDelivery(mappedDelivery)
+        setUnavailable(copy?.unavailable ?? [])
 
         setInitialSnapshot(
             makeSnapshot({
                 form: mappedForm,
                 products: mappedProducts,
                 delivery: mappedDelivery,
+                isCopy,
             }),
         )
 
@@ -79,6 +87,7 @@ export function useOrderFormData({
         setIsInitialized(true)
     }, [
         isEdit,
+        isCopy,
         order,
         orderResources,
         isLoadingPage,
@@ -91,7 +100,7 @@ export function useOrderFormData({
     ])
 
     useEffect(() => {
-        if (isEdit || isLoadingPage || pageLoadError || initializedForRef.current === 'create') {
+        if (isEdit || isCopy || isLoadingPage || pageLoadError || initializedForRef.current === 'create') {
             return
         }
 
@@ -107,7 +116,7 @@ export function useOrderFormData({
 
         setIsDirty(false)
         setIsInitialized(true)
-    }, [isEdit, isLoadingPage, pageLoadError, form, orderProducts, orderDelivery])
+    }, [isEdit, isCopy, isLoadingPage, pageLoadError, form, orderProducts, orderDelivery])
 
     const markClean = () => {
         setInitialSnapshot(
@@ -115,6 +124,7 @@ export function useOrderFormData({
                 form,
                 products: orderProducts,
                 delivery: orderDelivery,
+                isCopy,
             }),
         )
 
@@ -124,6 +134,7 @@ export function useOrderFormData({
     return {
         isInitialized,
         isDirty,
+        unavailable,
         markClean,
     }
 }
