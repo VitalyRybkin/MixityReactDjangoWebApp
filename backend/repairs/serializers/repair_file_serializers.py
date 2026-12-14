@@ -1,16 +1,26 @@
 from pathlib import Path
 
 from django.core.files.uploadedfile import UploadedFile
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
+from rest_framework.reverse import reverse
 
 from core.validators.files import (
     compress_jpeg,
     compress_pdf,
+    prepare_jpeg_upload,
+    prepare_pdf_upload,
     scan_uploaded_file,
     validate_file_size,
     validate_pdf,
 )
-from repairs.models.repair_request import ClosingFile, RepairRequest, RequestFile
+from repairs.models.repair_request import (
+    CLOSING_FILE_EXTENSIONS,
+    ClosingFile,
+    RepairRequest,
+    RequestFile,
+)
+from repairs.routes import RepairFilesRoutes
 
 
 def process_repair_file(
@@ -69,12 +79,19 @@ class RepairRequestFileWriteSerializer(RepairRequestFileReadSerializer):
 
 
 class RepairClosingFileReadSerializer(serializers.ModelSerializer):
-    """Expose the metadata and URL for a repair closing attachment."""
+    """Expose metadata and the protected content URL for a closing attachment."""
 
-    file = serializers.FileField(
-        required=False,
-        allow_null=True,
-    )
+    file = serializers.SerializerMethodField()
+
+    @extend_schema_field(serializers.URLField(allow_null=True))
+    def get_file(self, instance: ClosingFile) -> str | None:
+        if not instance.file:
+            return None
+        return reverse(
+            f"repairs:{RepairFilesRoutes.CLOSING_FILE_CONTENT.name}",
+            kwargs={"pk": instance.repair_request_id, "file_pk": instance.pk},
+            request=self.context.get("request"),
+        )
 
     class Meta:
         model = ClosingFile
@@ -85,15 +102,35 @@ class RepairClosingFileReadSerializer(serializers.ModelSerializer):
         ]
 
 
-class RepairClosingFileWriteSerializer(RepairClosingFileReadSerializer):
+class RepairClosingFileWriteSerializer(serializers.ModelSerializer):
     """Validate uploads attached to the closing paperwork."""
+
+    file = serializers.FileField(
+        required=False,
+        allow_null=True,
+        write_only=True,
+        help_text="Файл PDF (.pdf) или JPEG (.jpg, .jpeg). Исходный файл до 10 МБ.",
+    )
+
+    class Meta(RepairClosingFileReadSerializer.Meta):
+        pass
 
     @classmethod
     def validate_file(
         cls,
         file: UploadedFile | None,
     ) -> UploadedFile | None:
-        return process_repair_file(file)
+        if file is None:
+            return None
+
+        extension = Path(file.name or "").suffix.lower()
+        if extension == ".pdf":
+            return prepare_pdf_upload(file)
+        if extension[1:] in CLOSING_FILE_EXTENSIONS:
+            return prepare_jpeg_upload(file)
+        raise serializers.ValidationError(
+            "Для закрытия заявки загрузите файл PDF или JPEG."
+        )
 
 
 class RepairFilesSerializer(serializers.ModelSerializer):

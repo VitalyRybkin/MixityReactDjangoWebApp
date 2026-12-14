@@ -5,6 +5,7 @@ import { Button, Stack } from '@mui/material'
 export default function FormActions({
     saving = false,
     submitDisabled = false,
+    cancelDisabled = false,
     onCancel,
     submitLabel = 'Сохранить',
     cancelLabel = 'Отмена',
@@ -29,7 +30,7 @@ export default function FormActions({
     )
 
     const cancelButton = (
-        <Button variant="outlined" onClick={handleCancel} disabled={saving}>
+        <Button variant="outlined" onClick={handleCancel} disabled={saving || cancelDisabled}>
             {cancelLabel}
         </Button>
     )

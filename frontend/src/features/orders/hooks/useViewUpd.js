@@ -1,5 +1,7 @@
 import { useCallback } from 'react'
 
+import { reserveDocumentTab, showProtectedDocument } from '../../../utils/documentResponse.js'
+
 import { viewUpd } from '../utils/orders.queries.js'
 
 export function useViewUpd(showSnackbar) {
@@ -7,27 +9,18 @@ export function useViewUpd(showSnackbar) {
         async (orderId) => {
             // Reserve the tab during the user's click: after await, browser
             // user activation may expire and window.open can be blocked.
-            const previewWindow = window.open('', '_blank')
+            const previewWindow = reserveDocumentTab('Просмотр УПД', 'Загружаем УПД…')
             if (!previewWindow) {
                 showSnackbar('Браузер заблокировал окно просмотра УПД.', 'error')
                 return
             }
 
-            previewWindow.opener = null
-            previewWindow.document.title = 'Просмотр УПД'
-            previewWindow.document.body.textContent = 'Загружаем УПД…'
-
             try {
-                const blob = await viewUpd(orderId)
-                const blobUrl = URL.createObjectURL(blob)
-
-                if (previewWindow.closed) {
-                    URL.revokeObjectURL(blobUrl)
-                    return
+                const document = await viewUpd(orderId)
+                if (!(document.blob instanceof Blob) || !document.blob.size) {
+                    throw new Error('Пустой ответ УПД')
                 }
-
-                previewWindow.location.replace(blobUrl)
-                setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000)
+                showProtectedDocument(previewWindow, document, { fallbackName: `upd-${orderId}.pdf` })
             } catch {
                 if (!previewWindow.closed) previewWindow.close()
                 showSnackbar('Не удалось открыть УПД.', 'error')

@@ -21,9 +21,9 @@ from core.api.health import health_check
 def serve_public_media(
     request: HttpRequest, path: str, document_root: str | Path
 ) -> HttpResponseBase:
-    """Keep documentation private even through normalized development media URLs."""
+    """Keep private documents out of development media serving."""
     normalized = posixpath.normpath(path).lstrip("/")
-    if normalized.split("/", 1)[0].casefold() == "docs":
+    if normalized.split("/", 1)[0].casefold() in {"docs", "repair_closing"}:
         raise Http404
     return serve(request, path, document_root=str(document_root))
 

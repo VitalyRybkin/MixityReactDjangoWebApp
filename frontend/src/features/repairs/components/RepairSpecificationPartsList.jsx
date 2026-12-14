@@ -14,6 +14,7 @@ import { repairSpecificationListSx as sx } from './RepairSpecificationList.style
 
 export default function RepairSpecificationPartsList({
     rows,
+    disabled,
     disableRebillable = false,
     partErrors = {},
     partsList,
@@ -48,6 +49,7 @@ export default function RepairSpecificationPartsList({
                                 size="small"
                                 options={options}
                                 value={selectedPart}
+                                disabled={disabled}
                                 getOptionLabel={(option) => option?.name || ''}
                                 isOptionEqualToValue={(option, value) => option.id === value.id}
                                 getOptionDisabled={(option) =>
@@ -72,6 +74,7 @@ export default function RepairSpecificationPartsList({
 
                             <AddAction
                                 title="Добавить запчасть в справочник"
+                                disabled={disabled}
                                 onClick={() => setCreateForRowId(row.id)}
                             />
 
@@ -81,6 +84,7 @@ export default function RepairSpecificationPartsList({
                                 type="number"
                                 required
                                 value={row.quantity}
+                                disabled={disabled}
                                 onChange={(e) =>
                                     onChange(row.id, {
                                         quantity: e.target.value,
@@ -102,6 +106,7 @@ export default function RepairSpecificationPartsList({
                                 label="Цена"
                                 required
                                 value={row.price_per_item}
+                                disabled={disabled}
                                 onChange={(value) =>
                                     onChange(row.id, {
                                         price_per_item: value,
@@ -116,7 +121,7 @@ export default function RepairSpecificationPartsList({
                                 control={
                                     <Checkbox
                                         checked={Boolean(row.is_rebillable)}
-                                        disabled={disableRebillable && !row.is_rebillable}
+                                        disabled={disabled || (disableRebillable && !row.is_rebillable)}
                                         onChange={(e) =>
                                             onChange(row.id, {
                                                 is_rebillable: e.target.checked,
@@ -128,10 +133,15 @@ export default function RepairSpecificationPartsList({
                                 sx={sx.rebillableField}
                             />
 
-                            <RepairRebillAmountField row={row} onChange={onChange} error={rowErrors.rebill_amount} />
+                            <RepairRebillAmountField
+                                row={row}
+                                onChange={onChange}
+                                error={rowErrors.rebill_amount}
+                                disabled={disabled}
+                            />
 
                             <Box sx={sx.deleteAction}>
-                                <DeleteAction onClick={() => onRemove(row.id)} />
+                                <DeleteAction onClick={() => onRemove(row.id)} disabled={disabled} />
                             </Box>
                         </Box>
                     </Box>

@@ -11,6 +11,7 @@ export default function RepairFilesSection({
     files = [],
     onUpload,
     onDelete,
+    onView,
     uploading = false,
     deletingId = null,
     disabled = false,
@@ -19,19 +20,20 @@ export default function RepairFilesSection({
     const [fileName, setFileName] = useState('')
 
     const handleSelectFile = async (event) => {
-        const file = event.target.files?.[0]
+        const input = event.currentTarget
+        const file = input.files?.[0]
+        input.value = ''
 
-        if (!file) {
+        if (!file || disabled || uploading || !fileName.trim()) {
             return
         }
 
-        await onUpload({
+        const uploaded = await onUpload({
             file,
             fileName,
         })
 
-        setFileName('')
-        event.target.value = ''
+        if (uploaded) setFileName('')
     }
 
     return (
@@ -54,10 +56,17 @@ export default function RepairFilesSection({
                     loading={uploading}
                     disabled={disabled || !fileName.trim()}
                     onClick={() => inputRef.current?.click()}
-                    title="Загрузить файл"
+                    title={uploading ? 'Загрузка файла...' : 'Загрузить файл'}
                 />
 
-                <input ref={inputRef} type="file" hidden accept=".pdf,.jpg,.jpeg" onChange={handleSelectFile} />
+                <input
+                    ref={inputRef}
+                    type="file"
+                    hidden
+                    accept=".pdf,.jpg,.jpeg"
+                    disabled={disabled || uploading}
+                    onChange={handleSelectFile}
+                />
             </Stack>
 
             {files.length === 0 ? (
@@ -66,35 +75,49 @@ export default function RepairFilesSection({
                 </Typography>
             ) : (
                 <Stack spacing={0.5}>
-                    {files.map((file) => (
-                        <Stack
-                            key={file.id}
-                            direction="row"
-                            alignItems="center"
-                            justifyContent="space-between"
-                            spacing={1}
-                        >
-                            <Link
-                                href={file.file}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                underline="hover"
-                                sx={{
-                                    minWidth: 0,
-                                    overflow: 'hidden',
-                                    textOverflow: 'ellipsis',
-                                    whiteSpace: 'nowrap',
-                                }}
-                            >
-                                <Stack spacing={0.5}>{file.file_name || `Файл ${file.id}`}</Stack>
-                            </Link>
+                    {files.map((file) => {
+                        const viewProps = onView ? {
+                            component: 'button',
+                            type: 'button',
+                            onClick: () => onView(file),
+                            disabled: disabled || !file.file,
+                        } : { component: 'a', href: file.file, target: '_blank', rel: 'noopener noreferrer' }
 
-                            <Stack direction="row" alignItems="center" spacing={0.5}>
-                                <ViewAction component="a" href={file.file} target="_blank" rel="noopener noreferrer" />
-                                <DeleteAction onClick={() => onDelete(file.id)} disabled={deletingId === file.id} />
+                        return (
+                            <Stack
+                                key={file.id}
+                                direction="row"
+                                alignItems="center"
+                                justifyContent="space-between"
+                                spacing={1}
+                            >
+                                <Link
+                                    {...viewProps}
+                                    underline="hover"
+                                    sx={{
+                                        minWidth: 0,
+                                        overflow: 'hidden',
+                                        textOverflow: 'ellipsis',
+                                        whiteSpace: 'nowrap',
+                                    }}
+                                >
+                                    <Stack spacing={0.5}>{file.file_name || `Файл ${file.id}`}</Stack>
+                                </Link>
+
+                                <Stack direction="row" alignItems="center" spacing={0.5}>
+                                    <ViewAction
+                                        {...viewProps}
+                                        {...(onView && { title: 'Открыть файл', 'aria-label': 'Открыть файл' })}
+                                    />
+                                    <DeleteAction
+                                        onClick={() => onDelete(file.id)}
+                                        disabled={disabled}
+                                        loading={deletingId === file.id}
+                                    />
+                                </Stack>
                             </Stack>
-                        </Stack>
-                    ))}
+                        )
+                    })}
                 </Stack>
             )}
         </Box>

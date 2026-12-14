@@ -2,6 +2,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 
+import { saveAs } from 'file-saver'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { viewUpd } from '../features/orders/utils/orders.queries.js'
@@ -9,6 +10,7 @@ import { viewUpd } from '../features/orders/utils/orders.queries.js'
 import Home from './Home.jsx'
 
 vi.mock('@mui/x-data-grid', () => ({ DataGrid: () => null }))
+vi.mock('file-saver', () => ({ saveAs: vi.fn() }))
 vi.mock('../components/AppBreadcrumbs.jsx', () => ({ default: () => null }))
 vi.mock('../components/FilterSummary.jsx', () => ({ default: () => null }))
 vi.mock('../components/PageHeader.jsx', () => ({ default: () => null }))
@@ -76,6 +78,7 @@ const expectSnackbar = (message, severity) => {
 
 beforeEach(() => {
     vi.mocked(viewUpd).mockReset()
+    vi.mocked(saveAs).mockReset()
     previewPromise = undefined
     previewTab = {
         closed: false,
@@ -109,7 +112,7 @@ it.each([
     ['an empty Blob', () => new Blob([])],
     ['a non-Blob response', () => ({ size: 12 })],
 ])('closes the preview and reports the original invalid-response error for %s', async (_description, response) => {
-    vi.mocked(viewUpd).mockResolvedValue(response())
+    vi.mocked(viewUpd).mockResolvedValue({ blob: response(), mediaType: 'application/pdf', disposition: '' })
     await renderHome()
 
     await preview()
@@ -153,7 +156,7 @@ it('keeps the blocked-popup warning and does not request a document', async () =
 
 it('opens a valid Blob and preserves its five-minute preview URL lifetime', async () => {
     const blob = new Blob(['PDF data'], { type: 'application/pdf' })
-    vi.mocked(viewUpd).mockResolvedValue(blob)
+    vi.mocked(viewUpd).mockResolvedValue({ blob, mediaType: 'application/pdf', disposition: '' })
     await renderHome()
 
     await preview()
@@ -181,7 +184,11 @@ it('releases a valid Blob URL immediately if its reserved tab was closed during 
     expect(previewTab.document.body.textContent).toBe('Загрузка УПД…')
     previewTab.closed = true
 
-    await act(async () => resolveRequest(new Blob(['PDF data'])))
+    await act(async () => resolveRequest({
+        blob: new Blob(['PDF data'], { type: 'application/pdf' }),
+        mediaType: 'application/pdf',
+        disposition: '',
+    }))
     await act(async () => previewPromise)
 
     expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:upd-preview')
@@ -189,5 +196,24 @@ it('releases a valid Blob URL immediately if its reserved tab was closed during 
     expect(previewTab.close).not.toHaveBeenCalled()
     expect(timeout.mock.calls.some(([, delay]) => delay === 5 * 60 * 1000)).toBe(false)
     expect(consoleError).not.toHaveBeenCalled()
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+})
+
+it('downloads a legacy UPD attachment without previewing it', async () => {
+    vi.mocked(viewUpd).mockResolvedValue({
+        blob: new Blob(['Legacy file'], { type: 'application/octet-stream' }),
+        mediaType: 'application/octet-stream',
+        disposition: 'attachment; filename="legacy-upd.doc"',
+    })
+    await renderHome()
+
+    await preview()
+
+    expect(previewTab.close).toHaveBeenCalledOnce()
+    expect(URL.createObjectURL).not.toHaveBeenCalled()
+    expect(previewTab.location.replace).not.toHaveBeenCalled()
+    expect(saveAs).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        type: 'application/octet-stream',
+    }), 'legacy-upd.doc')
     expect(document.querySelector('[role="alert"]')).toBeNull()
 })

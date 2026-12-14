@@ -46,6 +46,7 @@ import { formatRubles } from '../../utils/formatRubles.js'
 import { useGetCustomerObjects, useGetCustomers } from '../customers/utils/customers.queries.js'
 
 import RepairAgreementPrintDialog from './RepairAgreementPrintDialog.jsx'
+import RepairClosingFilesMenu from './components/RepairClosingFilesMenu.jsx'
 import { exportRequestsToExcel } from './utils/exportRequests.js'
 import {
     fetchRepairRequestDetail,
@@ -62,6 +63,7 @@ import {
     repairLogisticsFilterOptions,
 } from './utils/repair.request.presentation.js'
 import { locationOptions, statusOptions } from './utils/request.form.constants.js'
+import { viewClosingFile } from './utils/viewClosingFile.js'
 
 const PAGE_SIZE = 10
 const STORAGE_KEY = 'repair_requests_filters'
@@ -566,11 +568,11 @@ export default function RepairRequestListPage() {
                                     {formatRubles(request.rebillable_sum)}
                                 </TableCell>
 
-                                <TableCell data-row-tooltip-excluded align="right" onClick={(event) => event.stopPropagation()}>
+                                <TableCell data-row-tooltip-excluded onClick={(event) => event.stopPropagation()}>
                                     <Box
                                         sx={{
                                             display: 'flex',
-                                            gap: 2,
+                                            gap: 1,
                                         }}
                                     >
                                         {canPrint && (
@@ -590,6 +592,14 @@ export default function RepairRequestListPage() {
                                                 disabled={isExporting}
                                                 loading={deleteRepairRequest.isPending && deleteTarget?.id === request.id}
                                                 onClick={(event) => handleDeleteClick(event, request)}
+                                            />
+                                        )}
+
+                                        {request.closing_files?.length > 0 && (
+                                            <RepairClosingFilesMenu
+                                                files={request.closing_files}
+                                                onView={(file) => viewClosingFile(request.id, file, showSnackbar)}
+                                                disabled={isExporting}
                                             />
                                         )}
                                     </Box>

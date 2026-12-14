@@ -14,6 +14,7 @@ from repairs.views.repair_company_views import (
     RepairCompanyRetrieveUpdateDestroyAPIView,
 )
 from repairs.views.repair_file_views import (
+    RepairClosingFileContentAPIView,
     RepairClosingFileListCreateAPIView,
     RepairClosingFileRetrieveUpdateDestroyAPIView,
     RepairFilesListAPIView,
@@ -117,5 +118,10 @@ urlpatterns = [
         RepairFilesRoutes.DELETE_CLOSING_FILE.path,
         RepairClosingFileRetrieveUpdateDestroyAPIView.as_view(),
         name=RepairFilesRoutes.DELETE_CLOSING_FILE.name,
+    ),
+    path(
+        RepairFilesRoutes.CLOSING_FILE_CONTENT.path,
+        RepairClosingFileContentAPIView.as_view(),
+        name=RepairFilesRoutes.CLOSING_FILE_CONTENT.name,
     ),
 ]
