@@ -43,9 +43,11 @@ export default function OrderMobileList({
     orders = [],
     loading = false,
     onOpen,
+    onCopy,
     onDelete,
     onUploadUpd,
     onViewUpd,
+    canCopy = false,
     canDelete = false,
     canManageUpd = false,
 }) {
@@ -88,9 +90,11 @@ export default function OrderMobileList({
                         key={order.id}
                         order={order}
                         onOpen={onOpen}
+                        onCopy={onCopy}
                         onDelete={onDelete}
                         onUploadUpd={onUploadUpd}
                         onViewUpd={onViewUpd}
+                        canCopy={canCopy}
                         canDelete={canDelete}
                         canManageUpd={canManageUpd}
                     />

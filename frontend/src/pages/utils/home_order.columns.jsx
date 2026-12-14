@@ -1,14 +1,18 @@
-// Defines order grid columns with optional UPD upload and deletion controls.
+import { Stack } from '@mui/material'
+
 import FileUploadAction from '../../components/FileUploadAction.jsx'
+import CopyAction from '../../components/ui/buttons/CopyAction.jsx'
 import DeleteAction from '../../components/ui/buttons/DeleteAction.jsx'
 import { formatDateTime, formatDeliveryWindow } from '../../utils/DateTimeFormatting.js'
 import { ORDER_STATUS_LABELS } from '../../utils/localeDataGridText.js'
 
 // Builds display columns and includes actions allowed by the caller.
 export const getHomeGridOrderColumns = ({
+    onCopy,
     onDelete,
     onUploadUpd,
     onViewUpd,
+    canCopy = false,
     canDelete = false,
     canManageUpd = false,
 }) => [
@@ -96,30 +100,33 @@ export const getHomeGridOrderColumns = ({
               },
           ]
         : []),
-    ...(canDelete
+    ...(canCopy || canDelete
         ? [
               {
                   field: 'actions',
-                  headerName: '',
-                  width: 70,
-                  minWidth: 70,
+                  headerName: 'Действия',
+                  width: 120,
+                  minWidth: 110,
                   sortable: false,
                   filterable: false,
                   disableColumnMenu: true,
                   align: 'center',
                   headerAlign: 'center',
-                  // Renders the deletion action for this order.
-                  renderCell: (params) => (
-                      <DeleteAction
-                          onClick={
-                              // Requests deletion without opening the grid row.
-                              (event) => {
-                                  event.stopPropagation()
-                                  event.currentTarget.blur()
-                                  onDelete(params.row)
-                              }
-                          }
-                      />
+                  renderCell: ({ row }) => (
+                      <Stack direction="row" spacing={1} alignItems="center" justifyContent="center" height="100%">
+                          {canCopy && (
+                              <CopyAction title="Копировать заявку" stopPropagation onClick={() => onCopy(row.id)} />
+                          )}
+                          {canDelete && (
+                              <DeleteAction
+                                  stopPropagation
+                                  onClick={(event) => {
+                                      event.currentTarget.blur()
+                                      onDelete(row)
+                                  }}
+                              />
+                          )}
+                      </Stack>
                   ),
               },
           ]

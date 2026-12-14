@@ -1,6 +1,7 @@
 import { Box, Card, CardActions, CardContent, Divider, Stack, Typography } from '@mui/material'
 
 import FileUploadAction from '../../../components/FileUploadAction.jsx'
+import CopyAction from '../../../components/ui/buttons/CopyAction.jsx'
 import DeleteAction from '../../../components/ui/buttons/DeleteAction.jsx'
 import { formatDateTime, formatDeliveryWindow } from '../../../utils/DateTimeFormatting.js'
 import { ORDER_STATUS_LABELS } from '../../../utils/localeDataGridText.js'
@@ -79,9 +80,11 @@ const sx = {
 export default function OrderMobileCard({
     order,
     onOpen,
+    onCopy,
     onDelete,
     onUploadUpd,
     onViewUpd,
+    canCopy = false,
     canDelete = false,
     canManageUpd = false,
 }) {
@@ -173,7 +176,7 @@ export default function OrderMobileCard({
                 </CardContent>
             </Box>
 
-            {(canManageUpd || canDelete) && (
+            {(canManageUpd || canCopy || canDelete) && (
                 <CardActions sx={sx.actions}>
                     {canManageUpd && (
                         <FileUploadAction
@@ -184,6 +187,10 @@ export default function OrderMobileCard({
                             uploadTitle="Загрузить УПД"
                             viewTitle="Просмотр УПД"
                         />
+                    )}
+
+                    {canCopy && (
+                        <CopyAction title="Копировать заявку" stopPropagation onClick={() => onCopy(order.id)} />
                     )}
 
                     {canDelete && (
