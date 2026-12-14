@@ -60,3 +60,7 @@ class RepairFilesRoutes:
     DELETE_CLOSING_FILE = ApiRoute(
         "requests/<int:pk>/closing_files/<int:file_pk>/", "repair_closing_files_delete"
     )
+    CLOSING_FILE_CONTENT = ApiRoute(
+        "requests/<int:pk>/closing_files/<int:file_pk>/content/",
+        "repair_closing_file_content",
+    )

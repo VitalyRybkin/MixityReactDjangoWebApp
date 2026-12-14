@@ -19,3 +19,17 @@ class RepairAgreementPrintPermission(BasePermission):
             and request.user.is_authenticated
             and request.user.has_perm("repairs.print_repairrequest_claim")
         )
+
+
+class RepairClosingFileReadPermission(BasePermission):
+    """Preserve both existing paths to closing-file metadata."""
+
+    def has_permission(self, request: Request, view: APIView) -> bool:
+        return bool(
+            request.user
+            and request.user.is_authenticated
+            and (
+                request.user.has_perm("repairs.view_repairrequest")
+                or request.user.has_perm("repairs.view_closingfile")
+            )
+        )

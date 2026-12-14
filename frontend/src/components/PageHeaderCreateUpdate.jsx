@@ -2,7 +2,9 @@ import { Box, Stack, Typography } from '@mui/material'
 
 import FormActions from './ui/FormActions.jsx'
 
-export default function PageHeaderCreateUpdate({ isEdit, orderId, saving, saveDisabled = false, newOrder, editOrder }) {
+export default function PageHeaderCreateUpdate({
+    isEdit, orderId, saving, saveDisabled = false, cancelDisabled = false, newOrder, editOrder,
+}) {
     return (
         <Box
             sx={{
@@ -33,7 +35,7 @@ export default function PageHeaderCreateUpdate({ isEdit, orderId, saving, saveDi
             </Typography>
 
             <Stack direction="row" spacing={1}>
-                <FormActions saving={saving} submitDisabled={saveDisabled} />
+                <FormActions saving={saving} submitDisabled={saveDisabled} cancelDisabled={cancelDisabled} />
             </Stack>
         </Box>
     )

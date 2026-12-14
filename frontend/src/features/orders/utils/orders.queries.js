@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import api from '../../../api.js'
+import { isDocumentAttachment, readDocumentResponse } from '../../../utils/documentResponse.js'
 import { LIST_STALE_TIME, REFERENCE_STALE_TIME } from '../../../utils/query.constants.js'
 
 import { orderApiPaths } from './orderApiPaths.js'
@@ -163,11 +164,13 @@ export const uploadUpd = async ({ id, file }) => {
 }
 
 export const viewUpd = async (id) => {
-    const res = await api.get(orderApiPaths.viewUpd(id), {
+    const document = await readDocumentResponse(api.get(orderApiPaths.viewUpd(id), {
         responseType: 'blob',
-    })
-
-    return res.data
+    }))
+    if (document.mediaType !== 'application/pdf' && !isDocumentAttachment(document.disposition)) {
+        throw new Error('Сервер не вернул файл УПД.')
+    }
+    return document
 }
 
 // --- HOOKS ---

@@ -53,6 +53,7 @@ import {
 import { useGetRepairServices } from './utils/repair.services.queries.js'
 import { createEmptyRequestForm } from './utils/request.form.constants.js'
 import { transitionRepairContextWithDraft } from './utils/repairContextDraft.js'
+import { viewClosingFile } from './utils/viewClosingFile.js'
 
 const formatPrice = (value) => {
     const [whole, cents] = value.split('.')
@@ -86,67 +87,33 @@ export default function RepairRequestFormPage() {
     const uploadClosingFile = useUploadClosingFile()
     const deleteClosingFile = useDeleteClosingFile()
 
+    const saving = createRepairRequest.isPending || updateRepairRequest.isPending
+    const filePending = uploadRequestFile.isPending || deleteRequestFile.isPending ||
+        uploadClosingFile.isPending || deleteClosingFile.isPending
+    const formBusy = saving || filePending
+    const fileMutationInFlight = useRef(false)
+
     const filesData = Array.isArray(repairFiles) ? repairFiles[0] : repairFiles
 
     const requestFiles = filesData?.request_files ?? []
     const closingFiles = filesData?.closing_files ?? []
 
-    const handleUploadRequestFile = async ({ file, fileName }) => {
+    const mutateFile = async (mutation, variables, successMessage, errorMessage) => {
+        // A second event can arrive before TanStack Query's pending state renders.
+        if (!id || formBusy || fileMutationInFlight.current) return false
+        fileMutationInFlight.current = true
         try {
-            await uploadRequestFile.mutateAsync({
-                requestId: id,
-                file,
-                fileName,
-            })
-
-            showSnackbar('Файл успешно загружен', 'success')
+            await mutation.mutateAsync({ requestId: id, ...variables })
+            showSnackbar(successMessage, 'success')
+            return true
         } catch (error) {
-            showSnackbar(firstError(error) || 'Не удалось загрузить файл', 'error')
+            showSnackbar(firstError(error) || errorMessage, 'error')
+            return false
+        } finally {
+            fileMutationInFlight.current = false
         }
     }
 
-    const handleDeleteRequestFile = async (fileId) => {
-        try {
-            await deleteRequestFile.mutateAsync({
-                requestId: id,
-                fileId,
-            })
-
-            showSnackbar('Файл удалён', 'success')
-        } catch (error) {
-            showSnackbar(firstError(error) || 'Не удалось удалить файл', 'error')
-        }
-    }
-
-    const handleUploadClosingFile = async ({ file, fileName }) => {
-        try {
-            await uploadClosingFile.mutateAsync({
-                requestId: id,
-                file,
-                fileName,
-            })
-
-            showSnackbar('Файл успешно загружен', 'success')
-        } catch (error) {
-            showSnackbar(firstError(error) || 'Не удалось загрузить файл', 'error')
-        }
-    }
-
-    const handleDeleteClosingFile = async (fileId) => {
-        try {
-            await deleteClosingFile.mutateAsync({
-                requestId: id,
-                fileId,
-            })
-
-            showSnackbar('Закрывающий файл удалён.', 'success')
-        } catch (error) {
-            console.error('Ошибка удаления закрывающего файла:', error)
-            showSnackbar(firstError(error) || 'Не удалось удалить закрывающий файл.', 'error')
-        }
-    }
-
-    const saving = createRepairRequest.isPending || updateRepairRequest.isPending
     const isLoadingPage = isEdit && (loadingRequest || loadingFiles || !repairRequest)
     const pageLoadError = loadRequestError
 
@@ -251,6 +218,7 @@ export default function RepairRequestFormPage() {
     const missingObject = requiresObject && !getRepairRelationId(form.construction_object)
 
     const handleSpecificationChange = (rowId, updates) => {
+        if (formBusy || fileMutationInFlight.current) return
         // Defensive guard: a regulatory repair cannot mark a line for rebilling.
         const safeUpdates = isRegulatory && updates?.is_rebillable === true
             ? { ...updates, is_rebillable: false }
@@ -259,6 +227,7 @@ export default function RepairRequestFormPage() {
     }
 
     const handleSelectChange = (field, value) => {
+        if (formBusy || fileMutationInFlight.current) return
         if (
             field === 'location' ||
             field === 'is_after_return' ||
@@ -282,6 +251,10 @@ export default function RepairRequestFormPage() {
     }
 
     const handleSubmit = (event) => {
+        if (formBusy || fileMutationInFlight.current) {
+            event.preventDefault()
+            return
+        }
         if (isRegulatory && specifications.some((item) => item.is_rebillable)) {
             event.preventDefault()
             setError('Для регламентного ремонта отключите перевыставление расходов во всех позициях.')
@@ -303,6 +276,7 @@ export default function RepairRequestFormPage() {
     }
 
     const handleCustomerChange = (value) => {
+        if (formBusy || fileMutationInFlight.current) return
         setShowObjectError(false)
         const nextForm = {
             ...form,
@@ -327,13 +301,14 @@ export default function RepairRequestFormPage() {
         <Box sx={listSx.page}>
             <AppBreadcrumbs />
 
-            <Box component="form" noValidate onSubmit={handleSubmit} sx={sx.form}>
+            <Box component="form" noValidate onSubmit={handleSubmit} aria-busy={formBusy} sx={sx.form}>
                 <Box sx={sx.header}>
                     <PageHeaderCreateUpdate
                         isEdit={isEdit}
                         orderId={id}
                         saving={saving}
-                        saveDisabled={isEdit && !isDirty}
+                        saveDisabled={formBusy || (isEdit && !isDirty)}
+                        cancelDisabled={formBusy}
                         newOrder="Заявка на ремонт"
                         editOrder="Редактирование заявки на ремонт"
                     />
@@ -383,9 +358,15 @@ export default function RepairRequestFormPage() {
                                 onCustomerChange={handleCustomerChange}
                                 requestId={id}
                                 requestFiles={requestFiles}
-                                onUploadFile={handleUploadRequestFile}
-                                onDeleteFile={handleDeleteRequestFile}
+                                onUploadFile={(variables) => mutateFile(
+                                    uploadRequestFile, variables, 'Файл успешно загружен', 'Не удалось загрузить файл',
+                                )}
+                                onDeleteFile={(fileId) => mutateFile(
+                                    deleteRequestFile, { fileId }, 'Файл удалён', 'Не удалось удалить файл',
+                                )}
                                 uploadingFile={uploadRequestFile.isPending}
+                                deletingFileId={deleteRequestFile.isPending ? deleteRequestFile.variables?.fileId : null}
+                                disabled={formBusy}
                             />
 
                             <RepairRequestExecutionFields
@@ -395,12 +376,22 @@ export default function RepairRequestFormPage() {
                                 onSelectChange={handleSelectChange}
                                 requestId={id}
                                 closingFiles={closingFiles}
-                                onUploadFile={handleUploadClosingFile}
-                                onDeleteFile={handleDeleteClosingFile}
+                                onUploadFile={(variables) => mutateFile(
+                                    uploadClosingFile, variables, 'Файл успешно загружен', 'Не удалось загрузить файл',
+                                )}
+                                onDeleteFile={(fileId) => mutateFile(
+                                    deleteClosingFile,
+                                    { fileId },
+                                    'Закрывающий файл удалён.',
+                                    'Не удалось удалить закрывающий файл.',
+                                )}
+                                onViewFile={(file) => viewClosingFile(id, file, showSnackbar)}
                                 uploadingFile={uploadClosingFile.isPending}
+                                deletingFileId={deleteClosingFile.isPending ? deleteClosingFile.variables?.fileId : null}
+                                disabled={formBusy}
                             />
 
-                            <RepairRequestDescription form={form} onChange={onChange} />
+                            <RepairRequestDescription form={form} onChange={onChange} disabled={formBusy} />
                         </Box>
                     </>
                 )}
@@ -419,12 +410,13 @@ export default function RepairRequestFormPage() {
                     <Typography variant="h6" sx={sx.specificationGrandTotalValue}>
                         УСЛУГИ
                     </Typography>
-                    <AddAction onClick={handleAddService} />
+                    <AddAction onClick={handleAddService} disabled={formBusy} />
                 </Stack>
 
                 <Divider sx={sx.divider} />
 
                 <RepairSpecificationServicesList
+                    disabled={formBusy}
                     disableRebillable={isRegulatory}
                     rows={serviceSpecifications}
                     serviceErrors={specificationErrors}
@@ -442,12 +434,13 @@ export default function RepairRequestFormPage() {
                         ЗАПЧАСТИ
                     </Typography>
 
-                    <AddAction onClick={handleAddPart} />
+                    <AddAction onClick={handleAddPart} disabled={formBusy} />
                 </Stack>
 
                 <Divider sx={sx.divider} />
 
                 <RepairSpecificationPartsList
+                    disabled={formBusy}
                     disableRebillable={isRegulatory}
                     rows={partSpecifications}
                     partErrors={specificationErrors}

@@ -68,6 +68,25 @@ class TestUpdPdfValidation(TestLoggerMixin):
 
         self._logger_success("Verified", "Fake PDF rejected")
 
+    def test_pdf_extension_required(self) -> None:
+        serializer = OrderUpdSerializer(
+            data={"upd_pdf": make_uploaded_file(make_pdf(), name="renamed.txt")},
+            partial=True,
+        )
+        assert not serializer.is_valid()
+        assert "upd_pdf" in serializer.errors
+
+    def test_valid_pdf_does_not_depend_on_client_mime(self) -> None:
+        serializer = OrderUpdSerializer(
+            data={
+                "upd_pdf": SimpleUploadedFile(
+                    "order.PDF", make_pdf(), content_type="text/plain"
+                )
+            },
+            partial=True,
+        )
+        assert serializer.is_valid(), serializer.errors
+
     def test_broken_pdf_rejected(self) -> None:
         self._logger_header("VALIDATION UPD PDF: broken PDF")
         file = make_uploaded_file(

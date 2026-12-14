@@ -40,6 +40,8 @@ export default function RepairRequestMainFields({
     onUploadFile,
     onDeleteFile,
     uploadingFile,
+    deletingFileId,
+    disabled,
 }) {
     const originalObject = originalRequest?.construction_object
     const originalCustomer =
@@ -81,6 +83,7 @@ export default function RepairRequestMainFields({
                     size="small"
                     value={form.request_date || ''}
                     onChange={onChange('request_date')}
+                    disabled={disabled}
                     slotProps={{ inputLabel: { shrink: true } }}
                     sx={sx.field}
                 />
@@ -91,6 +94,7 @@ export default function RepairRequestMainFields({
                     value={form.repair_company || ''}
                     options={companyOptions}
                     onChange={(value) => onSelectChange('repair_company', value)}
+                    disabled={disabled}
                     searchable
                     includeAll={false}
                     fullWidth
@@ -104,6 +108,7 @@ export default function RepairRequestMainFields({
                             value={form.customerId || ''}
                             options={customerOptions}
                             onChange={onCustomerChange}
+                            disabled={disabled}
                             searchable
                             includeAll={false}
                             fullWidth
@@ -117,7 +122,7 @@ export default function RepairRequestMainFields({
                             onChange={(value) => onSelectChange('construction_object', value)}
                             searchable
                             includeAll={false}
-                            disabled={!form.customerId}
+                            disabled={disabled || !form.customerId}
                             fullWidth
                         />
 
@@ -129,7 +134,7 @@ export default function RepairRequestMainFields({
                             onChange={(value) => onSelectChange('rental_contract', value)}
                             searchable
                             includeAll={false}
-                            disabled={!form.customerId || (contractsLoading && !originalContract)}
+                            disabled={disabled || !form.customerId || (contractsLoading && !originalContract)}
                             fullWidth
                         />
                     </>
@@ -166,7 +171,8 @@ export default function RepairRequestMainFields({
                     onUpload={onUploadFile}
                     onDelete={onDeleteFile}
                     uploading={uploadingFile}
-                    disabled={!requestId}
+                    deletingId={deletingFileId}
+                    disabled={disabled || !requestId}
                 />
             </Box>
         </Box>

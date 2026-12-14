@@ -1,14 +1,14 @@
-from uuid import uuid4
-
 from django.conf import settings
 from django.core.validators import FileExtensionValidator
 from django.db import models
 from django.utils import timezone
 
+from common.services.private_documents import document_filename
+
 
 def upd_pdf_upload_to(instance: "Order", filename: str) -> str:
     """Build a year-scoped storage path with a random filename for the UPD PDF."""
-    return f"docs/upd/{timezone.now():%Y}/{uuid4().hex}.pdf"
+    return f"docs/upd/{timezone.now():%Y}/{document_filename('.pdf')}"
 
 
 class Order(models.Model):

@@ -4,6 +4,7 @@ import { useCallback } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import api from '../../../api.js'
+import { documentDownloadName, readDocumentResponse } from '../../../utils/documentResponse.js'
 import { LIST_STALE_TIME, REFERENCE_STALE_TIME } from '../../../utils/query.constants.js'
 
 import { repairCompaniesApiPaths, repairRequestsApiPaths } from './repairApiPaths.js'
@@ -138,69 +139,16 @@ export const deleteRepairRequest = async (id) => {
     return id
 }
 
-const readAgreementError = async (data) => {
-    try {
-        const text = await data.text()
-        try {
-            return JSON.parse(text)
-        } catch {
-            return text
-        }
-    } catch {
-        return null
-    }
-}
-
-// Django encodes Cyrillic attachment names using RFC 5987 filename*=UTF-8''... .
-// Prefer that parameter when both filename* and filename are returned.
-const agreementDownloadFilename = (disposition) => {
-    const extended = disposition.match(/(?:^|;)\s*filename\*\s*=\s*(?:"([^"]*)"|([^;]*))/i)
-    if (extended) {
-        const value = (extended[1] ?? extended[2] ?? '').trim()
-        const encoded = value.match(/^UTF-8'[^']*'(.*)$/i)
-        if (encoded) {
-            try {
-                const candidate = decodeURIComponent(encoded[1]).trim().split(/[\\/]/).pop()
-                if (candidate?.toLowerCase().endsWith('.pdf')) return candidate
-            } catch {
-                // Fall back to the legacy filename parameter.
-            }
-        }
-    }
-    const regular = disposition.match(/(?:^|;)\s*filename\s*=\s*(?:"([^"]*)"|([^;]*))/i)
-    const candidate = (regular?.[1] ?? regular?.[2] ?? '').trim().split(/[\\/]/).pop()
-    return candidate?.toLowerCase().endsWith('.pdf') ? candidate : null
-}
-
 export const printRepairAgreement = async ({ id, payload }) => {
-    let response
-    try {
-        response = await api.post(repairRequestsApiPaths.agreement(id), payload, {
-            responseType: 'blob',
-            headers: { Accept: 'application/pdf' },
-        })
-    } catch (error) {
-        if (!(error.response?.data instanceof Blob)) throw error
-        throw {
-            ...error,
-            response: { ...error.response, data: await readAgreementError(error.response.data) },
-        }
-    }
-
-    const { data: blob, headers } = response
-    const mediaType = (headers?.['content-type'] || blob?.type || '').split(';')[0].trim().toLowerCase()
+    const { blob, mediaType, disposition } = await readDocumentResponse(api.post(repairRequestsApiPaths.agreement(id), payload, {
+        responseType: 'blob',
+        headers: { Accept: 'application/pdf' },
+    }))
     if (!(blob instanceof Blob) || !blob.size || mediaType !== 'application/pdf') {
         throw { response: { data: { detail: 'Сервер не вернул PDF-файл.' } } }
     }
 
-    // AxiosHeaders normally normalizes names; also support plain objects and
-    // older Axios adapters. Reading the header requires CORS exposure when the
-    // API origin differs from the React origin.
-    const disposition = headers?.get?.('Content-Disposition')
-        ?? headers?.['content-disposition']
-        ?? headers?.['Content-Disposition']
-        ?? ''
-    const filename = agreementDownloadFilename(disposition)
+    const filename = documentDownloadName(disposition, (name) => name.toLowerCase().endsWith('.pdf'))
     return { blob, filename: filename ?? `repair-request-${id}-agreement.pdf` }
 }
 

@@ -1,12 +1,12 @@
-from io import BytesIO
 import subprocess
 import tempfile
+from io import BytesIO
 from pathlib import Path
 
+from django.core.exceptions import ValidationError
+from django.core.files.base import File
 from django.core.files.uploadedfile import SimpleUploadedFile, UploadedFile
 from PIL import Image, ImageOps, UnidentifiedImageError
-
-from django.core.exceptions import ValidationError
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 from rest_framework import serializers
@@ -17,7 +17,6 @@ from core.security.clamav import (
     MalwareDetectedError,
     scan_file_for_malware,
 )
-
 
 MAX_INCOMING_FILE_SIZE_MB = 10
 MAX_INCOMING_FILE_SIZE = MAX_INCOMING_FILE_SIZE_MB * 1024 * 1024
@@ -38,9 +37,7 @@ def validate_file_size(file: UploadedFile | None) -> None:
         return
 
     if file.size is None:
-        raise ValidationError(
-            "Не удалось определить размер файла."
-        )
+        raise ValidationError("Не удалось определить размер файла.")
 
     if file.size > MAX_INCOMING_FILE_SIZE:
         raise ValidationError(
@@ -74,6 +71,7 @@ def scan_uploaded_file(file: UploadedFile | None) -> None:
     finally:
         file.seek(0)
 
+
 def compress_jpeg(file: UploadedFile) -> UploadedFile:
     """Validate the JPEG and recompress it if it exceeds the storage limit."""
     try:
@@ -81,9 +79,7 @@ def compress_jpeg(file: UploadedFile) -> UploadedFile:
 
         with Image.open(file) as opened_image:
             if opened_image.format != "JPEG":
-                raise serializers.ValidationError(
-                    "Файл не является JPEG-изображением."
-                )
+                raise serializers.ValidationError("Файл не является JPEG-изображением.")
 
             opened_image.load()
 
@@ -124,8 +120,7 @@ def compress_jpeg(file: UploadedFile) -> UploadedFile:
                     )
 
             raise serializers.ValidationError(
-                f"Не удалось уменьшить изображение до "
-                f"{MAX_STORED_FILE_SIZE_KB} КБ."
+                f"Не удалось уменьшить изображение до " f"{MAX_STORED_FILE_SIZE_KB} КБ."
             )
 
     except (UnidentifiedImageError, OSError) as exc:
@@ -135,6 +130,7 @@ def compress_jpeg(file: UploadedFile) -> UploadedFile:
 
     finally:
         file.seek(0)
+
 
 def validate_pdf(
     file: UploadedFile | None,
@@ -156,38 +152,81 @@ def validate_pdf(
         is_pdf = header == b"%PDF-"
 
         if pdf_only and not is_pdf:
-            raise serializers.ValidationError(
-                "Файл не является PDF."
-            )
+            raise serializers.ValidationError("Файл не является PDF.")
 
         if is_pdf:
-            try:
-                reader = PdfReader(file, strict=True)
-
-            except (
-                PdfReadError,
-                EOFError,
-                ValueError,
-                TypeError,
-            ) as exc:
-                raise serializers.ValidationError(
-                    "Некорректный или повреждённый PDF."
-                ) from exc
-
-            if reader.is_encrypted:
-                raise serializers.ValidationError(
-                    "Зашифрованные PDF-файлы не поддерживаются."
-                )
-
-            if len(reader.pages) == 0:
-                raise serializers.ValidationError(
-                    "PDF не содержит страниц."
-                )
+            pdf_page_count(file)
 
     finally:
         file.seek(0)
 
     return file
+
+
+def pdf_page_count(file: File) -> int:
+    """Check PDF structure and return its page count without consuming the stream."""
+    try:
+        file.seek(0)
+        if file.read(5) != b"%PDF-":
+            raise serializers.ValidationError("Файл не является PDF.")
+        file.seek(0)
+        reader = PdfReader(file, strict=True)
+        if reader.is_encrypted:
+            raise serializers.ValidationError(
+                "Зашифрованные PDF-файлы не поддерживаются."
+            )
+        pages = len(reader.pages)
+        if not pages:
+            raise serializers.ValidationError("PDF не содержит страниц.")
+        return pages
+    except (
+        PdfReadError,
+        EOFError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        IndexError,
+        RecursionError,
+        NotImplementedError,
+        OverflowError,
+    ) as exc:
+        raise serializers.ValidationError("Некорректный или повреждённый PDF.") from exc
+    finally:
+        file.seek(0)
+
+
+def _validate_document_upload(file: UploadedFile, extensions: set[str]) -> None:
+    validate_file_size(file)
+    if not file.size:
+        raise serializers.ValidationError("Файл пуст.")
+    if Path(file.name or "").suffix.lower() not in extensions:
+        raise serializers.ValidationError("Недопустимый формат файла.")
+    scan_uploaded_file(file)
+
+
+def prepare_pdf_upload(file: UploadedFile) -> UploadedFile:
+    """Validate an incoming PDF and ensure the compressed copy retains its pages."""
+    _validate_document_upload(file, {".pdf"})
+    pages = pdf_page_count(file)
+    result = compress_pdf(file)
+    if result is not file and pdf_page_count(result) != pages:
+        raise serializers.ValidationError(
+            "Количество страниц изменилось при обработке PDF."
+        )
+    return result
+
+
+def prepare_jpeg_upload(file: UploadedFile) -> UploadedFile:
+    """Validate JPEG content and apply the existing repair attachment size rules."""
+    _validate_document_upload(file, {".jpg", ".jpeg"})
+    try:
+        return compress_jpeg(file)
+    except Image.DecompressionBombError as exc:
+        raise serializers.ValidationError(
+            "Слишком большой размер изображения."
+        ) from exc
+
 
 def compress_pdf(file: UploadedFile) -> UploadedFile:
     """Use Ghostscript to reduce oversized PDFs to the storage limit."""
@@ -268,8 +307,7 @@ def compress_pdf(file: UploadedFile) -> UploadedFile:
                     )
 
         raise serializers.ValidationError(
-            f"Не удалось уменьшить PDF до "
-            f"{MAX_STORED_FILE_SIZE_KB} КБ."
+            f"Не удалось уменьшить PDF до " f"{MAX_STORED_FILE_SIZE_KB} КБ."
         )
 
     finally:

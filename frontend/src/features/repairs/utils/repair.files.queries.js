@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import api from '../../../api.js'
+import { readDocumentResponse } from '../../../utils/documentResponse.js'
 
 import { repairFilesApiPaths } from './repairApiPaths.js'
+import { repairRequestsKeys } from './repair.queries.js'
 
 export const repairFileKeys = {
     all: ['repairFiles'],
@@ -52,6 +54,11 @@ export const deleteClosingFile = async ({ requestId, fileId }) => {
     return fileId
 }
 
+export const fetchClosingFileContent = (requestId, fileId) =>
+    readDocumentResponse(api.get(repairFilesApiPaths.closingFileContent(requestId, fileId), {
+        responseType: 'blob',
+    }))
+
 // --- HOOKS ---
 
 export function useGetRepairFiles(requestId) {
@@ -97,9 +104,10 @@ export function useUploadClosingFile() {
         mutationFn: uploadClosingFile,
 
         onSuccess: async (_, { requestId }) => {
-            await queryClient.invalidateQueries({
-                queryKey: repairFileKeys.list(requestId),
-            })
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: repairFileKeys.list(requestId) }),
+                queryClient.invalidateQueries({ queryKey: repairRequestsKeys.lists() }),
+            ])
         },
     })
 }
@@ -111,9 +119,10 @@ export function useDeleteClosingFile() {
         mutationFn: deleteClosingFile,
 
         onSuccess: async (_, { requestId }) => {
-            await queryClient.invalidateQueries({
-                queryKey: repairFileKeys.list(requestId),
-            })
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: repairFileKeys.list(requestId) }),
+                queryClient.invalidateQueries({ queryKey: repairRequestsKeys.lists() }),
+            ])
         },
     })
 }

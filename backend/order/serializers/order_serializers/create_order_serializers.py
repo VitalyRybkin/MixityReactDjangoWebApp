@@ -2,6 +2,7 @@ from decimal import Decimal
 from typing import Any
 
 from django.db import transaction
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from catalog.api.serializers.passport_serializers import QualityPassportIssueSerializer
@@ -25,6 +26,7 @@ from order.serializers.customer_serializers import (
     BaseCustomerObjectsSerializer,
     CustomerSerializer,
 )
+from order.serializers.order_serializers.order_upd import order_upd_url
 from order.services.delivery_data import sync_delivery_data
 from order.services.order_items import sync_order_items
 from stock.models import Warehouse
@@ -187,6 +189,7 @@ class OrderReadSerializer(serializers.ModelSerializer):
     )
     order_delivery = OrderDeliveryInfoSerializer(source="delivery", read_only=True)
     warehouse = BaseWarehouseSerializer()
+    upd_pdf = serializers.SerializerMethodField()
     passports_with_limit_exceeded = serializers.SerializerMethodField()
 
     class Meta:
@@ -213,6 +216,10 @@ class OrderReadSerializer(serializers.ModelSerializer):
             "warehouse",
             "passports_with_limit_exceeded",
         ]
+
+    @extend_schema_field(serializers.URLField(allow_null=True))
+    def get_upd_pdf(self, obj: Order) -> str | None:
+        return order_upd_url(obj, self.context.get("request"))
 
     def get_passports_with_limit_exceeded(self, obj: Order) -> list[dict]:
         return getattr(obj, "passports_with_limit_exceeded", [])
@@ -630,7 +637,9 @@ class OrderWriteSerializer(serializers.ModelSerializer):
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
 
-        instance.save()
+        # A concurrent UPD replacement may have changed the file reference since
+        # the ordinary order editor loaded this instance.
+        instance.save(update_fields=[*validated_data, "updated_at"])
 
         if contacts_data is not None:
             instance.contacts.set(contacts_data)
