@@ -13,6 +13,7 @@ class AppUnit(models.Model):
         TitleChoices.PALLET,
         TitleChoices.PERCENT,
         TitleChoices.MILLIMETER,
+        TitleChoices.SM,
         TitleChoices.MEGAPASCAL,
         TitleChoices.LITRE,
         TitleChoices.KG_PER_M3,

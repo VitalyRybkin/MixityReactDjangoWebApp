@@ -8,6 +8,7 @@ class TitleChoices(models.TextChoices):
     PALLET = "pallet", "пал"
     PERCENT = "%", "%"
     MILLIMETER = "millimeter", "мм"
+    SM = "sm", "см"
     MEGAPASCAL = "megapascal", "МПа"
     LITRE = "litre", "л"
     KG_PER_M3 = "kg/m3", "кг/м3"

@@ -185,6 +185,7 @@ class TestUnitFiledValidation(UnitBaseTest, BaseAPIMixin):
         pallet_ok = {"title": "pallet", "isWeightBased": False, "toKgFactor": 1}
         percent_ok = {"title": "%", "isWeightBased": False, "toKgFactor": 1}
         millimeter_ok = {"title": "millimeter", "isWeightBased": False, "toKgFactor": 1}
+        sm_ok = {"title": "sm", "isWeightBased": False, "toKgFactor": 1}
         megapascal_ok = {"title": "megapascal", "isWeightBased": False, "toKgFactor": 1}
         litre_ok = {"title": "litre", "isWeightBased": False, "toKgFactor": 1}
         kg_per_m3_ok = {"title": "kg/m3", "isWeightBased": False, "toKgFactor": 1}
@@ -208,6 +209,9 @@ class TestUnitFiledValidation(UnitBaseTest, BaseAPIMixin):
             ({**millimeter_ok, "isWeightBased": True}, 400, "is_weight_based"),
             ({**millimeter_ok, "toKgFactor": 10}, 400, "to_kg_factor"),
             (millimeter_ok, 201, None),
+            ({**sm_ok, "isWeightBased": True}, 400, "is_weight_based"),
+            ({**sm_ok, "toKgFactor": 10}, 400, "to_kg_factor"),
+            (sm_ok, 201, None),
             ({**megapascal_ok, "isWeightBased": True}, 400, "is_weight_based"),
             ({**megapascal_ok, "toKgFactor": 10}, 400, "to_kg_factor"),
             (megapascal_ok, 201, None),
