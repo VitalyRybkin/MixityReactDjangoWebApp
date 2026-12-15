@@ -12,6 +12,7 @@ from catalog.services.quality_passports import QualityPassportsService
 from contacts.models import Contact
 from contacts.serializers import ContactSerializer
 from logistic.models import Carrier
+from notifications.services.business_events import notify_request_created
 from order.models import (
     Client,
     ConstructionObject,
@@ -618,6 +619,7 @@ class OrderWriteSerializer(serializers.ModelSerializer):
                 confirmed_passport_ids=confirmed_ids,
             )
 
+        notify_request_created(order)
         return order
 
     @transaction.atomic

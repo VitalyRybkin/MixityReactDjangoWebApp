@@ -76,6 +76,10 @@ if DEBUG:
         "rest_framework.renderers.BrowsableAPIRenderer"
     )
 
+# Ignore grants from these groups only when selecting request notification recipients.
+# Direct grants, other groups and active superusers still qualify. API access is unchanged.
+NOTIFICATION_EXCLUDED_GROUPS = ("Accountant",)
+
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
         "rest_framework_simplejwt.authentication.JWTAuthentication",
