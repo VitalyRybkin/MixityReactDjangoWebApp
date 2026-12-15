@@ -30,7 +30,7 @@ UV := uv run --active python
 DJANGO := $(UV) manage.py
 
 # Python packages/directories checked by formatters and linters.
-CODE_DIRS := catalog logistic stock core/tests contacts order common repairs additional_services
+CODE_DIRS := catalog logistic stock core/tests contacts order common repairs additional_services notifications
 
 # Docker Compose file is one directory above backend/.
 COMPOSE := docker compose -f ../docker-compose.yml

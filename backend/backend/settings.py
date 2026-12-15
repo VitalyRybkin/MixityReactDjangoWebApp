@@ -118,6 +118,7 @@ INSTALLED_APPS = [
     "logistic.apps.LogisticConfig",
     "core.apps.CoreConfig",
     "contacts.apps.ContactsConfig",
+    "notifications.apps.NotificationsConfig",
     "common.apps.CommonConfig",
     "order.apps.OrderConfig",
     "repairs.apps.RepairsConfig",
