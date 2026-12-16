@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from notifications.models import Notification
 from notifications.selectors import notifications_for
+from notifications.services import events
 
 
 class NotificationContent(TypedDict):
@@ -31,9 +32,11 @@ def create_notifications(
         .objects.filter(pk__in=ids, is_active=True)
         .values_list("pk", flat=True)
     )
-    return Notification.objects.bulk_create(
+    created = Notification.objects.bulk_create(
         [Notification(recipient_id=pk, actor=actor, **content) for pk in active_ids]
     )
+    events.after_commit(events.created(item) for item in created)
+    return created
 
 
 def create_notification(
@@ -49,9 +52,13 @@ def create_notification(
 def mark_notification_as_read(*, recipient: User, notification_id: int) -> Notification:
     target = notifications_for(recipient).filter(pk=notification_id)
     # A conditional update also preserves the first timestamp under concurrent reads.
-    target.filter(read_at__isnull=True).update(read_at=timezone.now())
+    if target.filter(read_at__isnull=True).update(read_at=timezone.now()):
+        events.after_commit([events.read(recipient.pk, notification_id)])
     return target.get()
 
 
 def mark_all_as_read(*, recipient: User) -> int:
-    return notifications_for(recipient, is_read=False).update(read_at=timezone.now())
+    updated = notifications_for(recipient, is_read=False).update(read_at=timezone.now())
+    if updated:
+        events.after_commit([events.read_all(recipient.pk)])
+    return updated

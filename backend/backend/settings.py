@@ -97,7 +97,7 @@ REST_FRAMEWORK = {
     },
 }
 
-SIMPLE_JWT = {
+SIMPLE_JWT: dict[str, Any] = {
     "ACCESS_TOKEN_LIFETIME": timedelta(minutes=30),
     "REFRESH_TOKEN_LIFETIME": timedelta(days=1),
     "ROTATE_REFRESH_TOKENS": True,
@@ -163,6 +163,37 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = "backend.wsgi.application"
+ASGI_APPLICATION = "backend.asgi.application"
+
+NOTIFICATIONS_WS_ORIGINS = (
+    CSRF_TRUSTED_ORIGINS
+    if project_settings.NOTIFICATIONS_WS_ORIGINS is None
+    else [
+        origin.strip()
+        for origin in project_settings.NOTIFICATIONS_WS_ORIGINS.split(",")
+        if origin.strip()
+    ]
+)
+NOTIFICATIONS_MAX_AGE = int(SIMPLE_JWT["ACCESS_TOKEN_LIFETIME"].total_seconds())
+REDIS_CHANNEL_LAYER: dict[str, Any] = {
+    "BACKEND": "channels_redis.core.RedisChannelLayer",
+    "CONFIG": {
+        "prefix": project_settings.NOTIFICATIONS_REDIS_PREFIX,
+        "group_expiry": NOTIFICATIONS_MAX_AGE + 60,
+        "hosts": [{
+            "address": project_settings.NOTIFICATIONS_REDIS_URL,
+            "socket_connect_timeout": 0.5,
+            # channels-redis uses five-second blocking BZPOPMIN reads.
+            "socket_timeout": 10,
+        }],
+    },
+}
+CHANNEL_LAYERS = {
+    "default": (
+        {"BACKEND": "channels.layers.InMemoryChannelLayer"}
+        if IS_TESTING else REDIS_CHANNEL_LAYER
+    )
+}
 
 
 # Database

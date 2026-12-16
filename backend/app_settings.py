@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     DJANGO_ALLOWED_HOSTS: str = ""
     DJANGO_CSRF_TRUSTED_ORIGINS: str = ""
 
+    NOTIFICATIONS_REDIS_URL: str = "redis://127.0.0.1:6379/0"
+    NOTIFICATIONS_REDIS_PREFIX: str = "mixity"
+    NOTIFICATIONS_WS_ORIGINS: str | None = None
+
     SECURE_HSTS_INCLUDE_SUBDOMAINS: bool = False
     SECURE_HSTS_PRELOAD: bool = False
 
