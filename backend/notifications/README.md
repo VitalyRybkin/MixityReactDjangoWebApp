@@ -146,6 +146,47 @@ MIXITY_TEST_REDIS=1 make test app=notifications
 MIXITY_TEST_REDIS=1 uv run pytest --ds=repairs.tests.postgres_settings -rs notifications
 ```
 
+## Docker build context and historical images
+
+Keep runtime secrets under `credentials/` or `secrets/`, or in excluded environment
+files such as `.env.notifications`. Only `credentials/ca-cert.crt` is included from
+the credentials directory. Compose supplies the backend environment at runtime
+and mounts `/app/credentials/seed_users.json` read-only. Check that the host file
+exists, is readable by the container user and matches `SEED_USERS_FILE` before startup.
+
+Changing `.dockerignore` protects future builds. It cannot remove credentials from
+previous images, registry copies or builder caches. Treat those artifacts as
+sensitive until reviewed. A running container's mounts can hide image files.
+
+To audit an existing backend image on an authorized Docker host, use Bash, jq and
+bsdtar. Set `IMAGE_ID` to an existing local image ID and `PRIVATE_DIR` to a private,
+encrypted scratch directory with sufficient space. The saved archive is sensitive.
+This check lists layer member names internally and prints only a result per layer.
+
+```bash
+set -euo pipefail
+umask 077
+archive=$(mktemp "${PRIVATE_DIR:?}/mixity-image.XXXXXXXX")
+trap 'rm -f -- "$archive"' EXIT
+docker image save --output "$archive" "${IMAGE_ID:?}"
+bsdtar -xOf "$archive" manifest.json | jq -er '.[].Layers[]' |
+while IFS= read -r layer; do
+    bsdtar -xOf "$archive" "$layer" | bsdtar -tf - |
+    awk '
+        /(^|\/)credentials\/ca-cert\.crt$/ { next }
+        /(^|\/)(credentials|secrets)\/.+[^\/]$/ { found=1 }
+        /(^|\/)[^\/]*\.env(\.|$)/ { found=1 }
+        /(^|\/)(redis[^\/]*(password|secret|credentials|\.conf)|[^\/]*\.acl)/ { found=1 }
+        END { print "Layer", (found ? "REVIEW" : "no matching paths") }
+    '
+done
+```
+
+Run in a dedicated shell so the exit trap removes the scratch archive. Treat any
+command failure as inconclusive. Repeat for retained image IDs. A filename scan
+cannot detect renamed secrets, embedded values or separate build caches. Review
+access and plan any required rotation or cache cleanup separately.
+
 ## Phase 5 reverse proxy work
 
 Terminate TLS and require WSS. Route the exact socket path to Daphne, forward

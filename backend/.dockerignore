@@ -17,9 +17,19 @@ tests
 **/tests
 **/tests/**
 
-credentials/*
+# Runtime configuration, including notification and Redis credentials.
+**/.env
+**/.env.*
+**/*.env
+**/*.env.*
+**/secrets/**
+**/redis*.conf
+**/*.acl
+**/redis*password*
+**/redis*secret*
+**/redis*credentials*
+**/credentials/**
 !credentials/ca-cert.crt
-!credentials/seed_users.json
 
 media
 staticfiles
