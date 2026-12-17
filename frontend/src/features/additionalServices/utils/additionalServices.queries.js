@@ -19,7 +19,8 @@ const filterKey = (filters) =>
 
 export const additionalServiceKeys = {
     all,
-    list: (filters, page) => [...all, 'list', filterKey(filters), page],
+    lists: () => [...all, 'list'],
+    list: (filters, page) => [...additionalServiceKeys.lists(), filterKey(filters), page],
     detail: (id) => [...all, 'detail', String(id)],
     carriers: () => [...all, 'carriers'],
     services_export: (filters) => [...all, 'services_export', filterKey(filters)],

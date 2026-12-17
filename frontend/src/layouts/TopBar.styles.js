@@ -28,7 +28,7 @@ export const topBarSx = {
             xs: 1,
             md: 4,
         },
-        flexShrink: 0,
+        minWidth: 0,
     },
 
     themeToggle: {
