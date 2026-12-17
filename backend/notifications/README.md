@@ -294,21 +294,145 @@ command failure as inconclusive. Repeat for retained image IDs. A filename scan
 cannot detect renamed secrets, embedded values or separate build caches. Review
 access and plan any required rotation or cache cleanup separately.
 
-## Remaining production prerequisites
+## Nginx WebSocket routing (Phase 5.2C, not deployed)
 
-Phase 5.2C must inspect the external TLS proxy and configure both Nginx hops
-before public WSS can work. Phase 5.2D covers deployment ordering, rollback,
-monitoring and backup checks. Phase 5.2E must verify the image build, mounted
-secret permissions, service startup and authenticated delivery in a disposable
-production-like Compose stack.
+The VPS terminates TLS for `wss://app.mixity.ru/ws/notifications/`. Its HTTPS
+server forwards this exact path to `127.0.0.1:8080`. The frontend container's
+`frontend/nginx.conf` sends it to `daphne:8001/ws/notifications/`. Both hops use
+[HTTP/1.1 with explicit Upgrade and Connection headers](https://nginx.org/en/docs/http/websocket.html),
+the original Host and Origin,
+no proxy buffering and 5/120/120 second connect/read/send timeouts. Daphne's
+20-second pings keep idle tunnels active. The external server replaces forwarded
+addresses and scheme using its own peer and TLS connection. Keep port 8080
+loopback-only. The inner proxy passes the trusted scheme through to Daphne.
 
-Terminate TLS and require WSS. Route the exact socket path to Daphne, forward
-Upgrade, Connection, Host and Origin correctly and preserve the existing HTTP
-routing. Reject query strings before access logging and never log authentication
-frames. Set frame and message limits in Daphne and configure proxy idle timeouts
-around ping/pong. Limit handshake rate, concurrent sockets per trusted client IP
-and total open connections at the edge. Configure trusted forwarding headers
-before relying on IP limits. Post-authentication per-account limits, if needed,
-require shared application coordination. The current service allows multiple tabs.
-Monitor Redis availability, connection counts and publication warnings. Reconnect
-with bounded exponential backoff and jitter and reconcile through REST.
+The variable in the inner [`proxy_pass`](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_pass)
+defers Daphne lookup until a handshake. Nginx queries Docker DNS at `127.0.0.11`
+with a 3-second resolver timeout and caches IPv4 answers for 10 seconds.
+A missing or stale upstream can yield 502/504.
+New connections resolve again after cache expiry. Existing tunnels must
+reconnect. The frontend still needs Gunicorn for its existing HTTP upstream.
+Neither Daphne nor Redis gates frontend startup or REST access.
+
+Only the exact HTTPS socket location applies limits. The starting values are
+5 handshakes/s per client IP with up to 20 excess attempts admitted immediately,
+50 concurrent connections per IP and 200 across this virtual host. Rate and
+connection limit rejections return 429. The keys use `$binary_remote_addr` and
+`$server_name`.
+Verify that no real-IP rule trusts arbitrary forwarded addresses. Multiple tabs
+and offices behind NAT share the IP allowance. Validate these values under load.
+The VPS has 768 worker connections per worker, and each proxied socket normally
+uses two connections alongside ordinary HTTP traffic.
+
+Both proxies reject queries and noncanonical aliases of the endpoint with 400.
+This includes an empty trailing `?`. The bare `/ws`, slashless endpoint and
+other `/ws/` paths return 404 without a redirect or SPA fallback. Only a GET
+request with a WebSocket upgrade can reach Daphne. Keep Origin validation in
+the application and send the access JWT only in the first frame.
+
+### Logging precautions
+
+Socket locations disable access logging. A [conditional server log](https://nginx.org/en/docs/http/ngx_http_log_module.html#access_log)
+also checks
+the raw request line for malformed socket targets rejected before location
+selection. Preserve this condition on every applicable access log. The frontend
+uses the Nginx image's `main` format. The VPS example assumes the Ubuntu
+`/var/log/nginx/access.log` destination and `combined` format. Match the actual
+configuration before installation. A second unconditional log can still record
+queries. Check the default TLS server too if it handles early parsing failures.
+
+These controls cannot sanitize every parser failure, Nginx error logs, other
+virtual hosts, intermediaries or the existing port 80 redirect and its logs.
+Never put credentials in a URL, even for testing. Keep debug and frame capture
+disabled. Use synthetic markers for log checks and restrict access to logs.
+
+### Owner installation on the VPS
+
+Use the reviewed release checkout after staging verification. Inspect the active
+site, its enabled symlink, logging and HTTP-context includes locally. Keep the
+existing HTTPS `location /`, TLS certificates, Certbot directives and HTTP
+redirect intact. The commands below assume a first installation, an existing
+`/etc/nginx/snippets/` directory and the standard enabled symlink. Start in the
+repository root in a dedicated Bash shell. Record the backup path for rollback.
+
+```bash
+set -eu
+site=/etc/nginx/sites-available/app.mixity.ru
+zones=/etc/nginx/conf.d/mixity-websocket.conf
+locations=/etc/nginx/snippets/mixity-websocket-locations.conf
+sudo nginx -t
+test "$(sudo readlink -f /etc/nginx/sites-enabled/app.mixity.ru)" = "$site"
+sudo test -d /etc/nginx/snippets
+for file in "$zones" "$locations"; do
+    sudo test ! -e "$file"
+    sudo test ! -L "$file"
+done
+backup=$(sudo mktemp -d /root/mixity-nginx.XXXXXXXX)
+printf 'Nginx backup %s\n' "$backup"
+sudo cp -a -- "$site" "$backup/app.mixity.ru"
+sudo install -m 0644 deploy/nginx/mixity-websocket-locations.conf "$locations"
+sudo install -m 0644 deploy/nginx/mixity-websocket.conf "$zones"
+sudoedit "$site" "$locations"
+```
+
+The `conf.d/*.conf` include loads the maps and zones once in `http`. Keep the
+locations file outside that glob. Add this single include inside the existing
+HTTPS `server` next to `location /`, outside any location.
+
+```nginx
+include /etc/nginx/snippets/mixity-websocket-locations.conf;
+```
+
+If logging is inherited, mirror the effective path, format and options in the
+snippet. If the site declares its own access logs, apply
+`if=$mixity_edge_log_http` to those directives and omit the snippet's
+`access_log` line at server level. Retain the location-level exclusions.
+Test the complete configuration before each reload. On failure leave the
+running workers alone and correct or restore the files.
+
+```bash
+sudo nginx -t && sudo systemctl reload nginx && sudo systemctl is-active nginx
+```
+
+For rollback, verify there have been no intervening site or Certbot edits.
+In a new Bash shell set `backup` to the recorded directory, then restore the
+saved site and move only the two first-install files out of the include paths.
+Skip absent files after a partial installation.
+
+```bash
+set -eu
+sudo cp -a -- "${backup:?}/app.mixity.ru" /etc/nginx/sites-available/app.mixity.ru
+for file in /etc/nginx/conf.d/mixity-websocket.conf /etc/nginx/snippets/mixity-websocket-locations.conf; do
+    if sudo test -f "$file"; then
+        sudo mv -- "$file" "$backup/"
+    fi
+done
+sudo nginx -t && sudo systemctl reload nginx && sudo systemctl is-active nginx
+```
+
+### Verification and remaining production prerequisites
+
+Run `python3 deploy/nginx/check.py` from the repository root with Nginx on
+PATH or set `NGINX_BIN` to its executable. This local HTTP check uses temporary
+loopback ports, files and echo upstreams. It tests syntax with the runtime DNS
+directives and substitutes a loopback IP for request checks.
+
+Phase 5.2D covers deployment ordering, monitoring and backup checks. In Phase
+5.2E run `nginx -t` in the frontend image and on a matching TLS test host.
+Check the build, mounted secret permissions,
+service startup, real Docker DNS and authenticated delivery in a disposable
+Compose stack. Start without Daphne, then recreate it at a different IP.
+Confirm bounded gateway errors, uninterrupted REST and SPA access, recovery
+without a frontend restart, REST reconciliation and reconnection after Redis
+interruption. Exercise 429 thresholds and shared-IP concurrency in staging.
+
+After an owner-controlled release, smoke-test the following.
+
+- Verify HTTPS, the HTTP redirect, SPA deep links, API health, admin, docs,
+  assets, static and public media. Confirm private files under `/media/docs/`
+  and `/media/repair_closing/` remain inaccessible.
+- Confirm a WSS 101 upgrade with the approved Origin, authentication within
+  five seconds, delivery to an authorized second session and read sync across
+  tabs. Check idle connectivity beyond 120 seconds and reject foreign Origins.
+- Check query rejection, the slashless and unsupported routes, and both
+  access logs with a harmless unique marker. Review error logs privately.
