@@ -15,7 +15,7 @@ from pathlib import Path
 from datetime import timedelta
 from typing import Any
 
-from app_settings import project_settings
+from app_settings import Settings, project_settings
 from backend.middleware import RetryOnceOnDbEofMiddleware
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -199,48 +199,46 @@ CHANNEL_LAYERS = {
 # Database
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
-DATABASES: dict[str, dict[str, Any]]
-
-if IS_TESTING:
-    DATABASES = {
-            'default': {
-            'ENGINE': 'django.db.backends.sqlite3',
-            'NAME': ':memory:',
-            'OPTIONS': {},
+def _database_settings(config: Settings, *, testing: bool) -> dict[str, Any]:
+    common = {"CONN_HEALTH_CHECKS": True, "CONN_MAX_AGE": 0}
+    if testing:
+        return {
+            **common,
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": ":memory:",
+            "OPTIONS": {},
         }
-    }
-else:
-    DATABASES= {
-        # "default": {
-        #     "ENGINE": "django.db.backends.sqlite3",
-        #     "NAME": BASE_DIR / "db.sqlite3",
-        # }
-        "default": {
-            "ENGINE": "django.db.backends.postgresql",
-            "NAME": project_settings.DB_NAME,
-            "USER": project_settings.DB_USER,
-            "PASSWORD": project_settings.DB_PASSWORD,
-            "HOST": project_settings.DB_HOST,
-            "PORT": project_settings.DB_PORT,
-            "OPTIONS": {
-                "sslmode": project_settings.DB_SSL_MODE,
-                "sslrootcert": project_settings.DB_SSL_ROOT_CERT,
-            },
-        }
-    }
 
-DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
-DATABASES["default"]["CONN_MAX_AGE"] = 0
-
-if DATABASES["default"]["ENGINE"] == "django.db.backends.postgresql":
-    DATABASES["default"].setdefault("OPTIONS", {}).update({
+    options: dict[str, Any] = {
+        "sslmode": config.DB_SSL_MODE,
+        "sslrootcert": config.DB_SSL_ROOT_CERT,
         "connect_timeout": 10,
         "keepalives": 1,
         "keepalives_idle": 30,
         "keepalives_interval": 10,
         "keepalives_count": 5,
         "application_name": "django-dev",
-    })
+    }
+    if config.MIXITY_STARTUP_MODE == "daphne":
+        # Set PostgreSQL session limits only for the socket service.
+        options["connect_timeout"] = config.DAPHNE_DB_CONNECT_TIMEOUT
+        options["options"] = (
+            f"-c statement_timeout={config.DAPHNE_DB_STATEMENT_TIMEOUT_MS} "
+            f"-c lock_timeout={config.DAPHNE_DB_LOCK_TIMEOUT_MS}"
+        )
+    return {
+        **common,
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": config.DB_NAME,
+        "USER": config.DB_USER,
+        "PASSWORD": config.DB_PASSWORD,
+        "HOST": config.DB_HOST,
+        "PORT": config.DB_PORT,
+        "OPTIONS": options,
+    }
+
+
+DATABASES = {"default": _database_settings(project_settings, testing=IS_TESTING)}
 
 # Password validation
 # https://docs.djangoproject.com/en/5.2/ref/settings/#auth-password-validators

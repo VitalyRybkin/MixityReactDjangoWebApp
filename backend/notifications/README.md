@@ -41,6 +41,106 @@ duplicate, malformed or unlisted origins and nonempty query strings are rejected
 before acceptance. Origin checks protect browser connections. Every client must
 authenticate independently.
 
+## Production Compose configuration (Phase 5.2B, not deployed)
+
+The existing `backend` service owns the only Python image build. Both it and
+`daphne` use the local image `mixity-backend:${MIXITY_BACKEND_TAG:-local}`
+with pulls disabled. The Dockerfile still installs frozen dependencies and runs
+as `django`. For a future release, export `MIXITY_BACKEND_TAG` as the tested
+Git SHA before the Compose build and keep it set for all subsequent Compose
+commands. Build `backend` once before starting Daphne. Retain the previous tag
+and image ID for rollback. The default `local` tag is mutable.
+
+| Service | Networks | Startup and health |
+| --- | --- | --- |
+| `backend` | `mixity_network`, `notification_network` | Gunicorn on 8000 after PostgreSQL and ClamAV are healthy |
+| `daphne` | `mixity_network`, `notification_network` | ASGI on 8001 after backend, PostgreSQL and Redis are healthy |
+| `redis` | Internal `notification_network` only | Authenticated PING on 6379 |
+
+No new host ports are published. The frontend keeps its existing Gunicorn
+dependency and localhost binding. The four named volumes and all existing
+mounts are unchanged. Daphne has no media, static, seed or seal mounts.
+
+`MIXITY_STARTUP_MODE=backend` (also the default when unset) runs migrations,
+the existing conditional seed command and static collection before executing
+Gunicorn. Compose keeps `DJANGO_SEED_DATA=True` for this service.
+`MIXITY_STARTUP_MODE=daphne` executes the configured Daphne command directly.
+Unknown and empty modes fail. The ASGI target is `backend.asgi:application`
+with 8192-byte frame and message limits, 20-second ping interval and 30-second
+ping timeout.
+
+Both Python healthchecks require HTTP 200 from their own loopback
+`/api/health/` with `X-Forwarded-Proto: https` and `Host` set to
+`MIXITY_HEALTH_HOST` (default `app.mixity.ru`). Use a hostname in
+`DJANGO_ALLOWED_HOSTS`. Gunicorn starts listening only after initialization.
+The Daphne probe verifies ASGI HTTP and the database query. Verify WebSocket
+authentication, Redis subscription and cross-process delivery separately.
+
+### Provisioning on an authorized host
+
+The existing `mixity-django-prod` item and `make docker-env-pull` still supply
+`backend/.env.docker`. Keep notification credentials out of that item because
+PostgreSQL also receives it. Gunicorn and Daphne share the same database,
+Django secret key and JWT configuration. Create a separate Bitwarden item
+named `mixity-notifications-prod` with these exact custom fields.
+
+| Field | Value |
+| --- | --- |
+| `REDIS_PASSWORD` | Hidden field with a randomly generated, single-line password of 32–256 printable characters, entered literally |
+| `NOTIFICATIONS_REDIS_PREFIX` | `mixity_prod` |
+| `NOTIFICATIONS_WS_ORIGINS` | `https://app.mixity.ru` |
+
+Use the existing logged-in Bitwarden CLI, Bash, jq, Make and Python 3.
+The target uses `BW_SESSION` or prompts to unlock. The shared generator
+passes the session through the environment. Provision before Compose
+validation, including before the first deployment of this revision.
+
+```sh
+cd backend
+make notifications-env-pull
+cd ..
+docker compose config --quiet
+```
+
+The target validates the fields before replacing either file under
+`backend/credentials/notifications/` (directory 0700, files 0600).
+
+- `app.env` supplies only the prefix, origin and `NOTIFICATIONS_REDIS_URL`
+  to the two Python services. The generator percent-encodes the raw password
+  for `redis://:<encoded-password>@redis:6379/0`. Do not pre-encode it.
+- `redis_password` contains the same raw bytes without a trailing newline.
+  Compose mounts it only into Redis at `/run/secrets/redis_password`.
+  The Redis service receives neither the application environment nor database
+  credentials.
+
+Keep both files private. Expanded Compose output and container inspection can
+expose the URL. Each replacement is atomic individually. If provisioning is
+interrupted, rerun it before starting services. After a password change,
+recreate Redis and both Python containers together during a controlled rollout.
+Restarting alone can retain old environment values or an old file mount.
+
+### Redis and failure isolation
+
+The Redis 7.4.12 Alpine startup shell hashes the mounted password and passes
+the default user's ACL via stdin to the official entrypoint, which drops
+privileges. The ACL removes anonymous access, administrative commands and
+`FLUSHALL`/`FLUSHDB`. It allows Channels group membership, sorted sets,
+blocking reads, transactions and Lua. Keep this instance dedicated to Mixity.
+The probe loads `REDISCLI_AUTH` at runtime and requires exactly `PONG`.
+
+RDB snapshots and AOF are disabled. A tmpfs covers the image's `/data`.
+Compose defaults to `MIXITY_REDIS_MAXMEMORY=128mb` and
+`MIXITY_REDIS_MEMORY_LIMIT=256m`. Override these in the Compose shell,
+keeping substantial headroom for buffers, allocator overhead and fragmentation.
+With `noeviction`, memory pressure can cause publication failures. Monitor
+memory, rejected writes and publication warnings.
+
+Gunicorn and the frontend can start independently of the Redis and Daphne
+processes once the required files are provisioned. Redis failure can delay
+best-effort publication or lose signals. REST and PostgreSQL history remain
+available. A failed dependency can still make a whole-stack Compose invocation
+report failure. Deployment checks must distinguish the affected services.
+
 ## Protocol
 
 Connect to `/ws/notifications/`. Send a single UTF-8 JSON text message of at most
@@ -102,12 +202,19 @@ worker thread can continue until it returns or the database terminates it. Its l
 result cannot subscribe the socket or send an acknowledgment. A blocked worker can
 delay other thread-sensitive work, including authentication on other connections.
 
-For production, bound connection establishment with `connect_timeout` and configure
-PostgreSQL `statement_timeout` and a shorter `lock_timeout` for the socket service's
-database sessions. Allow headroom within five seconds for queueing, token checks
-and Redis. The existing shared PostgreSQL connection timeout is ten seconds.
-Monitor slow lookups and worker saturation. Avoid applying short authentication
-limits globally to unrelated HTTP queries or migrations.
+Only Daphne PostgreSQL sessions receive these validated Compose overrides.
+
+| Setting | Default | Range |
+| --- | --- | --- |
+| `DAPHNE_DB_CONNECT_TIMEOUT` | 2 seconds | 2–10 seconds |
+| `DAPHNE_DB_STATEMENT_TIMEOUT_MS` | 2000 ms | 2–10000 ms |
+| `DAPHNE_DB_LOCK_TIMEOUT_MS` | 500 ms | 1–9999 ms, shorter than statement timeout |
+
+Tune in the Compose shell. These starting values cannot guarantee completion
+within five seconds. Database cancellation, scheduling, network latency, token
+checks and Redis subscription also consume time. Gunicorn and migrations keep
+the ten-second connection timeout and their previous query settings. SSL,
+keepalives and SQLite test settings are preserved.
 
 ## Failure behavior
 
@@ -187,7 +294,13 @@ command failure as inconclusive. Repeat for retained image IDs. A filename scan
 cannot detect renamed secrets, embedded values or separate build caches. Review
 access and plan any required rotation or cache cleanup separately.
 
-## Phase 5 reverse proxy work
+## Remaining production prerequisites
+
+Phase 5.2C must inspect the external TLS proxy and configure both Nginx hops
+before public WSS can work. Phase 5.2D covers deployment ordering, rollback,
+monitoring and backup checks. Phase 5.2E must verify the image build, mounted
+secret permissions, service startup and authenticated delivery in a disposable
+production-like Compose stack.
 
 Terminate TLS and require WSS. Route the exact socket path to Daphne, forward
 Upgrade, Connection, Host and Origin correctly and preserve the existing HTTP

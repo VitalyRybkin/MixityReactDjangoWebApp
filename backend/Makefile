@@ -60,7 +60,7 @@ BW_SESSION_CMD = BW_SESSION="$${BW_SESSION:-$$(bw unlock --raw)}"
 	test test-cov \
 	format check pre-commit \
 	run shell migrations migrate show collectstatic \
-	env-pull env-push docker-env-pull docker-env-push \
+	env-pull env-push docker-env-pull docker-env-push notifications-env-pull \
 	env-check seeds-pull seeds-push seeds-check \
 	users seed bootstrap prod-seeds-apply \
 	db-backup db-backups db-restore \
@@ -102,6 +102,7 @@ help:
 	@echo "  make seeds-pull           Bitwarden -> credentials/seed_users.json"
 	@echo "  make seeds-push           local seed_users.json -> Bitwarden"
 	@echo "  make docker-env-pull      Bitwarden PROD config -> .env.docker"
+	@echo "  make notifications-env-pull  Generate private notification runtime files"
 	@echo "  make docker-env-push      .env.docker -> Bitwarden PROD config"
 	@echo
 	@echo "Production:"
@@ -263,6 +264,10 @@ docker-env-pull:
 	@$(BW_SESSION_CMD) ./scripts/generate-docker-env.sh
 	@test -f "$(DOCKER_ENV_FILE)" || \
 		(echo "Missing $(DOCKER_ENV_FILE)" && exit 1)
+
+# Separate production item, never merged into the PostgreSQL env file.
+notifications-env-pull:
+	@$(BW_SESSION_CMD) python3 scripts/generate_notifications_env.py
 
 # .env.docker -> Bitwarden production item
 docker-env-push:
