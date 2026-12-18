@@ -57,7 +57,7 @@ BW_SESSION_CMD = BW_SESSION="$${BW_SESSION:-$$(bw unlock --raw)}"
 .PHONY: \
 	help \
 	sync doctor \
-	test test-cov \
+	test test-cov test-notifications-integration \
 	format check pre-commit \
 	run shell migrations migrate show collectstatic \
 	env-pull env-push docker-env-pull docker-env-push notifications-env-pull \
@@ -91,6 +91,7 @@ help:
 	@echo
 	@echo "Quality:"
 	@echo "  make test [app=x]         Run tests"
+	@echo "  make test-notifications-integration  Require PostgreSQL 17, Redis and Compose"
 	@echo "  make test-cov [app=x]     Run tests with coverage"
 	@echo "  make format               Format Python code"
 	@echo "  make check                Check formatting/lint/types without modifying files"
@@ -147,6 +148,13 @@ doctor:
 #   make test app=order/tests/test_order_upd.py
 test:
 	uv run pytest --ds=backend.settings -rs $(if $(app),$(app),)
+
+# Use a disposable PostgreSQL instance. The Redis tests start private servers.
+test-notifications-integration:
+	redis-server --version
+	docker compose version
+	MIXITY_TEST_REDIS=1 uv run python -m pytest --ds=repairs.tests.postgres_settings \
+		-p notifications.tests.integration -rs notifications
 
 # Coverage for the whole backend or one app.
 # Examples:

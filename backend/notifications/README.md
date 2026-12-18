@@ -240,17 +240,41 @@ the consumer stops sending and still runs cleanup. Group expiry covers failed
 removal when Redis is unavailable.
 After a Redis restart clients may need to reconnect to restore subscriptions.
 
-## Verification
+## Verification and CI matrix
 
-Ordinary tests use an in-memory layer. Enable the integration cases to start
-disposable redis-server processes using private Unix sockets and unique prefixes.
-They require the redis-server executable on PATH. The PostgreSQL command requires
-the existing test settings to point to a dedicated disposable PostgreSQL instance.
+The `backend-tests` job in `.github/workflows/deploy.yml` runs the migration
+and Django system checks, then the following checks. The frontend job runs
+independently.
+
+| Check | Command | Coverage |
+| --- | --- | --- |
+| SQLite | `make test` | Complete backend suite with `backend.settings` and an in-memory channel layer. PostgreSQL-only and opt-in Redis cases can skip here. |
+| PostgreSQL 17 and Redis | `make test-notifications-integration` | All notification tests, including row contention, real Redis, Daphne settings, entrypoint modes, provisioning and Compose topology. |
+| Nginx | `python3 deploy/nginx/check.py` | Both proxy layers with local HTTP fixtures, run from the repository root. |
+| Frontend | `npm ci`, `npm test`, `npm run lint`, `npm run build` | Vitest, ESLint and production build in `frontend/`. |
+
+CI uses its disposable PostgreSQL 17 service. For local integration runs,
+point `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` and
+`DB_SSL_MODE` at a dedicated test instance. The role needs permission to
+create the Django test database. Use test-only Django settings and credentials.
+Run `uv sync --frozen` in `backend/` with Python 3.12. Ensure `redis-server`,
+`jq` and `docker compose` are on PATH. CI checks the [Ubuntu runner's Compose
+CLI](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md#tools)
+before running pytest. The Compose check uses synthetic files and a fake vault
+CLI. It needs no running stack or production secrets.
+
+The integration target selects `repairs.tests.postgres_settings`, sets
+`MIXITY_TEST_REDIS=1` and loads a pytest plugin that checks Django's active
+test database vendor and server major version. Skipping a module or test
+fails this run. Redis cases launch private processes on temporary Unix
+sockets with unique prefixes. No shared Redis service is required.
+
+For focused local checks from `backend/`, use any of the following commands.
 
 ```sh
 make test app=notifications
 MIXITY_TEST_REDIS=1 make test app=notifications
-MIXITY_TEST_REDIS=1 uv run pytest --ds=repairs.tests.postgres_settings -rs notifications
+make test-notifications-integration
 ```
 
 ## Docker build context and historical images

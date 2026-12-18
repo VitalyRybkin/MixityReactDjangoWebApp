@@ -78,14 +78,27 @@ jobs:
       - name: Install backend dependencies
         run: uv sync --frozen
 
+      - name: Prepare notification test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends redis-server nginx jq
+          docker compose version
+
       - name: Check for missing migrations
         run: uv run python manage.py makemigrations --check --dry-run
 
       - name: Run Django system checks
         run: uv run python manage.py check
 
-      - name: Run backend tests
+      - name: Run complete backend suite on SQLite
         run: make test
+
+      - name: Run notification integration tests on PostgreSQL 17 with real Redis
+        run: make test-notifications-integration
+
+      - name: Check Nginx notification routing
+        working-directory: .
+        run: python3 deploy/nginx/check.py
 
 
   frontend-tests:
