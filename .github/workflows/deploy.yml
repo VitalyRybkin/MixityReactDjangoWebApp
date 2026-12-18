@@ -96,9 +96,9 @@ jobs:
       - name: Run notification integration tests on PostgreSQL 17 with real Redis
         run: make test-notifications-integration
 
-      - name: Test release and rollback with mocked commands
+      - name: Test release, rollback and monitoring with mocked commands
         working-directory: .
-        run: python3 -m unittest discover -s deploy -p 'test_release.py'
+        run: python3 -m unittest discover -s deploy -p 'test_*.py'
 
       - name: Check Nginx notification routing
         working-directory: .

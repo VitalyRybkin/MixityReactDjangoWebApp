@@ -129,3 +129,41 @@ HEAD, the record and live image IDs before restarting anything. Retain all
 artifacts, investigate service health privately and escalate incompatible
 schema or data issues for an owner-approved recovery. Never restore a partial
 archive or discard newer writes automatically.
+
+## Notification monitoring
+
+The existing timer entrypoint is `scripts/monitor.sh`. It discovers service
+names with `docker compose config --services`. Legacy projects with neither
+Redis nor Daphne skip the notification checks. When either is configured,
+the monitor checks both containers independently and runs `deploy/monitor.py`
+once per invocation. It never starts services or removes artifacts.
+
+The same SMTP sender and `/etc/mixity/monitor.env` handle all alerts.
+Notification-only failures use `[Mixity DEGRADED] Notification delivery`
+and leave the core exit status at zero. Core critical problems retain the
+existing subject and exit 1, including any degradation in the same email.
+Warnings and starting containers remain journal-only. The public checks reuse
+the release helper's HTTPS API and WSS probes. An upgrade verifies transport
+through both proxies. Authenticated delivery still needs a separate smoke test.
+
+| Signal | Interpretation |
+| --- | --- |
+| Redis memory | Warn at 80% of maxmemory, flag degradation at 90%, a missing limit, maxmemory at or above the container limit, or unexpected eviction policy. |
+| Redis errors | Read [INFO](https://redis.io/docs/latest/commands/info/) using the mounted secret inside Redis. Report new OOM replies and rejected calls for Channels write and script commands. Totals can overlap. They do not measure lost notifications. |
+| Publication failures | Count the Django `notifications.services.events` publication warning in the current Gunicorn container's [Docker logs](https://docs.docker.com/reference/cli/docker/container/logs/). The first scan covers five minutes, then each scan continues from the last successful read. Rotation, container replacement or the 5,000-line cap can hide older failures. |
+| Retention | Count distinct retained Docker image IDs and sum deployment dump and partial file sizes. Check Docker and release filesystems at the existing 80%/90% disk thresholds and warn below `MIXITY_MIN_FREE_GIB` (default 5). Shared layers are accounted for by filesystem usage. |
+
+The monitor saves only the scan timestamp, Redis run ID and counters in
+`~/.local/state/mixity/monitor.json`. A new Redis process or missing state
+starts a new baseline and reports existing nonzero counters once. Probe state
+tracks observations independently of SMTP success. Set `MIXITY_MONITOR_STATE`
+to a private writable file path if needed. If the timer account differs from
+the deployment user, set `MIXITY_RELEASE_DIR` to the actual release directory
+and check access without making backups public. Set these in the service
+environment before the script runs. SMTP settings load only at alert time.
+
+Systemd units, timer cadence and any host-side deduplication or recovery
+wrapper are outside this checkout. Before rollout, the owner should confirm
+the existing timer, service account, timeout, state permissions and alert
+handling, including the degraded subject. The repository sender emails on
+each actionable invocation. No separate recovery sender is installed.

@@ -15,6 +15,7 @@ BACKUP_MAX_AGE_MINUTES=$((26 * 60))
 
 ERRORS=0
 WARNINGS=0
+DEGRADED=0
 
 ALERT_LINES=()
 
@@ -35,6 +36,13 @@ critical() {
 
     ALERT_LINES+=("CRITICAL: $message")
     ERRORS=$((ERRORS + 1))
+}
+
+degraded() {
+    local message="DEGRADED: Notification delivery: $1"
+    echo "$message"
+    ALERT_LINES+=("$message")
+    DEGRADED=$((DEGRADED + 1))
 }
 
 
@@ -86,12 +94,29 @@ fi
 
 cd "$PROJECT_DIR" || exit 1
 
-for SERVICE in db backend frontend; do
+SERVICES=(db backend frontend)
+NOTIFICATIONS=false
+REDIS_ID=""
+BACKEND_ID=""
+if CONFIGURED="$(docker compose config --services 2>/dev/null)"; then
+    if grep -Eq '^(redis|daphne)$' <<< "$CONFIGURED"; then
+        NOTIFICATIONS=true
+        SERVICES+=(redis daphne)
+    fi
+else
+    warning "Cannot determine configured notification services"
+fi
+
+for SERVICE in "${SERVICES[@]}"; do
+    FAILURE=critical
+    if [ "$SERVICE" = redis ] || [ "$SERVICE" = daphne ]; then
+        FAILURE=degraded
+    fi
 
     CONTAINER_ID="$(docker compose ps -q "$SERVICE" 2>/dev/null)"
 
     if [ -z "$CONTAINER_ID" ]; then
-        critical "Docker service '$SERVICE' does not exist"
+        "$FAILURE" "Docker service '$SERVICE' does not exist"
         continue
     fi
 
@@ -102,7 +127,7 @@ for SERVICE in db backend frontend; do
     )"
 
     if [ "$RUNNING" != "true" ]; then
-        critical "Docker service '$SERVICE' is not running"
+        "$FAILURE" "Docker service '$SERVICE' is not running"
         continue
     fi
 
@@ -112,20 +137,41 @@ for SERVICE in db backend frontend; do
             "$CONTAINER_ID" 2>/dev/null
     )"
 
-if [ "$HEALTH" = "healthy" ]; then
-    ok "Docker service '$SERVICE' is healthy"
-
-elif [ "$HEALTH" = "starting" ]; then
-    warning "Docker service '$SERVICE' health=starting"
-
-elif [ "$HEALTH" = "none" ]; then
-    warning "Docker service '$SERVICE' has no healthcheck"
-
-else
-    critical "Docker service '$SERVICE' health=$HEALTH"
-fi
+    if [ "$SERVICE" = backend ]; then
+        BACKEND_ID="$CONTAINER_ID"
+    fi
+    if [ "$HEALTH" = "healthy" ]; then
+        ok "Docker service '$SERVICE' is healthy"
+        if [ "$SERVICE" = redis ]; then
+            REDIS_ID="$CONTAINER_ID"
+        fi
+    elif [ "$HEALTH" = "starting" ]; then
+        warning "Docker service '$SERVICE' health=starting"
+    elif [ "$HEALTH" = "none" ]; then
+        warning "Docker service '$SERVICE' has no healthcheck"
+    elif [ "$HEALTH" = "unhealthy" ]; then
+        "$FAILURE" "Docker service '$SERVICE' health=unhealthy"
+    else
+        "$FAILURE" "Docker service '$SERVICE' health unavailable"
+    fi
 
 done
+
+if [ "$NOTIFICATIONS" = true ]; then
+    if REPORT="$(python3 deploy/monitor.py "$BACKEND_ID" "$REDIS_ID" 2>/dev/null)"; then
+        while read -r level message; do
+            case "$level" in
+                OK) ok "$message" ;;
+                WARNING) warning "$message" ;;
+                DEGRADED) degraded "$message" ;;
+                CRITICAL) critical "$message" ;;
+                *) warning "Invalid notification monitor result" ;;
+            esac
+        done <<< "$REPORT"
+    else
+        warning "Notification monitoring checks could not complete"
+    fi
+fi
 
 
 # --------------------------------------------------
@@ -206,17 +252,24 @@ fi
 
 echo "========================================"
 echo "Warnings: $WARNINGS"
+echo "Degraded notifications: $DEGRADED"
 echo "Critical: $ERRORS"
 echo "========================================"
 
-if [ "$ERRORS" -gt 0 ]; then
+if [ "$ERRORS" -gt 0 ] || [ "$DEGRADED" -gt 0 ]; then
 
     ALERT_ENV="/etc/mixity/monitor.env"
     ALERT_SCRIPT="$PROJECT_DIR/scripts/send_alert.py"
+    ALERT_SUBJECT="[Mixity CRITICAL] Production monitoring"
+    ALERT_SUMMARY="Mixity production monitoring detected critical problems."
+    if [ "$ERRORS" -eq 0 ]; then
+        ALERT_SUBJECT="[Mixity DEGRADED] Notification delivery"
+        ALERT_SUMMARY="Mixity notification delivery is degraded."
+    fi
 
     ALERT_BODY="$(
         cat <<EOF
-Mixity production monitoring detected critical problems.
+$ALERT_SUMMARY
 
 Server: $(hostname)
 Date: $(date '+%Y-%m-%d %H:%M:%S %Z')
@@ -237,7 +290,7 @@ EOF
 
         if printf '%s\n' "$ALERT_BODY" \
             | python3 "$ALERT_SCRIPT" \
-                "[Mixity CRITICAL] Production monitoring"; then
+                "$ALERT_SUBJECT"; then
 
             echo "Alert email sent."
 
@@ -249,7 +302,9 @@ EOF
         echo "WARNING: Email alert configuration is unavailable." >&2
     fi
 
-    exit 1
+    if [ "$ERRORS" -gt 0 ]; then
+        exit 1
+    fi
 fi
 
 exit 0

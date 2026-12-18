@@ -250,7 +250,7 @@ independently.
 | --- | --- | --- |
 | SQLite | `make test` | Complete backend suite with `backend.settings` and an in-memory channel layer. PostgreSQL-only and opt-in Redis cases can skip here. |
 | PostgreSQL 17 and Redis | `make test-notifications-integration` | All notification tests, including row contention, real Redis, Daphne settings, entrypoint modes, provisioning and Compose topology. |
-| Deployment | `python3 -m unittest discover -s deploy -p 'test_release.py'` | Mocked release and rollback failures, run from the repository root. |
+| Deployment and monitoring | `python3 -m unittest discover -s deploy -p 'test_*.py'` | Mocked release, rollback and monitoring checks, run from the repository root. |
 | Nginx | `python3 deploy/nginx/check.py` | Both proxy layers with local HTTP fixtures, run from the repository root. |
 | Frontend | `npm ci`, `npm test`, `npm run lint`, `npm run build` | Vitest, ESLint and production build in `frontend/`. |
 
@@ -443,7 +443,8 @@ loopback ports, files and echo upstreams. It tests syntax with the runtime DNS
 directives and substitutes a loopback IP for request checks.
 
 The deployment workflow now validates its own pre-migration archive.
-Scheduled backups and monitoring remain separate. In Phase
+Scheduled backups remain separate. See the [notification monitoring runbook](../../deploy/README.md#notification-monitoring)
+for health checks, alerts and host prerequisites. In Phase
 5.2E run `nginx -t` in the frontend image and on a matching TLS test host.
 Check the build, mounted secret permissions,
 service startup, real Docker DNS and authenticated delivery in a disposable
