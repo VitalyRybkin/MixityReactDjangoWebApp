@@ -200,6 +200,8 @@ services:
       - notification_network
 
   frontend:
+    image: mixity-frontend:${MIXITY_FRONTEND_TAG:-local}
+    pull_policy: never
     build:
       context: ./frontend
       dockerfile: Dockerfile

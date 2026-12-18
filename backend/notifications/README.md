@@ -46,10 +46,10 @@ authenticate independently.
 The existing `backend` service owns the only Python image build. Both it and
 `daphne` use the local image `mixity-backend:${MIXITY_BACKEND_TAG:-local}`
 with pulls disabled. The Dockerfile still installs frozen dependencies and runs
-as `django`. For a future release, export `MIXITY_BACKEND_TAG` as the tested
-Git SHA before the Compose build and keep it set for all subsequent Compose
-commands. Build `backend` once before starting Daphne. Retain the previous tag
-and image ID for rollback. The default `local` tag is mutable.
+as `django`. The frontend uses `mixity-frontend:${MIXITY_FRONTEND_TAG:-local}`.
+The [release and rollback runbook](../../deploy/README.md) covers the tested
+SHA tags, retained images and first-release prerequisites. Both `local`
+defaults are for development.
 
 | Service | Networks | Startup and health |
 | --- | --- | --- |
@@ -250,6 +250,7 @@ independently.
 | --- | --- | --- |
 | SQLite | `make test` | Complete backend suite with `backend.settings` and an in-memory channel layer. PostgreSQL-only and opt-in Redis cases can skip here. |
 | PostgreSQL 17 and Redis | `make test-notifications-integration` | All notification tests, including row contention, real Redis, Daphne settings, entrypoint modes, provisioning and Compose topology. |
+| Deployment | `python3 -m unittest discover -s deploy -p 'test_release.py'` | Mocked release and rollback failures, run from the repository root. |
 | Nginx | `python3 deploy/nginx/check.py` | Both proxy layers with local HTTP fixtures, run from the repository root. |
 | Frontend | `npm ci`, `npm test`, `npm run lint`, `npm run build` | Vitest, ESLint and production build in `frontend/`. |
 
@@ -441,7 +442,8 @@ PATH or set `NGINX_BIN` to its executable. This local HTTP check uses temporary
 loopback ports, files and echo upstreams. It tests syntax with the runtime DNS
 directives and substitutes a loopback IP for request checks.
 
-Phase 5.2D covers deployment ordering, monitoring and backup checks. In Phase
+The deployment workflow now validates its own pre-migration archive.
+Scheduled backups and monitoring remain separate. In Phase
 5.2E run `nginx -t` in the frontend image and on a matching TLS test host.
 Check the build, mounted secret permissions,
 service startup, real Docker DNS and authenticated delivery in a disposable

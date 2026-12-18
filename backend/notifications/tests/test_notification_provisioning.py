@@ -125,6 +125,7 @@ def test_compose_topology_and_secret_isolation(project: Path) -> None:
             "PATH": os.environ["PATH"],
             "HOME": os.environ["HOME"],
             "MIXITY_BACKEND_TAG": "test-tag",
+            "MIXITY_FRONTEND_TAG": "test-tag",
         },
         check=True,
         capture_output=True,
@@ -134,6 +135,7 @@ def test_compose_topology_and_secret_isolation(project: Path) -> None:
     services = config["services"]
     backend, daphne, redis = (services[name] for name in ("backend", "daphne", "redis"))
     assert backend["image"] == daphne["image"] == "mixity-backend:test-tag"
+    assert services["frontend"]["image"] == "mixity-frontend:test-tag"
     assert "build" in backend and "build" not in daphne
     assert backend["environment"]["MIXITY_STARTUP_MODE"] == "backend"
     assert daphne["environment"]["MIXITY_STARTUP_MODE"] == "daphne"
