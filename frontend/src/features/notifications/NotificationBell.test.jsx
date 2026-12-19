@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 
-import { QueryClient, QueryClientProvider, defaultScheduler, notifyManager } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, defaultScheduler, notifyManager, onlineManager } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import api, { startAuthSession } from '../../api.js'
@@ -100,6 +100,7 @@ beforeEach(() => {
 afterEach(async () => {
     await act(async () => root.unmount())
     client.clear()
+    onlineManager.setOnline(true)
     container.remove()
     localStorage.clear()
     notifyManager.setScheduler(defaultScheduler)
@@ -186,6 +187,61 @@ it('recovers when marking all read removes the current page and refreshes the co
     expect(bell().textContent).toBe('')
 })
 
+it('refreshes a cached zero count on open and allows marking a newly arrived row read', async () => {
+    rows = []
+    await renderBell()
+    rows.push(item)
+    await click(bell())
+    expect(bell().textContent).toBe('1')
+    expect(action('Прочитать все').disabled).toBe(false)
+    await click(action('Прочитать все'))
+    expect(rows[0].is_read).toBe(true)
+})
+
+it('keeps bulk read available when fresh unread history contradicts the zero badge', async () => {
+    const get = api.get.getMockImplementation()
+    api.get.mockImplementation((url, config) =>
+        url === countUrl ? Promise.resolve({ data: { unread_count: 0 } }) : get(url, config),
+    )
+    await renderBell()
+    await click(bell())
+    expect(firstRow().textContent).toContain('Новое')
+    await click(action('Прочитать все'))
+    expect(rows[0].is_read).toBe(true)
+})
+
+it('disables bulk read offline and never replays an offline click on later arrivals', async () => {
+    await renderBell()
+    await click(bell())
+    await act(async () => onlineManager.setOnline(false))
+    expect(action('Прочитать все').disabled).toBe(true)
+    await click(action('Прочитать все'))
+    expect(client.getMutationCache().getAll()).toHaveLength(0)
+    rows.push({ ...item, id: 13 })
+    await act(async () => onlineManager.setOnline(true))
+    expect(api.post).not.toHaveBeenCalled()
+    expect(rows.every((row) => !row.is_read)).toBe(true)
+    expect(action('Прочитать все').disabled).toBe(false)
+})
+
+it('fails instead of pausing if connectivity drops between bulk click and dispatch', async () => {
+    await renderBell()
+    await click(bell())
+    await act(async () => {
+        action('Прочитать все').click()
+        onlineManager.setOnline(false)
+    })
+    const [mutation] = client.getMutationCache().getAll()
+    expect(mutation.state.status).toBe('error')
+    expect(mutation.state.isPaused).toBe(false)
+    rows.push({ ...item, id: 13 })
+    await act(async () => onlineManager.setOnline(true))
+    expect(api.post).not.toHaveBeenCalled()
+    expect(rows.every((row) => !row.is_read)).toBe(true)
+    await click(action('Прочитать все'))
+    expect(api.post).toHaveBeenCalledOnce()
+})
+
 it('keeps a failed mark-all action available for retry', async () => {
     api.post.mockRejectedValueOnce(new Error())
     await renderBell()
@@ -249,20 +305,24 @@ it.each([
 it('shows pending history followed by a retryable error', async () => {
     await renderBell()
     const pending = Promise.withResolvers()
-    api.get.mockReturnValueOnce(pending.promise)
+    const get = api.get.getMockImplementation()
+    api.get.mockImplementation((url, config) => (url === base ? pending.promise : get(url, config)))
     await click(bell())
     expect(dialog().querySelector('[role="progressbar"]')).not.toBeNull()
     await act(async () => pending.reject(new Error()))
+    api.get.mockImplementation(get)
     expect(dialog().querySelector('[role="alert"]').textContent).toContain('Не удалось загрузить уведомления')
     await click(action('Повторить'))
     expect(firstRow().textContent).toContain(item.title)
 })
 
 it('retries a failed count without blocking history', async () => {
-    api.get.mockRejectedValueOnce(new Error())
+    const get = api.get.getMockImplementation()
+    api.get.mockImplementation((url, config) => (url === countUrl ? Promise.reject(new Error()) : get(url, config)))
     await renderBell()
     await click(bell())
     expect(firstRow().textContent).toContain(item.title)
+    api.get.mockImplementation(get)
     await click(action('Повторить'))
     expect(bell().textContent).toBe('1')
     expect(dialog().querySelector('[role="alert"]')).toBeNull()

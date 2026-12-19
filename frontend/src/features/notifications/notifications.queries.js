@@ -1,6 +1,6 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { getAuthSessionGeneration, isInvalidRefreshError } from '../../api.js'
 import { useAuth } from '../../pages/auth/context/useAuth.js'
@@ -54,8 +54,17 @@ export function useNotifications(page, isRead) {
     })
 }
 
-export function useUnreadCount() {
-    const { scope, inSession } = usePersonalRequest()
+export function useUnreadCount(panelOpen = false) {
+    const { client, scope, inSession } = usePersonalRequest()
+    useEffect(() => {
+        if (scope && panelOpen) {
+            void invalidateAfterChange(
+                client,
+                notificationKeys.count(scope),
+                () => scope.generation === getAuthSessionGeneration(),
+            )
+        }
+    }, [client, scope, panelOpen])
     return useQuery({
         queryKey: notificationKeys.count(scope),
         queryFn: ({ signal }) => inSession(() => fetchUnreadCount(signal)),
@@ -63,15 +72,37 @@ export function useUnreadCount() {
     })
 }
 
-export function invalidateAfterChange(client, queryKey) {
-    // Invalidation alone reuses an unfinished first load that may predate the event.
-    void client.cancelQueries({
-        queryKey,
-        fetchStatus: 'fetching',
-        predicate: (query) => query.state.data === undefined,
+// One follow-up per running request, even when socket and mutation signals overlap.
+const trailing = new WeakMap()
+
+export function invalidateAfterChange(client, queryKey, allowed) {
+    const cache = client.getQueryCache()
+    const followUps = cache.findAll({ queryKey, fetchStatus: 'fetching' }).map((query) => {
+        const running = query.promise
+        if (!running) return
+        const queued = trailing.get(running)
+        if (queued) {
+            queued.allowed = allowed
+            return queued.promise
+        }
+        const next = { allowed }
+        const settled = () => {
+            trailing.delete(running)
+            if (next.allowed() && cache.get(query.queryHash) === query) {
+                return client.invalidateQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false })
+            }
+        }
+        next.promise = running.then(settled, settled)
+        trailing.set(running, next)
+        return next.promise
     })
-    return client.invalidateQueries({ queryKey })
+    // Mark inactive pages stale too, but start requests only for idle, active observers.
+    void client.invalidateQueries({ queryKey, refetchType: 'none' })
+    const idle = client.refetchQueries({ queryKey, type: 'active', fetchStatus: 'idle' }, { cancelRefetch: false })
+    return Promise.all([idle, ...followUps])
 }
+
+export const isOnline = () => onlineManager.isOnline() && navigator.onLine
 
 function useReadMutation(action, request) {
     const { client, scope, current, inSession } = usePersonalRequest()
@@ -79,13 +110,16 @@ function useReadMutation(action, request) {
         // A pending mutation must keep the original session's callbacks when
         // its observer switches accounts.
         mutationKey: [...notificationKeys.all(scope), action],
+        // Never pause a bulk write for replay against a later set of unread rows.
+        ...(action === 'read-all' && { networkMode: 'always', retry: false }),
         mutationFn: async (id) => {
+            if (action === 'read-all' && !isOnline()) throw new Error('Нет связи с сервером.')
             // Keep the returned personal record out of the mutation cache.
             await inSession(() => request(id))
         },
         onSuccess: () => {
             if (!current()) return
-            return invalidateAfterChange(client, notificationKeys.all(scope))
+            return invalidateAfterChange(client, notificationKeys.all(scope), current)
         },
         onError: (error) => {
             // The individual click may have already navigated to a different layout.

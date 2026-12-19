@@ -29,7 +29,7 @@ export const additionalServiceKeys = {
 export const useAdditionalServices = (filters, page) =>
     useQuery({
         queryKey: additionalServiceKeys.list(filters, page),
-        queryFn: () => getAdditionalServices(filters, page),
+        queryFn: ({ signal }) => getAdditionalServices(filters, page, signal),
     })
 
 export const useAdditionalService = (id) =>

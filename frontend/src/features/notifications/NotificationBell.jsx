@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
@@ -23,13 +23,26 @@ import {
     Typography,
 } from '@mui/material'
 
+import { onlineManager } from '@tanstack/react-query'
+
 import { notificationPath } from './navigation.js'
 import {
+    isOnline,
     useNotifications,
     useReadAllNotifications,
     useReadNotification,
     useUnreadCount,
 } from './notifications.queries.js'
+
+function subscribeOnline(update) {
+    // The browser may already be offline when Query's manager starts up.
+    window.addEventListener('online', update)
+    const unsubscribe = onlineManager.subscribe(update)
+    return () => {
+        window.removeEventListener('online', update)
+        unsubscribe()
+    }
+}
 
 function NotificationItem({ item, onSelect }) {
     const path = notificationPath(item)
@@ -79,6 +92,8 @@ function NotificationPanel({ count, onClose }) {
     const history = useNotifications(page, unreadOnly ? false : undefined)
     const read = useReadNotification()
     const readAll = useReadAllNotifications()
+    const online = useSyncExternalStore(subscribeOnline, isOnline)
+    const unreadOnPage = history.data?.results.some((item) => !item.is_read)
 
     // A read in another tab can remove the last page of unread items.
     const pageGone = page > 1 && history.error?.response?.status === 404
@@ -122,8 +137,10 @@ function NotificationPanel({ count, onClose }) {
                     </ToggleButtonGroup>
                     <Button
                         size="small"
-                        disabled={count.data === 0 || readAll.isPending}
-                        onClick={() => readAll.mutate()}
+                        disabled={!online || readAll.isPending || (count.data === 0 && !unreadOnPage)}
+                        onClick={() => {
+                            if (isOnline()) readAll.mutate()
+                        }}
                     >
                         Прочитать все
                     </Button>
@@ -196,7 +213,7 @@ function NotificationPanel({ count, onClose }) {
 
 export default function NotificationBell() {
     const [anchor, setAnchor] = useState(null)
-    const count = useUnreadCount()
+    const count = useUnreadCount(Boolean(anchor))
     const close = () => setAnchor(null)
 
     return (

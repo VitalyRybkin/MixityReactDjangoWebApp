@@ -249,7 +249,7 @@ it('isolates a replacement account from old fetches, mutations and queued or sta
     expect(container.textContent).toBe('2 / 40')
 })
 
-it('restarts an unfinished first count request if it predates the subscription', async () => {
+it('finishes a slow first count and refreshes once for all signals received during it', async () => {
     const pending = Promise.withResolvers()
     const get = reads.getMockImplementation()
     reads.mockImplementation((url, config) => (url.endsWith('unread-count/') ? pending.promise : get(url, config)))
@@ -258,11 +258,115 @@ it('restarts an unfinished first count request if it predates the subscription',
     expect(first.aborted).toBe(false)
     reads.mockImplementation(get)
     sockets[0].authenticate()
-    await advance()
-    expect(first.aborted).toBe(true)
+    reads.mockClear()
+    for (let i = 0; i < 6; i++) {
+        sockets[0].emit(creation('order'))
+        await advance(80)
+    }
+    expect(first.aborted).toBe(false)
+    expect(reads.mock.calls.every(([url]) => !url.endsWith('unread-count/'))).toBe(true)
     pending.resolve({ data: { unread_count: 3 } })
     await advance()
+    expect(reads.mock.calls.filter(([url]) => url.endsWith('unread-count/'))).toHaveLength(1)
     expect(container.textContent).toBe('5 / 40')
+})
+
+it('lets slow history and list requests finish during sustained events and catches up independently', async () => {
+    await render(1)
+    sockets[0].authenticate()
+    await advance()
+    seedLists()
+    const key = variants.order[0]
+    const list = []
+    const history = []
+    const slow = (requests, signal, data) => {
+        const request = Promise.withResolvers()
+        requests.push({ signal, finish: () => request.resolve(data) })
+        return request.promise
+    }
+    const get = reads.getMockImplementation()
+    reads.mockImplementation((url, config) =>
+        url.endsWith('unread-count/')
+            ? get(url, config)
+            : slow(history, config.signal, { data: { count: serverCount, results: [] } }),
+    )
+    const stop = new QueryObserver(client, {
+        queryKey: key,
+        queryFn: ({ signal }) => slow(list, signal, [serverCount]),
+        staleTime: Infinity,
+    }).subscribe(() => {})
+    try {
+        for (let n = 1; n <= 8; n++) {
+            serverCount = n
+            sockets[0].emit(creation('order'))
+            await advance(80)
+            if (n === 4) {
+                expect(list).toHaveLength(1)
+                list[0].finish()
+                await advance(1)
+                expect(client.getQueryData(key)).toEqual([1])
+            }
+        }
+        expect(list).toHaveLength(2)
+        expect(history).toHaveLength(1)
+        await advance(1) // Flush the count observer after the last 80 ms batch.
+        expect(container.textContent).toBe('8 / 40')
+        history[0].finish()
+        list[1].finish()
+        await advance()
+        expect(container.textContent).toBe('8 / 1')
+        expect(client.getQueryData(key)).toEqual([4])
+        history[1].finish()
+        list[2].finish()
+        await advance()
+        expect(history).toHaveLength(2)
+        expect(list).toHaveLength(3)
+        expect([...history, ...list].every(({ signal }) => !signal.aborted)).toBe(true)
+        expect(container.textContent).toBe('8 / 8')
+        expect(client.getQueryData(key)).toEqual([8])
+    } finally {
+        stop()
+    }
+})
+
+it('rechecks list permissions before a trailing refresh', async () => {
+    await render(1)
+    seedLists()
+    const pending = Promise.withResolvers()
+    const queryFn = vi.fn(() => pending.promise)
+    const stop = new QueryObserver(client, {
+        queryKey: variants.repair[0],
+        queryFn,
+        staleTime: Infinity,
+    }).subscribe(() => {})
+    try {
+        sockets[0].authenticate()
+        sockets[0].emit(creation('repair'))
+        await advance()
+        await render(1, () => false)
+        pending.resolve([])
+        await advance()
+        expect(queryFn).toHaveBeenCalledOnce()
+    } finally {
+        stop()
+    }
+})
+
+it('drops queued refreshes on logout and aborts active personal requests', async () => {
+    await render(1)
+    const late = Promise.withResolvers()
+    reads.mockClear().mockReturnValue(late.promise)
+    sockets[0].authenticate()
+    sockets[0].emit(creation('order'))
+    await advance()
+    expect(reads).toHaveBeenCalledTimes(2)
+    endAuthSession()
+    await render(null)
+    for (const [, { signal }] of reads.mock.calls) expect(signal.aborted).toBe(true)
+    late.resolve({ data: { unread_count: 99, results: [] } })
+    await advance()
+    expect(reads).toHaveBeenCalledTimes(2)
+    expect(client.getQueriesData({ queryKey: ['notifications'] })).toEqual([])
 })
 
 it('asks AuthProvider to verify rejected refresh credentials but leaves ordinary 403s local', async () => {
@@ -400,10 +504,11 @@ it('remounts the private tree for a new login by the same user and rejects a del
     await advance()
     const old = scope(1)
     const button = container.querySelector('button')
-    onlineManager.setOnline(false)
+    const gate = Promise.withResolvers()
+    client.getMutationCache().config.onMutate = () => gate.promise
     await act(async () => button.click())
-    const [paused] = client.getMutationCache().getAll()
-    expect(paused.state.isPaused).toBe(true)
+    const [delayed] = client.getMutationCache().getAll()
+    expect(delayed.state.status).toBe('pending')
     login(1)
     await act(async () => {
         window.dispatchEvent(
@@ -416,11 +521,9 @@ it('remounts the private tree for a new login by the same user and rejects a del
     expect(container.querySelector('button')).not.toBe(button)
     expect(sockets[0].close).toHaveBeenCalledOnce()
     expect(sockets).toHaveLength(2)
-    onlineManager.setOnline(true)
-    await act(async () => {
-        await expect(paused.continue()).rejects.toThrow('Сессия изменилась.')
-    })
+    gate.resolve()
     await advance()
+    expect(delayed.state.error.message).toBe('Сессия изменилась.')
     expect(post).not.toHaveBeenCalled()
     expect(client.getQueriesData({ queryKey: notificationKeys.all(old) })).toEqual([])
     expect(client.getQueryData(notificationKeys.count(scope(1)))).toBe(5)

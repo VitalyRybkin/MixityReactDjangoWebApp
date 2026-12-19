@@ -71,6 +71,13 @@ same user remounts the private tree through the verified session key in
 `ProtectedRoute`. Delayed mutations check their original generation before
 sending. Axios captures credentials synchronously and rejects stale responses.
 
+Opening the panel refreshes the unread count. Unread rows on the visible page
+keep **Прочитать все** available even if the cached count is zero. Offline,
+the button is disabled. Connectivity is checked again before the POST. A bulk
+read never waits in the offline mutation queue or retries on reconnect. After
+a failure, review the current list and click again if appropriate. An already
+dispatched request may still reach the server.
+
 The browser uses the page origin and switches from WS to WSS on HTTPS. It sends
 one `authenticate` frame with an access JWT after opening, waits for `authenticated`,
 and renews 30 seconds before expiry via the shared Axios refresh workflow. Opening
@@ -79,12 +86,13 @@ has a 15-second watchdog. Acknowledgment has a five-second timeout. The
 and server limits.
 
 - A normal close or an explicit policy/protocol failure stops retries. These
-  include 1000, 1008, 1009, 4400 and 4403. Browsers can hide an upgrade denial
-  behind 1006.
+  include 1000, 1008, 1009, 4400, 4403 and 4409. The client checks the 8192-byte
+  authentication frame limit before sending. Browsers can hide an upgrade denial
+  or a transport drop behind 1006.
 - 4401 allows one credential recovery per rejection sequence, at most once per
   minute. An already rotated access token is reused. Repeated rejection stops
   the socket. AuthProvider handles session validity through the usual user query.
-- 1001, 1005, 1006, 1011–1014 and 4408 are transient. Seven retries wait a random
+- 1001, 1005, 1006, 1011–1014, 4408 and 4511 are transient. Seven retries wait a random
   75–100% of 1, 2, 4, 8, 16, 30 and 30 seconds. Subsequent transient failures
   retry every 54–66 seconds with fresh jitter. Only an authenticated acknowledgment
   resets backoff. Connectivity and visibility changes cannot shorten a pending
@@ -92,6 +100,11 @@ and server limits.
   tab is visible and online. Session cleanup cancels timers and listeners.
 - Signals within 80 ms share one synchronization. A creation refreshes its
   list family alongside notifications. Read signals refresh notifications alone.
+  Each active query finishes its current GET, including an initial load. Signals
+  arriving during that request share one follow-up refresh when it settles.
+  Other pages and filters can progress independently. Follow-ups check session
+  identity and list permissions again. Orders, Repairs and Additional Services
+  forward the query abort signal to Axios so abandoned list requests can stop.
 - There is no replay cursor. A visible online tab reconciles history, unread
   count and all permitted business lists immediately on authentication and on
   return to visibility. A single interval repeats this every 300 seconds while

@@ -68,7 +68,7 @@ export const fetchOrderResources = async () => {
     return res.data
 }
 
-export async function fetchOrders(filters = {}) {
+export async function fetchOrders(filters = {}, signal) {
     const params = {}
 
     if (filters.dateFrom) {
@@ -105,6 +105,7 @@ export async function fetchOrders(filters = {}) {
 
     const res = await api.get(orderApiPaths.listCreate(), {
         params,
+        signal,
     })
 
     return res.data
@@ -187,7 +188,7 @@ export function useGetOrderResources(options = {}) {
 export function useGetOrders(filters = {}) {
     return useQuery({
         queryKey: orderKeys.list(filters),
-        queryFn: () => fetchOrders(filters),
+        queryFn: ({ signal }) => fetchOrders(filters, signal),
         staleTime: LIST_STALE_TIME,
     })
 }

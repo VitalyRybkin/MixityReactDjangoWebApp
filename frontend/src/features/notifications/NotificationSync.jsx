@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 
-import { focusManager, onlineManager, useQueryClient } from '@tanstack/react-query'
+import { focusManager, useQueryClient } from '@tanstack/react-query'
 
 import { getAuthSessionGeneration } from '../../api.js'
 import { useAuth } from '../../pages/auth/context/useAuth.js'
@@ -9,7 +9,7 @@ import { additionalServiceKeys } from '../additionalServices/utils/additionalSer
 import { orderKeys } from '../orders/utils/orders.queries.js'
 import { repairRequestsKeys } from '../repairs/utils/repair.queries.js'
 
-import { invalidateAfterChange, notificationKeys, useNotificationScope } from './notifications.queries.js'
+import { invalidateAfterChange, isOnline, notificationKeys, useNotificationScope } from './notifications.queries.js'
 import { connectNotifications } from './socket.js'
 
 const lists = new Map([
@@ -36,20 +36,20 @@ export default function NotificationSync() {
         const pending = new Set()
         let flushTimer
         let periodicTimer
+        let disposed = false
         const available = () =>
-            scope.generation === getAuthSessionGeneration() &&
-            focusManager.isFocused() &&
-            onlineManager.isOnline() &&
-            navigator.onLine
+            !disposed && scope.generation === getAuthSessionGeneration() && focusManager.isFocused() && isOnline()
 
         function flush() {
             clearTimeout(flushTimer)
             flushTimer = undefined
             if (!available()) return
-            void invalidateAfterChange(client, personal)
+            void invalidateAfterChange(client, personal, available)
             for (const entity of pending) {
                 const list = lists.get(entity)
-                if (list && canView.current(list.permission)) void invalidateAfterChange(client, list.key)
+                if (list && canView.current(list.permission)) {
+                    void invalidateAfterChange(client, list.key, () => available() && canView.current(list.permission))
+                }
             }
             pending.clear()
         }
@@ -87,6 +87,7 @@ export default function NotificationSync() {
         })
 
         return () => {
+            disposed = true
             disconnect()
             unsubscribe()
             clearInterval(periodicTimer)
