@@ -1,11 +1,13 @@
 """Simulate the VPS with disposable files, mocked programs and HTTPS responses."""
 
 import contextlib
+import hashlib
 import io
 import itertools
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -53,6 +55,10 @@ class DeploymentTests(unittest.TestCase):
         self.head = OLD
         self.old = PREVIOUS.copy()
         self.running = PREVIOUS.copy()
+        self.stopped = set()
+        self.container_ids = {}
+        self.mounted_password = b"synthetic"
+        self.urls = {name: "redis://:synthetic@redis:6379/0" for name in ("backend", "daphne")}
         self.break_command = lambda cmd: False
         self.unhealthy = None
         self.db = "orders"
@@ -69,17 +75,18 @@ class DeploymentTests(unittest.TestCase):
         elif args[:2] == ("git", "checkout"):
             self.head = args[-1]
         elif args[-1] == "json":
-            env = {
-                "DB_HOST": "db",
-                "DB_NAME": "orders",
-                "NOTIFICATIONS_REDIS_URL": "redis://:synthetic@redis:6379/0",
+            env = {"DB_HOST": "db", "DB_NAME": "orders"}
+            apps = {
+                name: {
+                    "environment": dict(env, NOTIFICATIONS_REDIS_URL=url),
+                    "image": f"mixity-backend:{NEW}",
+                }
+                for name, url in self.urls.items()
             }
-            backend = {"environment": env, "image": f"mixity-backend:{NEW}"}
             value = json.dumps(
                 {
                     "services": {
-                        "backend": backend,
-                        "daphne": backend,
+                        **apps,
                         "frontend": {"image": f"mixity-frontend:{NEW}"},
                     }
                 }
@@ -91,11 +98,23 @@ class DeploymentTests(unittest.TestCase):
         elif "--images" in args:
             value = "redis:7.4.12-alpine"
         elif "ps" in args:
-            value = "id-" + args[-1]
+            name = args[-1]
+            if name not in self.stopped or "--all" in args:
+                value = self.container_ids.get(name, "id-" + name)
+        elif "com.docker.compose.oneoff" in args[-2]:
+            value = "True" if args[-1] == "oneoff" else "False"
         elif "{{.Image}}" in args:
             value = self.running[args[-1][3:]]
+        elif "{{.State.Running}}" in args:
+            value = "false" if args[-1][3:] in self.stopped else "true"
         elif "{{.State.Health.Status}}" in args:
             value = "unhealthy" if args[-1] == self.unhealthy else "healthy"
+        elif "sha256sum" in args:
+            self.assertEqual(args[-3:], ("redis", "sha256sum", "/run/secrets/redis_password"))
+            value = hashlib.sha256(self.mounted_password).hexdigest() + "  " + args[-1]
+        elif args[-1] == release.REDIS_PROBE:
+            self.assertEqual(args[-6:-4], ("exec", "-T"))
+            self.assertLessEqual(kwargs["timeout"], 10)
         elif "{{.Id}}" in args:
             if args[-1].startswith("mixity-retained-"):
                 value = "sha256:" + args[-1].split(":")[1]
@@ -109,6 +128,8 @@ class DeploymentTests(unittest.TestCase):
             value = self.toc
         elif "up" in args:
             service = args[-1]
+            self.stopped.discard(service)
+            self.assertIn("--force-recreate", args)
             self.assertIn("--no-build", args)
             self.assertIn("--no-deps", args)
             self.assertIn("never", args)
@@ -130,6 +151,120 @@ class DeploymentTests(unittest.TestCase):
             if "up" in args:
                 self.assertIn(args[-1], CURRENT)
         self.assertNotIn("private diagnostics", self.output.getvalue())
+        self.assertNotIn("synthetic", self.output.getvalue())
+        self.assertNotIn("synthetic", str(self.calls))
+
+    def previous_notifications(self):
+        self.old.update(redis="sha256:" + "6" * 64, daphne=PREVIOUS["backend"])
+        self.running.update(self.old)
+
+    def test_corrective_release_and_rollback_include_stopped_containers(self):
+        self.previous_notifications()
+        self.stopped.update(CURRENT)
+        release.deploy(NEW)
+        self.assertFalse(self.stopped)
+        self.assertEqual(self.running, CURRENT)
+        self.stopped.update(CURRENT)
+        release.manual_rollback(next(Path.cwd().glob("*/deployed.json")).parent)
+        self.assertFalse(self.stopped)
+        self.assertEqual(self.running, self.old)
+        checks = [a for a in self.calls if a[-1] == release.REDIS_PROBE]
+        self.assertEqual([a[-4] for a in checks], ["backend", "daphne"] * 2)
+        self.assertTrue(all(a[5].endswith("images.json") for a in checks[2:]))
+
+    def test_missing_ambiguous_or_mismatched_identity_blocks_snapshot(self):
+        self.previous_notifications()
+        self.stopped.add("daphne")
+        for cid in ("", "id-daphne\nid-other"):
+            self.container_ids["daphne"] = cid
+            with self.assertRaisesRegex(release.ReleaseError, "Expected one container"):
+                release.deploy(NEW)
+        self.container_ids["daphne"] = "oneoff"
+        with self.assertRaisesRegex(release.ReleaseError, "one-off container"):
+            release.deploy(NEW)
+        self.container_ids.clear()
+        for digest in ("", "invalid", CURRENT["backend"]):
+            self.running["daphne"] = digest
+            with self.assertRaisesRegex(release.ReleaseError, "Invalid container image|images differ"):
+                release.deploy(NEW)
+        self.assertFalse(any("checkout" in a or "up" in a for a in self.calls))
+
+    def test_stopped_container_still_requires_exact_current_rollback_record(self):
+        release.deploy(NEW)
+        directory = next(Path.cwd().glob("*/deployed.json")).parent
+        self.stopped.add("redis")
+        self.container_ids["redis"] = ""
+        with self.assertRaisesRegex(release.ReleaseError, "Expected one container"):
+            release.manual_rollback(directory)
+        self.container_ids.clear()
+        self.running["redis"] = PREVIOUS["frontend"]
+        with self.assertRaisesRegex(release.ReleaseError, "Current redis image changed"):
+            release.manual_rollback(directory)
+        (directory / "deployed.json").write_text(json.dumps(PREVIOUS))
+        with self.assertRaisesRegex(release.ReleaseError, "Incomplete image"):
+            release.manual_rollback(directory)
+        self.assertEqual(self.head, NEW)
+        self.assertFalse(any("stop" in a for a in self.calls))
+
+    def test_stopped_container_fails_readiness_even_with_healthy_status(self):
+        self.previous_notifications()
+        for name in self.old:
+            self.stopped = {name}
+            with self.assertRaisesRegex(release.ReleaseError, f"Service not running: {name}"):
+                release.verify(release.COMPOSE, self.old)
+        self.health.assert_not_called()
+
+    def test_incomplete_retained_record_cannot_masquerade_as_legacy(self):
+        self.previous_notifications()
+        release.deploy(NEW)
+        path = next(Path.cwd().glob("*/previous.json"))
+        record = json.loads(path.read_text())
+        record["images"] = PREVIOUS
+        path.write_text(json.dumps(record))
+        with self.assertRaisesRegex(release.ReleaseError, "Retained service identities"):
+            release.manual_rollback(path.parent)
+        self.assertEqual(self.head, NEW)
+        self.assertEqual(self.running, CURRENT)
+
+    def test_wrong_redis_pair_blocks_deploy_and_manual_notification_rollback(self):
+        self.previous_notifications()
+        self.urls["backend"] = "redis://:synthetic-stale@redis:6379/0"
+        with self.assertRaisesRegex(release.ReleaseError, "Previous application verified"):
+            release.deploy(NEW)
+        self.assertIn("credential files do not match", self.output.getvalue())
+        self.assertFalse(any("build" in a or "up" in a for a in self.calls))
+        self.urls["backend"] = self.urls["daphne"]
+        release.deploy(NEW)
+        self.urls["daphne"] = ""
+        with self.assertRaisesRegex(release.ReleaseError, "credential files do not match"):
+            release.manual_rollback(next(Path.cwd().glob("*/deployed.json")).parent)
+        self.assertEqual(self.head, NEW)
+        self.assertEqual(self.running, CURRENT)
+
+    def test_old_redis_mount_aborts_release_despite_healthy_redis(self):
+        self.mounted_password = b"synthetic-stale"
+        with self.assertRaisesRegex(release.ReleaseError, "Previous application verified"):
+            release.deploy(NEW)
+        self.assertIn("Mounted Redis credential differs", self.output.getvalue())
+        self.assertNotIn(hashlib.sha256(self.mounted_password).hexdigest(), self.output.getvalue())
+        self.assertEqual(self.running, PREVIOUS)
+        self.assertFalse(any(a[-1] == release.REDIS_PROBE for a in self.calls))
+
+    def test_app_redis_failures_trigger_rollback_and_legacy_skips_probes(self):
+        for service in ("backend", "daphne"):
+            self.break_command = lambda a: a[-1] == release.REDIS_PROBE and a[-4] == service
+            with self.assertRaisesRegex(release.ReleaseError, "Previous application verified"):
+                release.deploy(NEW)
+            self.assertIn(f"Authenticated Redis check failed for {service}", self.output.getvalue())
+            self.assertEqual(self.running, PREVIOUS)
+            self.assertFalse(list(Path.cwd().glob("*/deployed.json")))
+
+    def test_redis_failure_on_notification_rollback_is_not_verified(self):
+        self.previous_notifications()
+        self.break_command = lambda a: a[-1] == release.REDIS_PROBE
+        with self.assertRaisesRegex(release.ReleaseError, "ROLLBACK FAILED"):
+            release.deploy(NEW)
+        self.assertNotIn("Rollback verified", self.output.getvalue())
 
     def test_exact_release_and_backup_order(self):
         release.deploy(NEW)
@@ -213,8 +348,7 @@ class DeploymentTests(unittest.TestCase):
         self.assertNotIn("Rollback verified", self.output.getvalue())
 
     def test_failed_handshake_restores_notification_stack(self):
-        self.old.update(redis="sha256:" + "6" * 64, daphne=PREVIOUS["backend"])
-        self.running.update(self.old)
+        self.previous_notifications()
         self.health.side_effect = [None, release.ReleaseError("bad handshake"), None, None]
         with self.assertRaisesRegex(release.ReleaseError, "Previous application verified"):
             release.deploy(NEW)
@@ -240,6 +374,50 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(self.head, OLD)
         self.assertEqual(self.running, PREVIOUS)
         self.assertEqual(sum("build" in a for a in self.calls), 1)
+
+
+class RedisProbeTests(unittest.TestCase):
+    def probe(self, url, ping=True):
+        # Execute the exact inline program without installing Redis on the VPS.
+        modules = {name: Mock() for name in ("app_settings", "redis", "redis.backoff", "redis.retry")}
+        modules["app_settings"].project_settings.NOTIFICATIONS_REDIS_URL = url
+        connect = modules["redis"].Redis.from_url
+        client = connect.return_value
+        client.__enter__ = Mock(return_value=client)
+        client.__exit__ = Mock(return_value=False)
+        client.ping.side_effect = [ping]
+        out = io.StringIO()
+        with (
+            patch.dict(sys.modules, modules),
+            patch("signal.alarm") as alarm,
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(out),
+            self.assertRaises(SystemExit) as result,
+        ):
+            exec(release.REDIS_PROBE, {})
+        self.assertEqual(out.getvalue(), "")
+        alarm.assert_called_once_with(6)
+        return result.exception.code, connect
+
+    def test_application_url_authenticated_and_bounded(self):
+        url = "redis://:synthetic%23%40%2F@redis:6379/0"
+        for ping, expected in ((True, 0), (False, 1), (TimeoutError(url), 1)):
+            code, connect = self.probe(url, ping)
+            self.assertEqual(code, expected)
+            self.assertEqual(connect.call_args.args, (url,))
+            self.assertEqual(connect.call_args.kwargs["socket_connect_timeout"], 1)
+            self.assertEqual(connect.call_args.kwargs["socket_timeout"], 2)
+            connect.return_value.ping.assert_called_once_with()
+
+    def test_never_ping_anonymous_wrong_host_or_timeout_override(self):
+        for url in (
+            "redis://redis:6379/0",
+            "redis://:synthetic@elsewhere:6379/0",
+            "redis://:synthetic@redis:6379/0?socket_timeout=500",
+        ):
+            code, connect = self.probe(url)
+            self.assertEqual(code, 1)
+            connect.assert_not_called()
 
 
 class PublicProbeTests(unittest.TestCase):

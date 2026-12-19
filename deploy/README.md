@@ -1,6 +1,6 @@
 # Mixity production release and rollback
 
-Phase 5.2D.2 is prepared for owner review. Production has not been changed.
+Phase 5.2D.4A is prepared for owner review. Production has not been changed.
 Rehearse the first upgrade, interruptions and both rollback paths with disposable
 data in Phase 5.2E before allowing a master deployment.
 
@@ -10,8 +10,9 @@ data in Phase 5.2E before allowing a master deployment.
    `/opt/MixityReactDjangoWebApp`. Confirm that HEAD describes the running
    release, the tracked tree is clean, and the original Compose project and
    volume names match. The helper uses `docker-compose.yml` explicitly. Resolve
-   any host-only overrides before deploying. Leave PostgreSQL and ClamAV healthy
-   and the current application containers running.
+   any host-only overrides before deploying. PostgreSQL and ClamAV must be
+   running and healthy. For a corrective release, backend, frontend, Daphne
+   and Redis can be stopped. Leave their containers intact for identification.
 2. Check Git read access, Python 3 with TLS, Docker Engine, Buildx, Compose with
    `up --wait`, and the account's private home directory. The VPS must reach
    `https://app.mixity.ru` through the public proxy. Allow space for a build,
@@ -49,7 +50,14 @@ helper from the tested SHA over SSH. The helper locks this checkout's release
 operations, fetches that commit and checks it out detached. It never follows a
 moving branch tip. A missing commit fails the release.
 
-Each attempt records the previous HEAD and running image IDs in
+The helper looks up containers with `docker compose ps --all -q`. It requires
+exactly one container per application service, including Redis and Daphne when
+configured. A missing container, multiple matches (including one-off containers),
+an invalid image ID or different Gunicorn and Daphne images block the release.
+Investigate the project, container IDs and image history before proceeding.
+Never substitute a tag for a missing ID.
+
+Each attempt records the previous HEAD and container image IDs in
 `~/.local/state/mixity/releases/<SHA>-<unique>/previous.json` and creates local
 retention tags with a matching `images.json` Compose override. Save the exact
 record path printed by the workflow. The legacy build-only services also get
@@ -72,12 +80,21 @@ scheduled backup rotation. Review disk usage and retention separately.
 
 The existing Gunicorn entrypoint runs migrations, configured seeding and
 static collection. Recreating the frontend refreshes its Gunicorn address.
-Redis and Daphne start separately. Targeted service updates leave PostgreSQL,
+Redis and Daphne start separately. Every notification activation force-recreates
+Redis along with both Python services, including on rollback. This refreshes
+file mounts and environment values even when tags and paths are unchanged.
+Expect loss of ephemeral subscriptions and in-flight signals. Clients should
+reconnect and refresh REST history. Targeted service updates leave PostgreSQL,
 ClamAV and named volumes in place. Allow a maintenance window for container
 replacement. Successful releases record the running image IDs in `deployed.json`.
 
-Readiness includes image identities, container health (including authenticated
-Redis PING), `migrate --check`, HTTPS API JSON and a certificate-verified
+After activation the helper separately requires running containers, exact image
+IDs and healthy probes. It compares the mounted Redis secret with the host file
+in memory and requires an authenticated Redis PING from each of Gunicorn and
+Daphne using its own application settings. Each check has a one-second connect
+timeout, two-second socket timeout, six-second process alarm and ten-second
+Compose limit. A healthy Redis self-check alone cannot pass this gate.
+Readiness also includes `migrate --check`, HTTPS API JSON and a certificate-verified
 [WebSocket upgrade](https://www.rfc-editor.org/rfc/rfc6455.html#section-4.1)
 through both Nginx layers. The probe checks the 101 response and challenge,
 then disconnects without a JWT. Complete the [authenticated smoke tests](../backend/notifications/README.md#verification-and-remaining-production-prerequisites)
@@ -93,11 +110,43 @@ export MIXITY_BACKEND_TAG="$sha" MIXITY_FRONTEND_TAG="$sha"
 docker compose -f docker-compose.yml ps
 ```
 
+## Redis credential rotation
+
+1. Schedule a maintenance window separate from code changes. Pause other
+   releases and drain traffic. Confirm HEAD is a tested notification release
+   with this helper. Keep the prior credential pair recoverable in the approved
+   secret store until verification completes. The helper does not save copies of
+   the credential pair.
+2. Change the password in the notification vault item. Follow the
+   [provisioning procedure](../backend/notifications/README.md#provisioning-on-an-authorized-host)
+   to install both `app.env` and `redis_password` from the same item revision.
+   Complete both replacements before continuing. Never print expanded Compose
+   configuration, inspect container environments, enable shell tracing or put
+   secrets in command arguments. Keep the pair fixed throughout activation.
+3. Use the normal release helper on the same tested commit from the deployment
+   checkout. This performs the build, backup and startup steps above and creates
+   a new release record. Do not restart individual containers. An atomic file
+   replacement can leave Redis mounted on the previous saved file.
+
+   ```bash
+   python3 -I -u deploy/release.py "$(git rev-parse HEAD)"
+   ```
+
+4. Require verified readiness and check authenticated delivery across sessions
+   before restoring traffic. If rotation fails, suspend releases and check the
+   checkout, release record and live image IDs first. Image rollback uses the
+   **currently provisioned pair**. It cannot undo a credential change. To revert
+   credentials, restore both prior files from the secret store if safe, then
+   repeat coordinated activation on the confirmed revision and verify again.
+   Resolve any incomplete rollback first. Never reinstate a compromised password.
+
 ## Rollback
 
 A command or readiness failure after checkout triggers rollback and fails the
 workflow even if recovery succeeds. Before activation the helper restores
-the checkout and verifies the unchanged stack. Once activation begins, it
+the checkout and verifies the unchanged stack. If a service was already stopped,
+that verification can fail. The helper does not start containers before a
+validated backup during a corrective deployment. Once activation begins, it
 checks retained IDs, restores the old Git configuration and uses the image
 override with builds and pulls disabled. On a first-release rollback it stops
 Daphne and Redis and checks the legacy API with the production Host. On a
@@ -115,13 +164,24 @@ python3 -I -u deploy/release.py rollback "${RECORD:?}"
 docker compose -f docker-compose.yml -f "$RECORD/images.json" ps
 ```
 
-The command checks the current commit and running images against the record.
+The command checks the current commit and all four deployed image IDs against
+the record, including stopped containers. It checks retained tags before
+replacement. Missing, ambiguous or changed identities block recovery. A stopped
+service is acceptable only for identification. Recovery requires the restored
+services to run and pass readiness. Notification-aware recovery also validates
+the provisioned credential pair and repeats both application PINGs.
 Keep using both Compose files for maintenance on the restored release.
 Verify HTTPS, business requests and static assets. After returning to a legacy
 frontend the owner can [remove the external includes](../backend/notifications/README.md#owner-installation-on-the-vps)
 using the saved site backup. Scheduled backup commands are unchanged.
 
 **Application rollback never restores PostgreSQL or reverses migrations.**
+After the notification migration, **deactivate users instead of deleting them**
+while legacy code runs. Set `is_active=False` and suspend bulk deletions and
+cleanup jobs that delete users. Legacy Django does not know about the actor and
+recipient foreign keys in notification history and cannot manage those references.
+Resume deletions only after returning to compatible code and reviewing the data.
+
 The old entrypoint still runs its normal initialization. Database writes,
 seed changes and shared media/static contents survive rollback. If the SSH
 session or host dies, or recovery fails, suspend further releases. Compare
@@ -135,8 +195,10 @@ archive or discard newer writes automatically.
 The existing timer entrypoint is `scripts/monitor.sh`. It discovers service
 names with `docker compose config --services`. Legacy projects with neither
 Redis nor Daphne skip the notification checks. When either is configured,
-the monitor checks both containers independently and runs `deploy/monitor.py`
-once per invocation. It never starts services or removes artifacts.
+the monitor checks both containers independently and runs `deploy/monitor.py`.
+Failed or empty discovery raises a degraded alert and still attempts both
+containers, public probes, pending alerts and storage checks. Core service
+failures remain critical. The monitor never starts services or removes artifacts.
 
 The same SMTP sender and `/etc/mixity/monitor.env` handle all alerts.
 Notification-only failures use `[Mixity DEGRADED] Notification delivery`
@@ -148,16 +210,27 @@ through both proxies. Authenticated delivery still needs a separate smoke test.
 
 | Signal | Interpretation |
 | --- | --- |
+| Application Redis connectivity | With healthy Redis, each healthy Python service runs its own bounded authenticated PING. A failure is degraded. Check the credential pair, network and last coordinated recreation. |
 | Redis memory | Warn at 80% of maxmemory, flag degradation at 90%, a missing limit, maxmemory at or above the container limit, or unexpected eviction policy. |
 | Redis errors | Read [INFO](https://redis.io/docs/latest/commands/info/) using the mounted secret inside Redis. Report new OOM replies and rejected calls for Channels write and script commands. Totals can overlap. They do not measure lost notifications. |
 | Publication failures | Count the Django `notifications.services.events` publication warning in the current Gunicorn container's [Docker logs](https://docs.docker.com/reference/cli/docker/container/logs/). The first scan covers five minutes, then each scan continues from the last successful read. Rotation, container replacement or the 5,000-line cap can hide older failures. |
 | Retention | Count distinct retained Docker image IDs and sum deployment dump and partial file sizes. Check Docker and release filesystems at the existing 80%/90% disk thresholds and warn below `MIXITY_MIN_FREE_GIB` (default 5). Shared layers are accounted for by filesystem usage. |
 
-The monitor saves only the scan timestamp, Redis run ID and counters in
-`~/.local/state/mixity/monitor.json`. A new Redis process or missing state
-starts a new baseline and reports existing nonzero counters once. Probe state
-tracks observations independently of SMTP success. Set `MIXITY_MONITOR_STATE`
-to a private writable file path if needed. If the timer account differs from
+The monitor atomically saves the scan timestamp, Redis run ID and counters in
+`~/.local/state/mixity/monitor.json` together with pending numeric counts and
+an opaque batch ID. It stores no raw logs, message bodies or credentials.
+A new Redis process or missing state starts a new baseline and counts existing
+nonzero errors once. New publication failures, OOM errors and rejected writes
+accumulate until SMTP succeeds. Missing SMTP configuration or a failed send
+leaves the batch pending for the next scheduled check, even on quiet scans.
+A successful degraded or combined critical email acknowledges that batch.
+The next scan reports only new transient observations. Persistent faults still
+alert on each invocation. A crash or failed state update after sending can
+cause duplicate delivery. Check the journal for state and acknowledgment warnings.
+
+Set `MIXITY_MONITOR_STATE` to a private writable file path if needed. Allow the
+timer account to create a sibling lock file and temporary files for replacement.
+Keep the state across releases. If the timer account differs from
 the deployment user, set `MIXITY_RELEASE_DIR` to the actual release directory
 and check access without making backups public. Set these in the service
 environment before the script runs. SMTP settings load only at alert time.
@@ -165,5 +238,7 @@ environment before the script runs. SMTP settings load only at alert time.
 Systemd units, timer cadence and any host-side deduplication or recovery
 wrapper are outside this checkout. Before rollout, the owner should confirm
 the existing timer, service account, timeout, state permissions and alert
-handling, including the degraded subject. The repository sender emails on
-each actionable invocation. No separate recovery sender is installed.
+handling, including the degraded subject. Rehearse a temporary SMTP outage
+with synthetic publication and rejected-write events, verify the next quiet
+scan delivers them and check the following scan is quiet. No separate recovery
+sender is installed.

@@ -98,13 +98,19 @@ SERVICES=(db backend frontend)
 NOTIFICATIONS=false
 REDIS_ID=""
 BACKEND_ID=""
-if CONFIGURED="$(docker compose config --services 2>/dev/null)"; then
+HEALTHY_APPS=()
+ALERT_BATCH=""
+if CONFIGURED="$(docker compose config --services 2>/dev/null)" && [ -n "$CONFIGURED" ]; then
     if grep -Eq '^(redis|daphne)$' <<< "$CONFIGURED"; then
         NOTIFICATIONS=true
-        SERVICES+=(redis daphne)
     fi
 else
-    warning "Cannot determine configured notification services"
+    # Unknown configuration must not silently disable the public and Docker probes.
+    degraded "Cannot determine configured notification services"
+    NOTIFICATIONS=true
+fi
+if [ "$NOTIFICATIONS" = true ]; then
+    SERVICES+=(redis daphne)
 fi
 
 for SERVICE in "${SERVICES[@]}"; do
@@ -144,6 +150,8 @@ for SERVICE in "${SERVICES[@]}"; do
         ok "Docker service '$SERVICE' is healthy"
         if [ "$SERVICE" = redis ]; then
             REDIS_ID="$CONTAINER_ID"
+        elif [ "$SERVICE" = backend ] || [ "$SERVICE" = daphne ]; then
+            HEALTHY_APPS+=("$SERVICE")
         fi
     elif [ "$HEALTH" = "starting" ]; then
         warning "Docker service '$SERVICE' health=starting"
@@ -158,9 +166,11 @@ for SERVICE in "${SERVICES[@]}"; do
 done
 
 if [ "$NOTIFICATIONS" = true ]; then
-    if REPORT="$(python3 deploy/monitor.py "$BACKEND_ID" "$REDIS_ID" 2>/dev/null)"; then
+    if REPORT="$(python3 deploy/monitor.py "$BACKEND_ID" "$REDIS_ID" \
+            ${HEALTHY_APPS[@]+"${HEALTHY_APPS[@]}"} 2>/dev/null)"; then
         while read -r level message; do
             case "$level" in
+                BATCH) ALERT_BATCH="$message" ;;
                 OK) ok "$message" ;;
                 WARNING) warning "$message" ;;
                 DEGRADED) degraded "$message" ;;
@@ -283,16 +293,19 @@ EOF
 
     if [ -r "$ALERT_ENV" ] && [ -f "$ALERT_SCRIPT" ]; then
 
-        set -a
-        # shellcheck disable=SC1090
-        source "$ALERT_ENV"
-        set +a
-
-        if printf '%s\n' "$ALERT_BODY" \
-            | python3 "$ALERT_SCRIPT" \
-                "$ALERT_SUBJECT"; then
+        # Keep SMTP settings and any sensitive diagnostics inside the sender.
+        if (
+            set -a
+            # shellcheck disable=SC1090
+            source "$ALERT_ENV" || exit 1
+            set +a
+            printf '%s\n' "$ALERT_BODY" | python3 "$ALERT_SCRIPT" "$ALERT_SUBJECT"
+        ) >/dev/null 2>&1; then
 
             echo "Alert email sent."
+            if [ -n "$ALERT_BATCH" ] && ! python3 deploy/monitor.py --ack "$ALERT_BATCH" 2>/dev/null; then
+                echo "WARNING: Could not acknowledge notification alerts." >&2
+            fi
 
         else
             echo "WARNING: Failed to send alert email." >&2

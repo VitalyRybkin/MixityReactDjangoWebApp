@@ -1,16 +1,19 @@
 """Read-only notification probes for scripts/monitor.sh. Emit only safe summaries."""
 
+import fcntl
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from release import STATE, public_health
+from release import STATE, check_app_redis, public_health
 
 RELEASES = Path(os.environ.get("MIXITY_RELEASE_DIR", STATE))
 SAMPLES = Path(os.environ.get("MIXITY_MONITOR_STATE", STATE.parent / "monitor.json"))
@@ -46,10 +49,63 @@ def docker(*args, logs=False):
     ).stdout.decode(errors="replace")
 
 
+@contextmanager
+def state_lock():
+    # Lock a stable sibling because the state file itself is replaced atomically.
+    SAMPLES.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with SAMPLES.with_name(SAMPLES.name + ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def load_samples():
+    try:
+        samples = json.loads(SAMPLES.read_text())
+    except FileNotFoundError:
+        return {}
+    if not isinstance(samples, dict):
+        raise ValueError
+    pending = samples.get("pending", {})
+    if not isinstance(pending, dict) or any(
+        name not in ("publications", "oom", "rejected") or type(count) is not int or count < 0
+        for name, count in pending.items()
+    ):
+        raise ValueError
+    batch = samples.get("batch")
+    if pending and (not isinstance(batch, str) or not re.fullmatch(r"[a-f0-9]{32}", batch)):
+        raise ValueError
+    return samples
+
+
+def save_samples(samples):
+    with tempfile.NamedTemporaryFile(mode="w", dir=SAMPLES.parent, delete=False) as tmp:
+        json.dump(samples, tmp)
+    os.replace(tmp.name, SAMPLES)
+
+
+def acknowledge(batch):
+    with state_lock():
+        samples = load_samples()
+        if not samples.get("pending") or samples.get("batch") != batch:
+            return False  # A newer probe may already have queued more observations.
+        del samples["batch"], samples["pending"]
+        save_samples(samples)
+        return True
+
+
+def record(samples, name, count):
+    if count > 0:
+        pending = samples.setdefault("pending", {})
+        pending[name] = pending.get(name, 0) + count
+        samples["batch"] = secrets.token_hex(16)
+
+
 def redis_metrics(cid, samples):
     limit = int(docker("inspect", "--format", "{{.HostConfig.Memory}}", cid))
     raw = docker("exec", cid, "sh", "-ec", REDIS_INFO)
     fields = dict(line.split(":", 1) for line in raw.splitlines() if ":" in line)
+    if not re.fullmatch(r"[a-f0-9]{40}", fields["run_id"]):
+        raise ValueError
     used, maximum = int(fields["used_memory"]), int(fields["maxmemory"])
     if not maximum or maximum >= limit or fields["maxmemory_policy"] != "noeviction":
         level = "DEGRADED"
@@ -69,10 +125,8 @@ def redis_metrics(cid, samples):
     previous = samples.get("redis", {})
     if fields["run_id"] != previous.get("run"):
         previous = {}
-    if oom > previous.get("oom", 0) or rejected > previous.get("rejected", 0):
-        print(
-            f"DEGRADED Redis errors observed. Process totals: OOM={oom}, rejected write commands={rejected}"
-        )
+    record(samples, "oom", oom - previous.get("oom", 0))
+    record(samples, "rejected", rejected - previous.get("rejected", 0))
     samples["redis"] = {"run": fields["run_id"], "oom": oom, "rejected": rejected}
 
 
@@ -82,9 +136,7 @@ def publications(cid, samples):
     data = docker(
         "logs", "--since", str(since), "--until", str(now), "--tail", "5000", cid, logs=True
     )
-    count = len(PUBLICATION.findall(data))
-    if count:
-        print(f"DEGRADED Notification publication failures: {count}")
+    record(samples, "publications", len(PUBLICATION.findall(data)))
     if len(data.splitlines()) >= 5000:
         print("WARNING Backend log scan reached its line limit")
     samples["until"] = now
@@ -118,7 +170,47 @@ def release_storage(seen):
     print(f"OK Deployment archives including partial files: {size} bytes")
 
 
-def main(backend, redis):
+def scan_transients(backend, redis):
+    # Persist cursor, counters and unsent numeric deltas together, before SMTP.
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(state_lock())
+            samples = load_samples()
+            writable = True
+        except (OSError, ValueError):
+            print("WARNING Cannot read notification probe state")
+            samples = {}
+            writable = False
+
+        for name, check, cid in (
+            ("Redis metrics", redis_metrics, redis),
+            ("publication log", publications, backend),
+        ):
+            if cid:
+                try:
+                    check(cid, samples)
+                except Exception:
+                    print(f"WARNING Unable to inspect {name}")
+
+        pending = samples.get("pending", {})
+        if pending:
+            if pending.get("publications"):
+                print(f"DEGRADED Notification publication failures: {pending['publications']}")
+            oom, rejected = pending.get("oom", 0), pending.get("rejected", 0)
+            if oom or rejected:
+                print(
+                    f"DEGRADED Redis errors observed. OOM={oom}, rejected write commands={rejected}"
+                )
+        if writable:
+            try:
+                save_samples(samples)
+                if pending:
+                    print("BATCH", samples["batch"])
+            except OSError:
+                print("WARNING Cannot save notification probe state")
+
+
+def main(backend, redis, *healthy_apps):
     for websocket, name, severity in (
         (False, "HTTPS API", "CRITICAL"),
         (True, "WSS transport", "DEGRADED"),
@@ -128,36 +220,27 @@ def main(backend, redis):
             print(f"OK Public {name} ready")
         except Exception:
             print(f"{severity} Public {name} check failed")
-    try:
-        samples = json.loads(SAMPLES.read_text())
-        if not isinstance(samples, dict):
-            raise ValueError
-    except FileNotFoundError:
-        samples = {}
-    except (OSError, ValueError):
-        print("WARNING Cannot read notification probe state")
-        samples = {}
-    seen = {os.stat("/").st_dev}  # The shell already checks root usage.
-    for name, check, args in (
-        ("Redis metrics", redis_metrics, (redis, samples) if redis else None),
-        ("publication log", publications, (backend, samples) if backend else None),
-        ("Docker storage", docker_storage, (seen,)),
-        ("deployment archives", release_storage, (seen,)),
-    ):
-        if args is not None:
+    for service in ("backend", "daphne"):
+        if redis and service in healthy_apps:
             try:
-                check(*args)
+                check_app_redis(service)
+                print(f"OK Redis connectivity from {service}")
             except Exception:
-                print(f"WARNING Unable to inspect {name}")
-    try:
-        SAMPLES.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(mode="w", dir=SAMPLES.parent, delete=False) as tmp:
-            json.dump(samples, tmp)
-        os.replace(tmp.name, SAMPLES)
-    except OSError:
-        print("WARNING Cannot save notification probe state")
+                print(f"DEGRADED Redis connectivity from {service} failed")
+    scan_transients(backend, redis)
+    seen = {os.stat("/").st_dev}  # The shell already checks root usage.
+    for name, check in (
+        ("Docker storage", docker_storage),
+        ("deployment archives", release_storage),
+    ):
+        try:
+            check(seen)
+        except Exception:
+            print(f"WARNING Unable to inspect {name}")
 
 
 if __name__ == "__main__":
     os.umask(0o077)
+    if sys.argv[1:2] == ["--ack"]:
+        sys.exit(0 if acknowledge(sys.argv[2]) else 1)
     main(*sys.argv[1:])

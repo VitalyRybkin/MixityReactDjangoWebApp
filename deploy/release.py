@@ -22,6 +22,28 @@ APPS = ("backend", "frontend")
 SOCKETS = ("redis", "daphne")
 SHA = re.compile("[0-9a-f]{40}")
 IMAGE = re.compile("sha256:[0-9a-f]{64}")
+REDIS_PASSWORD = Path("backend/credentials/notifications/redis_password")
+
+# Run inside each application image, including retained notification releases.
+# The client reads its own configuration. Never interpolate a URL into exec.
+REDIS_PROBE = r"""
+import re, signal, sys
+signal.alarm(6)
+try:
+    from app_settings import project_settings
+    from redis import Redis
+    from redis.backoff import NoBackoff
+    from redis.retry import Retry
+
+    url = project_settings.NOTIFICATIONS_REDIS_URL
+    if not re.fullmatch(r"redis://:[a-zA-Z0-9._~%\-]+@redis:6379/0", url):
+        sys.exit(1)
+    with Redis.from_url(url, socket_connect_timeout=1, socket_timeout=2,
+                        retry=Retry(NoBackoff(), 0)) as client:
+        sys.exit(0 if client.ping() else 1)
+except Exception:
+    sys.exit(1)
+"""
 
 
 class ReleaseError(RuntimeError):
@@ -79,12 +101,28 @@ def credentials():
         )
 
 
-def validate_target(target):
+def redis_password():
+    password = REDIS_PASSWORD.read_bytes()
+    require(password and b"\n" not in password and b"\r" not in password, "Invalid Redis secret")
+    return password
+
+
+def validate_redis(services):
+    url = f"redis://:{quote(redis_password(), safe='')}@redis:6379/0"
+    for service in ("backend", "daphne"):
+        env = services[service]["environment"]
+        require(env.get("NOTIFICATIONS_REDIS_URL") == url, "Redis credential files do not match")
+
+
+def configured_services(compose):
     # Never print or persist the rendered config. It contains runtime secrets.
-    services = json.loads(run(*COMPOSE, "config", "--format", "json"))["services"]
+    return json.loads(run(*compose, "config", "--format", "json"))["services"]
+
+
+def validate_target(target):
+    services = configured_services(COMPOSE)
     database = run(*COMPOSE, "exec", "-T", "db", "printenv", "POSTGRES_DB")
-    password = Path("backend/credentials/notifications/redis_password").read_text()
-    url = f"redis://:{quote(password, safe='')}@redis:6379/0"
+    validate_redis(services)
     for service in ("backend", "daphne"):
         env = services[service]["environment"]
         require(
@@ -94,7 +132,6 @@ def validate_target(target):
             and env.get("DB_NAME") == database,
             "Application target differs from the PostgreSQL backup source",
         )
-        require(env.get("NOTIFICATIONS_REDIS_URL") == url, "Redis credential files do not match")
         require(
             services[service]["image"] == f"mixity-backend:{target}", "Incorrect backend image tag"
         )
@@ -116,15 +153,35 @@ def image_id(reference):
 
 
 def container(service, compose=COMPOSE):
-    cid = run(*compose, "ps", "-q", service)
-    require(cid and len(cid.splitlines()) == 1, f"Expected one running {service}")
+    cid = run(*compose, "ps", "--all", "-q", service)
+    require(cid and len(cid.splitlines()) == 1, f"Expected one container for {service}")
+    # --all also returns containers created by compose run. A leftover task
+    # cannot stand in for a missing service, even if it used the same image.
+    oneoff = run(
+        "docker", "inspect", "--format", '{{index .Config.Labels "com.docker.compose.oneoff"}}', cid
+    )
+    require(oneoff.lower() != "true", f"Found only a one-off container for {service}")
     return cid
 
 
-def running_image(service, compose=COMPOSE):
-    value = run("docker", "inspect", "--format", "{{.Image}}", container(service, compose))
-    require(IMAGE.fullmatch(value), f"Missing running image for {service}")
+def container_image(service, cid):
+    value = run("docker", "inspect", "--format", "{{.Image}}", cid)
+    require(IMAGE.fullmatch(value), f"Invalid container image for {service}")
     return value
+
+
+def running_container(service, compose=COMPOSE):
+    cid = container(service, compose)
+    running = run("docker", "inspect", "--format", "{{.State.Running}}", cid)
+    require(running == "true", f"Service not running: {service}")
+    return cid
+
+
+def validate_images(images, *, legacy_allowed):
+    if legacy_allowed and set(images) == set(APPS):
+        return
+    require(set(images) == set(APPS + SOCKETS), "Incomplete image identities")
+    require(images["daphne"] == images["backend"], "Backend and Daphne images differ")
 
 
 def checkout(sha):
@@ -136,12 +193,10 @@ def snapshot(directory, target):
     previous = run("git", "rev-parse", "HEAD")
     require(SHA.fullmatch(previous), "Invalid deployed commit")
     services = set(run(*COMPOSE, "config", "--services").split())
-    apps = APPS + SOCKETS if "daphne" in services else APPS
-    images = {name: running_image(name) for name in apps}
-    require(
-        images.get("daphne", images["backend"]) == images["backend"],
-        "Previous backend and Daphne images differ",
-    )
+    apps = APPS + SOCKETS if services.intersection(SOCKETS) else APPS
+    require(services.issuperset(apps), "Incomplete Compose service list")
+    images = {name: container_image(name, container(name)) for name in apps}
+    validate_images(images, legacy_allowed=True)
     # Legacy Compose used implicit names. Keep aliases even on same-SHA rebuilds.
     overrides = {}
     for service, digest in images.items():
@@ -233,9 +288,17 @@ def wait_for(label, check, seconds=60):
             time.sleep(3)
 
 
+def check_app_redis(service, compose=COMPOSE):
+    try:
+        run(*compose, "exec", "-T", service, "python", "-c", REDIS_PROBE, timeout=10)
+    except ReleaseError:
+        raise ReleaseError(f"Authenticated Redis check failed for {service}") from None
+
+
 def verify(compose, images):
     for service, digest in images.items():
-        require(running_image(service, compose) == digest, f"Wrong image for {service}")
+        cid = running_container(service, compose)
+        require(container_image(service, cid) == digest, f"Wrong image for {service}")
         if service == "backend" and "daphne" not in images:
             # The legacy Docker probe does not supply the production Host.
             wait_for(
@@ -259,9 +322,20 @@ def verify(compose, images):
                 "inspect",
                 "--format",
                 "{{.State.Health.Status}}",
-                container(service, compose),
+                cid,
             )
             require(status == "healthy", f"Unhealthy service: {service}")
+    if "daphne" in images:
+        # A bind mount can still refer to the inode from before an atomic rotation.
+        mounted = run(
+            *compose, "exec", "-T", "redis", "sha256sum", "/run/secrets/redis_password", timeout=10
+        )
+        require(
+            mounted.partition(" ")[0] == hashlib.sha256(redis_password()).hexdigest(),
+            "Mounted Redis credential differs from provisioned secret",
+        )
+        for service in ("backend", "daphne"):
+            check_app_redis(service, compose)
     run(*compose, "exec", "-T", "backend", "python", "manage.py", "migrate", "--check")
     wait_for("HTTPS API", lambda: public_health(False))
     if "daphne" in images:
@@ -273,9 +347,8 @@ def activate(compose, images):
     for service in ("backend", "frontend", "redis", "daphne"):
         if service not in images:
             continue
-        options = ["--no-build", "--pull", "never", "--no-deps", "-d"]
-        if service != "redis":
-            options.append("--force-recreate")
+        # Compose cannot detect changes to the contents of a file-backed secret.
+        options = ["--no-build", "--pull", "never", "--no-deps", "-d", "--force-recreate"]
         if service != "backend" or "daphne" in images:
             options.extend(["--wait", "--wait-timeout", "180"])
         print(f"Starting {service}")
@@ -287,9 +360,11 @@ def rollback(directory, record, changed):
     print(f"Restoring {record['previous']}")
     previous = record["previous"]
     images = record["images"]
+    validate_images(images, legacy_allowed=True)
     compose = (*COMPOSE, "-f", str(directory / "images.json"))
     if changed:
         retained = json.loads((directory / "images.json").read_text())["services"]
+        require(set(retained) == set(images), "Retained service identities differ from record")
         for service, digest in images.items():
             require(
                 image_id(retained[service]["image"]) == digest,
@@ -304,6 +379,8 @@ def rollback(directory, record, changed):
     checkout(previous)
     run(*compose, "config", "--quiet")
     if changed:
+        if "daphne" in images:
+            validate_redis(configured_services(compose))
         activate(compose, images)
     else:
         verify(compose, images)
@@ -320,8 +397,12 @@ def manual_rollback(directory):
         run("git", "rev-parse", "HEAD") == record["target"],
         "Release record does not match the current checkout",
     )
+    validate_images(deployed, legacy_allowed=False)
+    if "daphne" in record["images"]:
+        validate_redis(configured_services(COMPOSE))
     for service, digest in deployed.items():
-        require(running_image(service) == digest, f"Current {service} image changed")
+        current = container_image(service, container(service))
+        require(current == digest, f"Current {service} image changed")
     rollback(directory, record, changed=True)
 
 
@@ -344,7 +425,8 @@ def deploy(target):
     )
     run(*COMPOSE, "config", "--quiet")
     for name in ("db", "clamav"):
-        status = run("docker", "inspect", "--format", "{{.State.Health.Status}}", container(name))
+        cid = running_container(name)
+        status = run("docker", "inspect", "--format", "{{.State.Health.Status}}", cid)
         require(status == "healthy", f"Prerequisite unavailable: {name}")
     run(*COMPOSE, "exec", "-T", "db", "sh", "-ec", "pg_dump --version && pg_restore --version")
     directory = Path(tempfile.mkdtemp(prefix=target + "-", dir=STATE))

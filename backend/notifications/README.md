@@ -116,8 +116,12 @@ The target validates the fields before replacing either file under
 Keep both files private. Expanded Compose output and container inspection can
 expose the URL. Each replacement is atomic individually. If provisioning is
 interrupted, rerun it before starting services. After a password change,
-recreate Redis and both Python containers together during a controlled rollout.
-Restarting alone can retain old environment values or an old file mount.
+follow the [coordinated rotation and recovery procedure](../../deploy/README.md#redis-credential-rotation).
+Recreate Redis and both Python containers together. Restarting alone can retain
+old environment values or an old file mount. The release helper compares the
+mounted secret with the host file and tests authenticated Redis access from
+both application environments. A rollback to notification-aware images repeats
+these checks with the installed pair. It does not restore prior secrets.
 
 ### Redis and failure isolation
 
@@ -250,7 +254,7 @@ independently.
 | --- | --- | --- |
 | SQLite | `make test` | Complete backend suite with `backend.settings` and an in-memory channel layer. PostgreSQL-only and opt-in Redis cases can skip here. |
 | PostgreSQL 17 and Redis | `make test-notifications-integration` | All notification tests, including row contention, real Redis, Daphne settings, entrypoint modes, provisioning and Compose topology. |
-| Deployment and monitoring | `python3 -m unittest discover -s deploy -p 'test_*.py'` | Mocked release, rollback and monitoring checks, run from the repository root. |
+| Deployment and monitoring | `python3 -m unittest discover -s deploy -p 'test_*.py'` | Mocked release, rollback and monitoring checks plus synthetic build-context tests, run from the repository root. |
 | Nginx | `python3 deploy/nginx/check.py` | Both proxy layers with local HTTP fixtures, run from the repository root. |
 | Frontend | `npm ci`, `npm test`, `npm run lint`, `npm run build` | Vitest, ESLint and production build in `frontend/`. |
 
@@ -286,6 +290,13 @@ the credentials directory. Compose supplies the backend environment at runtime
 and mounts `/app/credentials/seed_users.json` read-only. Check that the host file
 exists, is readable by the container user and matches `SEED_USERS_FILE` before startup.
 
+The backend context also excludes `local_settings.py`, `*.sqlite`, `*.sqlite3`,
+`*.db` and their sidecars (including `-wal`, `-shm` and `-journal`) at any depth.
+From the repository root on a disposable Docker host, run
+`MIXITY_TEST_BUILDKIT=1 python3 -m unittest discover -s deploy -p test_build_context.py`.
+The Buildx check copies synthetic files into a scratch stage and inspects a
+local export. It also runs in GitHub Actions.
+
 Changing `.dockerignore` protects future builds. It cannot remove credentials from
 previous images, registry copies or builder caches. Treat those artifacts as
 sensitive until reviewed. A running container's mounts can hide image files.
@@ -306,6 +317,8 @@ while IFS= read -r layer; do
     bsdtar -xOf "$archive" "$layer" | bsdtar -tf - |
     awk '
         /(^|\/)credentials\/ca-cert\.crt$/ { next }
+        /(^|\/)local_settings\.py$/ { found=1 }
+        /\.(sqlite3?|db)(-.*)?$/ { found=1 }
         /(^|\/)(credentials|secrets)\/.+[^\/]$/ { found=1 }
         /(^|\/)[^\/]*\.env(\.|$)/ { found=1 }
         /(^|\/)(redis[^\/]*(password|secret|credentials|\.conf)|[^\/]*\.acl)/ { found=1 }

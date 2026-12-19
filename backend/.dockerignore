@@ -31,6 +31,15 @@ tests
 **/credentials/**
 !credentials/ca-cert.crt
 
+# Local Django settings and SQLite databases, including WAL, SHM and journals.
+**/local_settings.py
+**/*.sqlite
+**/*.sqlite-*
+**/*.sqlite3
+**/*.sqlite3-*
+**/*.db
+**/*.db-*
+
 media
 staticfiles
 repairs/seals/mishenkin.png
