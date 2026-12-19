@@ -178,7 +178,8 @@ class SocketTests(TestLoggerMixin, TransactionTestCase):
             ("{}", 4400),
             ('{"type":"subscribe","token":"x"}', 4400),
             ('{"type":"authenticate","token":"x","recipient_id":1}', 4400),
-            ("a" * 8193, 1009),
+            ("a" * 8193, 4409),
+            ("я" * 4097, 4409),
         ]:
             client = socket()
             await client.connect()
@@ -342,10 +343,16 @@ class SocketTests(TestLoggerMixin, TransactionTestCase):
             client = socket()
             await client.connect()
             await client.send_json_to({"type": "authenticate", "token": self.token})
-            await self.assert_closed(client, 1011)
+            await self.assert_closed(client, 4511)
         self._logger_success(
-            "1011", "Failed subscription did not acknowledge authentication"
+            "4511", "Failed subscription did not acknowledge authentication"
         )
+
+    async def test_receive_timeout_after_authentication(self) -> None:
+        with patch.object(self.layer, "receive", side_effect=TimeoutError):
+            client = await login(self.token)
+            await self.assert_closed(client, 4511)
+        self.assertFalse(self.layer.groups)
 
     async def test_tabs_isolation_and_read_events(self) -> None:
         first, second = await login(self.token), await login(self.token)

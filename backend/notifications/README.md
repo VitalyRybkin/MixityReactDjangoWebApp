@@ -174,10 +174,21 @@ detected on the next event or expiry.
 | --- | --- |
 | 4403 | Handshake rejected. Browsers may see only HTTP 403 or a failed upgrade. |
 | 4400 | Invalid message shape, binary frame, extra fields or any further client message |
-| 1009 | Message exceeds the limit. The transport can reject it first. |
+| 4409 | Authentication message exceeds the application's 8192-byte limit |
 | 4401 | Invalid or expired access token, ineligible user or lifetime reached |
 | 4408 | Authentication and subscription deadline exceeded |
-| 1011 | Server, database or channel layer failure |
+| 4511 | Temporary application, database or channel layer failure |
+
+Daphne passes application close requests to Autobahn, which accepts 1000
+and codes in the 3000–4999 range. Transport-generated codes retain their
+standard meaning. The browser stops on invalid or oversized messages
+(4400, 4409 or transport 1009). It retries 4511 and transport 1011 with
+the existing backoff. The single recovery attempt for 4401 is unchanged.
+
+The transport can drop an oversized frame before the application sees it,
+which can appear as an abnormal disconnect (1006). The browser checks the
+UTF-8 length of the complete authentication frame before sending it and
+stops if it exceeds 8192 bytes. Ordinary network disconnects remain retryable.
 
 The server sends only these invalidations. Each line is a separate JSON message.
 
@@ -244,6 +255,20 @@ the consumer stops sending and still runs cleanup. Group expiry covers failed
 removal when Redis is unavailable.
 After a Redis restart clients may need to reconnect to restore subscriptions.
 
+## User deletion and legacy rollback
+
+Notification admin remains read-only, including for superusers. Staff with
+user deletion permission can delete a user through the user admin, subject to
+the other related-object checks. Django deletes notifications received by
+that user and clears the actor reference on notifications sent to others.
+
+After an [application rollback](../../deploy/README.md#rollback) the notification
+table and rows remain. Legacy Django can read and update users but has no
+notification relationships in its deletion collector. PostgreSQL rejects
+deleting a referenced recipient or actor at commit. **Deactivate the account
+instead** and suspend deletion jobs until notification-aware code is restored.
+Do not reverse the migration to work around this limitation.
+
 ## Verification and CI matrix
 
 The `backend-tests` job in `.github/workflows/deploy.yml` runs the migration
@@ -267,6 +292,12 @@ Run `uv sync --frozen` in `backend/` with Python 3.12. Ensure `redis-server`,
 CLI](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md#tools)
 before running pytest. The Compose check uses synthetic files and a fake vault
 CLI. It needs no running stack or production secrets.
+
+The live transport regression opens a loopback connection to Daphne and
+checks the actual close frames. It raises the test transport limit to reach
+the consumer's own size check. The PostgreSQL rollback regression renders
+the pre-notification ORM relationships against the migrated database and
+checks both deactivation and foreign-key enforcement.
 
 The integration target selects `repairs.tests.postgres_settings`, sets
 `MIXITY_TEST_REDIS=1` and loads a pytest plugin that checks Django's active

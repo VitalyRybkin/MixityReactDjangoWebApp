@@ -1,8 +1,28 @@
+from collections.abc import Sequence
+
 from django.contrib import admin
+from django.contrib.auth.admin import UserAdmin
+from django.contrib.auth.models import User
+from django.db.models import QuerySet
 from django.http import HttpRequest
 
 from common.admin import BaseAdmin
 from notifications.models import Notification
+
+admin.site.unregister(User)
+
+
+@admin.register(User)
+class NotificationUserAdmin(UserAdmin):
+    def get_deleted_objects(
+        self, objs: Sequence[User] | QuerySet[User], request: HttpRequest
+    ) -> tuple[list[str], dict[str, int], set[str], list[str]]:
+        deleted, counts, missing, protected = super().get_deleted_objects(objs, request)
+        # Django also checks the child admin for each cascade. Only the user
+        # deletion workflow may remove the recipient's read-only notifications.
+        if self.has_delete_permission(request):
+            missing.discard(str(Notification._meta.verbose_name))
+        return deleted, counts, missing, protected
 
 
 @admin.register(Notification)

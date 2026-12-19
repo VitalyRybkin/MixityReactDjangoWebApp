@@ -134,7 +134,7 @@ it('never sends a refresh token even if it is mistakenly stored as access', asyn
     expect(JSON.parse(ws.send.mock.calls[0][0]).token).toBe(access())
 })
 
-it.each([1000, 1008, 1009, 4400, 4403])('stops after a normal or permanent close (%i)', async (code) => {
+it.each([1000, 1008, 1009, 4400, 4403, 4409])('stops after a normal or permanent close (%i)', async (code) => {
     const ws = await start()
     ws.authenticate()
     ws.onclose({ code })
@@ -142,6 +142,18 @@ it.each([1000, 1008, 1009, 4400, 4403])('stops after a normal or permanent close
     window.dispatchEvent(new Event('online'))
     await vi.runAllTimersAsync()
     expect(sockets).toHaveLength(1)
+})
+
+it('stops before sending an oversized authentication frame even if the transport would drop it', async () => {
+    const ws = await start()
+    localStorage.setItem(ACCESS_TOKEN, access() + 'a'.repeat(8192))
+    ws.onopen()
+    expect(ws.send).not.toHaveBeenCalled()
+    expect(ws.close).toHaveBeenCalledOnce()
+    window.dispatchEvent(new Event('online'))
+    await vi.runAllTimersAsync()
+    expect(sockets).toHaveLength(1)
+    expect(api.defaults.adapter).not.toHaveBeenCalled()
 })
 
 async function expectRetry(delay) {
@@ -152,6 +164,16 @@ async function expectRetry(delay) {
     expect(sockets).toHaveLength(count + 1)
     return sockets.at(-1)
 }
+
+it.each([1011, 4511])('retries authentication outages without refreshing JWT (%i)', async (code) => {
+    const ws = await start()
+    ws.onopen()
+    ws.onclose({ code })
+    const recovered = await expectRetry(750)
+    recovered.authenticate()
+    expect(handlers.onAuthenticated).toHaveBeenCalledOnce()
+    expect(api.defaults.adapter).not.toHaveBeenCalled()
+})
 
 async function exhaustFastRetries() {
     const ws = await start()

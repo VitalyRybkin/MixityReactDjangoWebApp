@@ -24,6 +24,10 @@ from notifications.services.events import DISPATCH_TYPE, personal_group
 logger = logging.getLogger(__name__)
 AUTH_TIMEOUT = 5.0
 MAX_AUTH_BYTES = 8192
+# Autobahn reserves 1009 and 1011 for the transport. Use private application
+# codes for the corresponding consumer failures.
+AUTH_TOO_LARGE = 4409
+SOCKET_UNAVAILABLE = 4511
 Message = dict[str, Any]
 Receive = Callable[[], Coroutine[Any, Any, Message]]
 Send = Callable[[Message], Awaitable[None]]
@@ -62,7 +66,7 @@ def parse_auth(message: Message) -> bytes:
     if not isinstance(text, str):
         raise CloseSocket(4400)
     if len(text) > MAX_AUTH_BYTES or len(text.encode()) > MAX_AUTH_BYTES:
-        raise CloseSocket(1009)
+        raise CloseSocket(AUTH_TOO_LARGE)
     try:
         data = json.loads(text, object_pairs_hook=unique_fields)
     except (ValueError, RecursionError):
@@ -138,7 +142,7 @@ async def stream(
     except TimeoutError:
         if lifetime.expired():
             raise CloseSocket(4401) from None
-        raise CloseSocket(1011) from None
+        raise CloseSocket(SOCKET_UNAVAILABLE) from None
 
 
 async def notifications_socket(scope: Message, receive: Receive, send: Send) -> None:
@@ -189,7 +193,7 @@ async def notifications_socket(scope: Message, receive: Receive, send: Send) -> 
         await send_frame(send, {"type": "websocket.close", "code": 4408})
     except Exception as exc:
         logger.warning("Notification socket unavailable (%s)", type(exc).__name__)
-        await send_frame(send, {"type": "websocket.close", "code": 1011})
+        await send_frame(send, {"type": "websocket.close", "code": SOCKET_UNAVAILABLE})
     finally:
         for task in tasks:
             task.cancel()

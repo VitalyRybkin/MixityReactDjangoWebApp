@@ -5,8 +5,9 @@ import { ACCESS_TOKEN } from '../../constants.js'
 
 const RENEW_EARLY_MS = 30_000
 const FAST_RETRY_LIMIT = 7
+const MAX_AUTH_BYTES = 8192
 // Failed upgrades (including a denied Origin) may only surface as 1006 in browsers.
-const TRANSIENT = new Set([1001, 1005, 1006, 1011, 1012, 1013, 1014, 4408])
+const TRANSIENT = new Set([1001, 1005, 1006, 1011, 1012, 1013, 1014, 4408, 4511])
 
 function accessExpiry(token) {
     try {
@@ -97,9 +98,12 @@ export function connectNotifications({ generation, onAuthenticated, onDisconnect
             // REST or another tab may have rotated credentials during the handshake.
             sentToken = localStorage.getItem(ACCESS_TOKEN)
             if (accessExpiry(sentToken) <= Date.now()) return retry()
+            const frame = JSON.stringify({ type: 'authenticate', token: sentToken })
+            // The transport can drop oversized frames before the consumer can send 4409.
+            if (new TextEncoder().encode(frame).length > MAX_AUTH_BYTES) return stop()
             clearTimeout(timer)
             timer = setTimeout(retry, 5000)
-            ws.send(JSON.stringify({ type: 'authenticate', token: sentToken }))
+            ws.send(frame)
         }
         ws.onmessage = ({ data }) => {
             if (!active() || !sentToken || typeof data !== 'string') return
