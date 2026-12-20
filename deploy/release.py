@@ -19,6 +19,7 @@ HOST = "app.mixity.ru"
 STATE = Path.home() / ".local/state/mixity/releases"
 COMPOSE = ("docker", "compose", "-f", "docker-compose.yml")
 APPS = ("backend", "frontend")
+BUILD_TIMEOUT = 1800
 SOCKETS = ("redis", "daphne")
 SHA = re.compile("[0-9a-f]{40}")
 IMAGE = re.compile("sha256:[0-9a-f]{64}")
@@ -443,8 +444,12 @@ def deploy(target):
         os.environ.update(MIXITY_BACKEND_TAG=target, MIXITY_FRONTEND_TAG=target)
         run(*COMPOSE, "config", "--quiet")
         validate_target(target)
-        print(f"Building application images for {target}")
-        run(*COMPOSE, "build", "backend", "frontend", timeout=1800)
+        build_deadline = time.monotonic() + BUILD_TIMEOUT
+        for application in APPS:
+            remaining = build_deadline - time.monotonic()
+            require(remaining > 0, "Application image build deadline exceeded")
+            print(f"Building {application} image for {target}")
+            run(*COMPOSE, "build", application, timeout=remaining)
         run(*COMPOSE, "pull", "--policy", "missing", "redis", timeout=300)
         images = {name: image_id(f"mixity-{name}:{target}") for name in APPS}
         images["daphne"] = images["backend"]

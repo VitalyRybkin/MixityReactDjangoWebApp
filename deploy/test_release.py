@@ -64,9 +64,18 @@ class DeploymentTests(unittest.TestCase):
         self.db = "orders"
         self.dump = b"PGDMP synthetic"
         self.toc = "1; 0 42 TABLE DATA public django_migrations mixity"
+        self.build_timeouts = []
+        self.timeout_command = lambda cmd: False
 
     def command(self, args, **kwargs):
         self.calls.append(args)
+        if "build" in args:
+            self.assertEqual(self.head, NEW)
+            self.assertEqual(os.environ["MIXITY_BACKEND_TAG"], NEW)
+            self.assertEqual(os.environ["MIXITY_FRONTEND_TAG"], NEW)
+            self.build_timeouts.append(kwargs["timeout"])
+            if self.timeout_command(args):
+                raise subprocess.TimeoutExpired(args, kwargs["timeout"])
         if self.break_command(args):
             raise subprocess.CalledProcessError(1, args, stderr=b"private diagnostics")
         value = ""
@@ -304,8 +313,28 @@ class DeploymentTests(unittest.TestCase):
         self.assertNotIn("origin/master", str(self.calls))
         self.assertEqual(os.environ["MIXITY_BACKEND_TAG"], NEW)
         self.assertEqual(os.environ["MIXITY_FRONTEND_TAG"], NEW)
-        self.assertEqual([a[-2:] for a in self.calls if "build" in a], [release.APPS])
+        builds = [a for a in self.calls if "build" in a]
+        expected_builds = [
+            (*release.COMPOSE, "build", "backend"),
+            (*release.COMPOSE, "build", "frontend"),
+        ]
+        self.assertEqual(
+            builds,
+            expected_builds,
+        )
         steps = [a for a in self.calls if "pg_restore" in a or "up" in a]
+        for service in ("backend", "frontend"):
+            inspect = (
+                "docker",
+                "image",
+                "inspect",
+                "--format",
+                "{{.Id}}",
+                f"mixity-{service}:{NEW}",
+            )
+            with self.subTest(service=service):
+                self.assertLess(self.calls.index(builds[-1]), self.calls.index(inspect))
+                self.assertLess(self.calls.index(inspect), self.calls.index(steps[0]))
         self.assertIn("--list", steps[0])
         self.assertIn("--file=/dev/null", steps[1])
         self.assertEqual(steps[2][-1], "backend")
@@ -339,8 +368,8 @@ class DeploymentTests(unittest.TestCase):
             self.assertFalse(any("up" in a for a in self.calls))
             self.assertFalse(list(Path.cwd().glob("*/database.dump")))
 
-    def test_build_or_archive_validation_command_failure(self):
-        for failure in ("build", "pg_dump -Fc", "--file=/dev/null"):
+    def test_archive_validation_command_failure(self):
+        for failure in ("pg_dump -Fc", "--file=/dev/null"):
             self.break_command = lambda cmd: failure in cmd or (
                 failure == "pg_dump -Fc" and failure in cmd[-1]
             )
@@ -349,13 +378,56 @@ class DeploymentTests(unittest.TestCase):
             self.assertEqual(self.head, OLD)
             self.assertFalse(any("up" in a for a in self.calls))
 
+    def test_backend_build_failure_prevents_frontend_build_and_activation(self):
+        self.break_command = lambda cmd: "build" in cmd and cmd[-1] == "backend"
+        with self.assertRaisesRegex(release.ReleaseError, "Previous application verified"):
+            release.deploy(NEW)
+        self.assertEqual(
+            [a for a in self.calls if "build" in a],
+            [release.COMPOSE + ("build", "backend")],
+        )
+        self.assertFalse(any("up" in a for a in self.calls))
+        self.assertEqual(self.head, OLD)
+        self.assertEqual(self.running, PREVIOUS)
+
+    def test_frontend_build_failure_prevents_activation(self):
+        self.break_command = lambda cmd: "build" in cmd and cmd[-1] == "frontend"
+        with self.assertRaisesRegex(release.ReleaseError, "Previous application verified"):
+            release.deploy(NEW)
+        self.assertEqual(
+            [a for a in self.calls if "build" in a],
+            [release.COMPOSE + ("build", application) for application in release.APPS],
+        )
+        self.assertFalse(any("up" in a for a in self.calls))
+        self.assertEqual(self.head, OLD)
+        self.assertEqual(self.running, PREVIOUS)
+
+    def test_exhausted_build_budget_skips_frontend_and_activation(self):
+        release.time.monotonic.side_effect = itertools.count(0, 900)
+        with self.assertRaisesRegex(release.ReleaseError, "Previous application verified"):
+            release.deploy(NEW)
+        self.assertIn("build deadline exceeded", self.output.getvalue())
+        self.assertEqual([a[-1] for a in self.calls if "build" in a], ["backend"])
+        self.assertFalse(any("up" in a for a in self.calls))
+        self.assertEqual(self.head, OLD)
+
+    def test_builds_share_timeout_deadline_and_timeout_prevents_activation(self):
+        self.timeout_command = lambda cmd: "build" in cmd and cmd[-1] == "frontend"
+        with self.assertRaisesRegex(release.ReleaseError, "Previous application verified"):
+            release.deploy(NEW)
+        self.assertEqual(self.build_timeouts, [1500, 1200])
+        self.assertIn("TimeoutExpired", self.output.getvalue())
+        self.assertFalse(any("up" in a for a in self.calls))
+        self.assertEqual(self.head, OLD)
+        self.assertEqual(self.running, PREVIOUS)
+
     def test_failed_upgrade_restores_legacy_images_without_rebuild(self):
         self.break_command = lambda cmd: "up" in cmd and cmd[-1] == "daphne"
         with self.assertRaisesRegex(release.ReleaseError, "Previous application verified"):
             release.deploy(NEW)
         self.assertEqual(self.head, OLD)
         self.assertEqual(self.running, PREVIOUS)
-        self.assertEqual(sum("build" in a for a in self.calls), 1)
+        self.assertEqual(sum("build" in a for a in self.calls), len(release.APPS))
         self.assertTrue(any(a[-3:] == ("stop", "daphne", "redis") for a in self.calls))
         self.health.assert_called_once_with(False)
 
@@ -403,7 +475,7 @@ class DeploymentTests(unittest.TestCase):
         release.manual_rollback(directory)
         self.assertEqual(self.head, OLD)
         self.assertEqual(self.running, PREVIOUS)
-        self.assertEqual(sum("build" in a for a in self.calls), 1)
+        self.assertEqual(sum("build" in a for a in self.calls), len(release.APPS))
 
 
 class RedisProbeTests(unittest.TestCase):

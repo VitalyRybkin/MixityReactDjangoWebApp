@@ -80,10 +80,22 @@ record path printed by the workflow. The legacy build-only services also get
 retention tags. No images are pruned.
 
 After checking the incoming Compose configuration, database destination and
-Redis credential pair, the helper builds only `backend` and `frontend`. Both
-tag variables are set to the full tested SHA. Daphne shares the backend image.
-The Redis image is pulled only when missing. Disk checks repeat after the build
+Redis credential pair, the helper builds `backend` first and builds `frontend`
+only after the backend build succeeds. Both blocking builds use the full tested
+SHA tags and share one 1,800-second deadline; this is the total build budget,
+not 1,800 seconds per image. The GitHub Actions deploy job has no explicit
+`timeout-minutes`; the release helper enforces this build deadline. Daphne
+shares the backend image. After both builds, the helper verifies the local
+application image IDs before creating a backup or activating the release. The
+Redis image is pulled only when missing. Disk checks repeat after the builds
 and backup.
+
+Serialization is intended to reduce overlapping CPU and memory demand. It is
+motivated by REST timeouts observed while uncached backend and frontend builds
+overlapped on the tested 2-CPU, 3.8-GiB host. Schedule deployments during low
+activity. Sequential builds do not eliminate resource spikes from either
+individual build, so API responsiveness can still be affected while one image
+is building; no performance improvement is implied without runtime measurement.
 
 Before starting any new container the helper streams a custom-format dump
 from the running PostgreSQL container to a private `database.partial`. It
