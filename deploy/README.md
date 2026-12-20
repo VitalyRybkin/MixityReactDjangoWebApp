@@ -42,6 +42,22 @@ data in Phase 5.2E before allowing a master deployment.
    a table. Require an independent recovery plan for incompatible changes.
    Confirm scheduled backups are current and a restore has been rehearsed.
 
+### Checkout permissions
+
+Deployment and rollback use umask `022` only for `git checkout`. Git normally
+creates source files with mode `0644` and directories and tracked executables
+such as `scripts/monitor.sh` with mode `0755`. The helper restores the previous
+mask even if checkout fails. The release process otherwise uses `077`. Keep
+credentials, backups, release records and monitoring state private.
+
+Git can leave unchanged paths at their previous modes. After upgrading the
+helper, verify checkout traversal, script execution and Compose discovery as
+the timer account. Check `test -x scripts/monitor.sh`, `test -r deploy/monitor.py`
+and `docker compose config --services` from the checkout. Correct any stale
+permissions on the affected source paths individually. Avoid recursive
+permission changes. A separate account also needs authorized Docker and
+Compose environment access.
+
 ## What the workflow does
 
 The existing master push and manual dispatch gates, test dependencies,
@@ -235,10 +251,11 @@ the deployment user, set `MIXITY_RELEASE_DIR` to the actual release directory
 and check access without making backups public. Set these in the service
 environment before the script runs. SMTP settings load only at alert time.
 
-Systemd units, timer cadence and any host-side deduplication or recovery
-wrapper are outside this checkout. Before rollout, the owner should confirm
-the existing timer, service account, timeout, state permissions and alert
-handling, including the degraded subject. Rehearse a temporary SMTP outage
+On Beget, deployment and hourly monitoring both run as `deploy`. The service
+and timer have been restored and SMTP delivery verified. Systemd units and
+any host-side deduplication or recovery wrapper are outside this checkout.
+After account or timer changes, confirm the timeout, state permissions and
+alert handling, including the degraded subject. Rehearse a temporary SMTP outage
 with synthetic publication and rejected-write events, verify the next quiet
 scan delivers them and check the following scan is quiet. No separate recovery
 sender is installed.

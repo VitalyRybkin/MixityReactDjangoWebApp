@@ -158,6 +158,36 @@ class DeploymentTests(unittest.TestCase):
         self.old.update(redis="sha256:" + "6" * 64, daphne=PREVIOUS["backend"])
         self.running.update(self.old)
 
+    def test_only_checkout_relaxes_permissions_on_deploy_and_rollback(self):
+        self.addCleanup(os.umask, os.umask(0o077))
+        checkouts = []
+
+        def check_mask(args):
+            mask = os.umask(0o077)
+            os.umask(mask)
+            if args[:2] == ("git", "checkout"):
+                checkouts.append(args[-1])
+                self.assertEqual(mask, 0o022)
+            else:
+                self.assertEqual(mask, 0o077)
+            return False
+
+        self.break_command = check_mask
+        release.deploy(NEW)
+        directory = next(Path.cwd().glob("*/deployed.json")).parent
+        release.manual_rollback(directory)
+        self.assertEqual(checkouts, [NEW, OLD])
+        self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+        for name in ("database.dump", "previous.json", "images.json", "deployed.json"):
+            self.assertEqual((directory / name).stat().st_mode & 0o777, 0o600)
+
+    def test_failed_checkout_restores_callers_umask(self):
+        self.addCleanup(os.umask, os.umask(0o027))
+        self.break_command = lambda args: args[:2] == ("git", "checkout")
+        with self.assertRaisesRegex(release.ReleaseError, "git checkout"):
+            release.checkout(NEW)
+        self.assertEqual(os.umask(0o077), 0o027)
+
     def test_corrective_release_and_rollback_include_stopped_containers(self):
         self.previous_notifications()
         self.stopped.update(CURRENT)

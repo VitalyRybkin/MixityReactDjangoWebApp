@@ -185,7 +185,12 @@ def validate_images(images, *, legacy_allowed):
 
 
 def checkout(sha):
-    run("git", "checkout", "--detach", "--no-overwrite-ignore", sha)
+    # Let Git create readable source files and preserve tracked executable bits.
+    previous_mask = os.umask(0o022)
+    try:
+        run("git", "checkout", "--detach", "--no-overwrite-ignore", sha)
+    finally:
+        os.umask(previous_mask)
     require(run("git", "rev-parse", "HEAD") == sha, "Checkout identity mismatch")
 
 
