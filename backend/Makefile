@@ -30,7 +30,7 @@ UV := uv run --active python
 DJANGO := $(UV) manage.py
 
 # Python packages/directories checked by formatters and linters.
-CODE_DIRS := catalog logistic stock core/tests contacts order common repairs additional_services
+CODE_DIRS := catalog logistic stock core/tests contacts order common repairs additional_services notifications
 
 # Docker Compose file is one directory above backend/.
 COMPOSE := docker compose -f ../docker-compose.yml
@@ -57,10 +57,10 @@ BW_SESSION_CMD = BW_SESSION="$${BW_SESSION:-$$(bw unlock --raw)}"
 .PHONY: \
 	help \
 	sync doctor \
-	test test-cov \
+	test test-cov test-notifications-integration \
 	format check pre-commit \
 	run shell migrations migrate show collectstatic \
-	env-pull env-push docker-env-pull docker-env-push \
+	env-pull env-push docker-env-pull docker-env-push notifications-env-pull \
 	env-check seeds-pull seeds-push seeds-check \
 	users seed bootstrap prod-seeds-apply \
 	db-backup db-backups db-restore \
@@ -91,6 +91,7 @@ help:
 	@echo
 	@echo "Quality:"
 	@echo "  make test [app=x]         Run tests"
+	@echo "  make test-notifications-integration  Require PostgreSQL 17, Redis and Compose"
 	@echo "  make test-cov [app=x]     Run tests with coverage"
 	@echo "  make format               Format Python code"
 	@echo "  make check                Check formatting/lint/types without modifying files"
@@ -102,6 +103,7 @@ help:
 	@echo "  make seeds-pull           Bitwarden -> credentials/seed_users.json"
 	@echo "  make seeds-push           local seed_users.json -> Bitwarden"
 	@echo "  make docker-env-pull      Bitwarden PROD config -> .env.docker"
+	@echo "  make notifications-env-pull  Generate private notification runtime files"
 	@echo "  make docker-env-push      .env.docker -> Bitwarden PROD config"
 	@echo
 	@echo "Production:"
@@ -146,6 +148,13 @@ doctor:
 #   make test app=order/tests/test_order_upd.py
 test:
 	uv run pytest --ds=backend.settings -rs $(if $(app),$(app),)
+
+# Use a disposable PostgreSQL instance. The Redis tests start private servers.
+test-notifications-integration:
+	redis-server --version
+	docker compose version
+	MIXITY_TEST_REDIS=1 uv run python -m pytest --ds=repairs.tests.postgres_settings \
+		-p notifications.tests.integration -rs notifications
 
 # Coverage for the whole backend or one app.
 # Examples:
@@ -263,6 +272,10 @@ docker-env-pull:
 	@$(BW_SESSION_CMD) ./scripts/generate-docker-env.sh
 	@test -f "$(DOCKER_ENV_FILE)" || \
 		(echo "Missing $(DOCKER_ENV_FILE)" && exit 1)
+
+# Separate production item, never merged into the PostgreSQL env file.
+notifications-env-pull:
+	@$(BW_SESSION_CMD) python3 scripts/generate_notifications_env.py
 
 # .env.docker -> Bitwarden production item
 docker-env-push:

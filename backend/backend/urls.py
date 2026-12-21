@@ -52,6 +52,7 @@ urlpatterns = [
     path("api/catalog/", include("catalog.api.urls")),
     path("api/stocks/", include("stock.urls")),
     path("api/contacts/", include("contacts.urls")),
+    path("api/notifications/", include("notifications.urls")),
     path("api/common/", include("common.urls")),
     path("api/orders/", include("order.urls.clients")),
     path("api/orders/", include("order.urls.customers")),
@@ -179,6 +180,24 @@ if settings.DEBUG:
                 permission_classes=[AllowAny],
             ),
             name="swagger-contacts",
+        ),
+
+        # Notifications OpenAPI
+        path(
+            "api/schema/notifications/",
+            SpectacularAPIView.as_view(
+                urlconf="notifications.schema_urls",
+                permission_classes=[AllowAny],
+            ),
+            name="schema-notifications",
+        ),
+        path(
+            "api/docs/notifications/",
+            SpectacularSwaggerView.as_view(
+                url_name="schema-notifications",
+                permission_classes=[AllowAny],
+            ),
+            name="swagger-notifications",
         ),
 
         # Common OpenAPI

@@ -25,11 +25,16 @@ import AddAction from '../components/ui/buttons/AddAction.jsx'
 import DownloadAction from '../components/ui/buttons/DownloadAction.jsx'
 import AppSnackbar from '../components/ui/feedback/AppSnackbar.jsx'
 import ConfirmDialog from '../components/ui/feedback/ConfirmDialog.jsx'
-import { useGetCustomers } from '../features/customers/utils/customers.queries.js'
 import OrderMobileList from '../features/orders/components/OrderMobileList.jsx'
 import { useDeleteOrderFlow } from '../features/orders/hooks/useDeleteOrderFlow.js'
 import { useOrdersFilters } from '../features/orders/hooks/useOrdersFilters.js'
-import { useExportOrders, useGetOrderResources, useGetOrders, useUploadUpd, viewUpd } from '../features/orders/utils/orders.queries.js'
+import {
+    useExportOrders,
+    useGetOrderResources,
+    useGetOrders,
+    useUploadUpd,
+    viewUpd,
+} from '../features/orders/utils/orders.queries.js'
 import { useFileUpload } from '../hooks/useUploadFile.js'
 import { sidebarPageSx } from '../layouts/AppSidebar.styles.js'
 import { reserveDocumentTab, showProtectedDocument } from '../utils/documentResponse.js'
@@ -77,10 +82,21 @@ const initialDefaults = {
 
 // Displays orders in desktop and mobile views and coordinates order actions and exports.
 const Home = () => {
-    const { hasPermission } = useAuth()
+    const { user, hasPermission } = useAuth()
+    const canViewOrders = hasPermission(PERMISSIONS.orders.view)
 
-    const canCopyOrders = hasPermission(PERMISSIONS.orders.add) && hasPermission(PERMISSIONS.orders.view)
+    // Discard open dialogs and prepared documents when access changes.
+    return <OrdersDashboard key={`${user?.id}-${canViewOrders}`} canViewOrders={canViewOrders} />
+}
+
+const OrdersDashboard = ({ canViewOrders }) => {
+    const { hasPermission } = useAuth()
+    const canAddOrders = hasPermission(PERMISSIONS.orders.add)
+    const canCopyOrders = canAddOrders && canViewOrders
     const canChangeOrders = hasPermission(PERMISSIONS.orders.change)
+    // Home needs reference data for list filters or the warehouse selector for exports.
+    const needsResources =
+        canViewOrders || (hasPermission(PERMISSIONS.orders.export) && (canAddOrders || canChangeOrders))
     const canDeleteOrders = hasPermission(PERMISSIONS.orders.delete)
     const canManageOrderUpd = hasPermission(PERMISSIONS.orders.manageUpd)
     const navigate = useNavigate()
@@ -127,10 +143,17 @@ const Home = () => {
         handleDateBlur,
     } = useOrdersFilters(STORAGE_KEY, initialDefaults)
 
-    const { data: orders, isPending: loadingOrders, isError: ordersError } = useGetOrders(formattedFilters)
-    const { data: customers } = useGetCustomers()
-    // These are order-form reference data, not the restricted stock management endpoint.
-    const { data: orderResources, error: orderResourcesError } = useGetOrderResources()
+    const list = useGetOrders(formattedFilters, { enabled: canViewOrders })
+    const resources = useGetOrderResources({ enabled: needsResources })
+    // Disabled queries can still return cached data or remain pending.
+    const orders = canViewOrders ? list.data : []
+    const loadingOrders = canViewOrders && list.isPending
+    const ordersError = canViewOrders && list.isError
+    const orderResources = needsResources ? resources.data : undefined
+    const orderResourcesError = needsResources && resources.error
+    const customers = Array.isArray(orderResources?.customers)
+        ? orderResources.customers.map(({ id, name }) => ({ id, name }))
+        : []
     const warehouses = orderResources?.warehouses ?? []
 
     const { refetch: fetchDownload, isFetching: isDownloading } = useExportOrders({
@@ -148,12 +171,11 @@ const Home = () => {
 
     const dateStr = formattedFilters.dateFrom === formattedFilters.dateTo ? endPeriod : `${startPeriod}-${endPeriod}`
 
-    const customerInputValue = Array.isArray(customers)
-        ? customers.find(
-              // Finds the customer selected by the applied filters.
-              (customer) => customer.id === formattedFilters.customerId,
-          )?.name || '-'
-        : '-'
+    const customerInputValue =
+        customers.find(
+            // Finds the customer selected by the applied filters.
+            (customer) => customer.id === formattedFilters.customerId,
+        )?.name || '-'
 
     const warehouseInputValue = Array.isArray(warehouses)
         ? warehouses.find(
@@ -175,34 +197,37 @@ const Home = () => {
     })
 
     // Reserve the preview tab during the click before loading the protected file.
-    const handleViewUpd = useCallback(async (orderId) => {
-        const previewTab = reserveDocumentTab(`УПД заявки № ${orderId}`, 'Загрузка УПД…')
-        if (!previewTab) {
-            showSnackbar('Браузер заблокировал окно просмотра УПД. Разрешите всплывающие окна.', 'warning')
-            return
-        }
-
-        const reportPreviewError = (error) => {
-            if (!previewTab.closed) previewTab.close()
-            console.error('Ошибка просмотра УПД:', error)
-            showSnackbar('Не удалось открыть УПД.', 'error')
-        }
-
-        try {
-            const document = await viewUpd(orderId)
-            if (!(document?.blob instanceof Blob) || !document.blob.size) {
-                reportPreviewError(new Error('Пустой ответ УПД'))
+    const handleViewUpd = useCallback(
+        async (orderId) => {
+            const previewTab = reserveDocumentTab(`УПД заявки № ${orderId}`, 'Загрузка УПД…')
+            if (!previewTab) {
+                showSnackbar('Браузер заблокировал окно просмотра УПД. Разрешите всплывающие окна.', 'warning')
                 return
             }
 
-            showProtectedDocument(previewTab, document, {
-                fallbackName: `upd-${orderId}.pdf`,
-                lifetime: 5 * 60 * 1000,
-            })
-        } catch (error) {
-            reportPreviewError(error)
-        }
-    }, [showSnackbar])
+            const reportPreviewError = (error) => {
+                if (!previewTab.closed) previewTab.close()
+                console.error('Ошибка просмотра УПД:', error)
+                showSnackbar('Не удалось открыть УПД.', 'error')
+            }
+
+            try {
+                const document = await viewUpd(orderId)
+                if (!(document?.blob instanceof Blob) || !document.blob.size) {
+                    reportPreviewError(new Error('Пустой ответ УПД'))
+                    return
+                }
+
+                showProtectedDocument(previewTab, document, {
+                    fallbackName: `upd-${orderId}.pdf`,
+                    lifetime: 5 * 60 * 1000,
+                })
+            } catch (error) {
+                reportPreviewError(error)
+            }
+        },
+        [showSnackbar],
+    )
 
     const creationLocked = exportLocked || loadingOrders || uploadUpd.isPending
     const openCreateForm = (copyFrom) => {
@@ -367,7 +392,7 @@ const Home = () => {
                 selectedPreset={selectedPreset}
                 handleDraftFilterChange={handleDraftFilterChange}
                 onDateBlur={handleDateBlur}
-                customers={customers ?? []}
+                customers={customers}
                 warehouses={warehouses ?? []}
                 statusOptions={ORDER_STATUS_OPTIONS}
             />

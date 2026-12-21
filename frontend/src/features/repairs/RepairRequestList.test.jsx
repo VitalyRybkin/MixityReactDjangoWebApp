@@ -456,6 +456,7 @@ describe('repair request operations in the journal and export', () => {
         await click(button('Применить'))
         await eventually(() => expect(api.get).toHaveBeenLastCalledWith(LIST_URL, {
             params: expect.objectContaining({ date_from: '2026-11-19', date_to: '2026-11-19' }),
+            signal: expect.any(AbortSignal),
         }))
     })
 
@@ -678,6 +679,7 @@ describe('repair request operations in the journal and export', () => {
             await eventually(() => expect(visibleIds()).toEqual(ids))
             expect(api.get).toHaveBeenLastCalledWith(LIST_URL, {
                 params: expect.objectContaining({ page: 1, logistics_type: value }),
+                signal: expect.any(AbortSignal),
             })
         }
 
@@ -686,6 +688,7 @@ describe('repair request operations in the journal and export', () => {
         await eventually(() => expect(visibleIds()).toEqual([4]))
         expect(api.get).toHaveBeenLastCalledWith(LIST_URL, {
             params: expect.objectContaining({ location: 'workshop', logistics_type: 'null' }),
+            signal: expect.any(AbortSignal),
         })
 
         await click(button('Сбросить'))

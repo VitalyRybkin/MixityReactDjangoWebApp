@@ -81,6 +81,7 @@ export default function FilterSidebar({
                     // Updates the draft customer filter.
                     (value) => handleDraftFilterChange('customerId', value)
                 }
+                disabled={!customers.length}
             />
 
             <AppSelectField
@@ -97,37 +98,41 @@ export default function FilterSidebar({
             <Divider sx={sx.sectionDivider} />
 
             <Box sx={sx.presetGroup}>
-                {quickPresetButtons.map(/* Renders a button for each single-day preset. */ (item) => (
-                    <Tooltip key={item.value} title="День">
-                        <Button
-                            variant={selectedPreset === item.value ? 'contained' : 'outlined'}
-                            onClick={
-                                // Selects this single-day preset.
-                                () => onPresetClick(item.value)
-                            }
-                        >
-                            {item.label}
-                        </Button>
-                    </Tooltip>
-                ))}
+                {quickPresetButtons.map(
+                    /* Renders a button for each single-day preset. */ (item) => (
+                        <Tooltip key={item.value} title="День">
+                            <Button
+                                variant={selectedPreset === item.value ? 'contained' : 'outlined'}
+                                onClick={
+                                    // Selects this single-day preset.
+                                    () => onPresetClick(item.value)
+                                }
+                            >
+                                {item.label}
+                            </Button>
+                        </Tooltip>
+                    ),
+                )}
             </Box>
 
             <Divider sx={sx.sectionDivider} />
 
             <Box sx={sx.presetGroup}>
-                {rangePresetButtons.map(/* Renders a button for each week or month preset. */ (item) => (
-                    <Tooltip key={item.value} title={item.label === 'Месяц' ? 'Месяц' : 'Неделя'}>
-                        <Button
-                            variant={selectedPreset === item.value ? 'contained' : 'outlined'}
-                            onClick={
-                                // Selects this week or month preset.
-                                () => onPresetClick(item.value)
-                            }
-                        >
-                            {item.label}
-                        </Button>
-                    </Tooltip>
-                ))}
+                {rangePresetButtons.map(
+                    /* Renders a button for each week or month preset. */ (item) => (
+                        <Tooltip key={item.value} title={item.label === 'Месяц' ? 'Месяц' : 'Неделя'}>
+                            <Button
+                                variant={selectedPreset === item.value ? 'contained' : 'outlined'}
+                                onClick={
+                                    // Selects this week or month preset.
+                                    () => onPresetClick(item.value)
+                                }
+                            >
+                                {item.label}
+                            </Button>
+                        </Tooltip>
+                    ),
+                )}
             </Box>
 
             <Divider sx={sx.footerDivider} />

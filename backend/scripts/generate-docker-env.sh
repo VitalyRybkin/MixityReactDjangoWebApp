@@ -29,16 +29,17 @@ else
   TIMEOUT_CMD=""
 fi
 
+# bw reads BW_SESSION directly. Keep the session key out of process arguments.
 echo "Syncing Bitwarden vault..."
 
 if [[ -n "$TIMEOUT_CMD" ]]; then
-  if ! "$TIMEOUT_CMD" 30 bw sync --session "$BW_SESSION" >/dev/null; then
+  if ! "$TIMEOUT_CMD" 30 bw sync >/dev/null; then
     echo "Failed to sync Bitwarden vault."
     echo "Check BW_SESSION and your network connection."
     exit 1
   fi
 else
-  if ! bw sync --session "$BW_SESSION" >/dev/null; then
+  if ! bw sync >/dev/null; then
     echo "Failed to sync Bitwarden vault."
     echo "Check BW_SESSION and your network connection."
     exit 1
@@ -49,7 +50,7 @@ echo "Reading Bitwarden item: $ITEM"
 
 if [[ -n "$TIMEOUT_CMD" ]]; then
   if ! ITEM_JSON="$(
-    "$TIMEOUT_CMD" 15 bw get item "$ITEM" --session "$BW_SESSION"
+    "$TIMEOUT_CMD" 15 bw get item "$ITEM"
   )"; then
     echo "Failed to read Bitwarden item '$ITEM'."
     echo "Check BW_SESSION and the item name."
@@ -57,7 +58,7 @@ if [[ -n "$TIMEOUT_CMD" ]]; then
   fi
 else
   if ! ITEM_JSON="$(
-    bw get item "$ITEM" --session "$BW_SESSION"
+    bw get item "$ITEM"
   )"; then
     echo "Failed to read Bitwarden item '$ITEM'."
     echo "Check BW_SESSION and the item name."

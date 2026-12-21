@@ -66,7 +66,12 @@ api.interceptors.request.use(
         }
         return config
     },
-    (error) => Promise.reject(error),
+    (error) => {
+        throw error
+    },
+    // Capture credentials in the caller's turn, before a queued login can
+    // replace the session between a mutation's guard and Axios dispatch.
+    { synchronous: true },
 )
 
 let refreshPromise = null

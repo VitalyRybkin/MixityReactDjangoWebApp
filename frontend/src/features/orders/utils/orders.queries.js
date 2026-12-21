@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import api from '../../../api.js'
+import api, { getAuthSessionGeneration } from '../../../api.js'
 import { isDocumentAttachment, readDocumentResponse } from '../../../utils/documentResponse.js'
 import { LIST_STALE_TIME, REFERENCE_STALE_TIME } from '../../../utils/query.constants.js'
 
@@ -43,7 +43,7 @@ export const orderKeys = {
 
     detail: (id) => [...orderKeys.all, 'detail', String(id)],
 
-    resources: () => [...orderKeys.all, 'resources'],
+    resources: () => [...orderKeys.all, 'resources', getAuthSessionGeneration()],
 
     download: (filters = {}) => [
         ...orderKeys.all,
@@ -68,7 +68,7 @@ export const fetchOrderResources = async () => {
     return res.data
 }
 
-export async function fetchOrders(filters = {}) {
+export async function fetchOrders(filters = {}, signal) {
     const params = {}
 
     if (filters.dateFrom) {
@@ -105,12 +105,22 @@ export async function fetchOrders(filters = {}) {
 
     const res = await api.get(orderApiPaths.listCreate(), {
         params,
+        signal,
     })
 
     return res.data
 }
 
-export const fetchExportOrders = async ({ dateFrom, dateTo, status, customerId, warehouseId, productId, samples, no_upd } = {}) => {
+export const fetchExportOrders = async ({
+    dateFrom,
+    dateTo,
+    status,
+    customerId,
+    warehouseId,
+    productId,
+    samples,
+    no_upd,
+} = {}) => {
     const params = {}
 
     if (dateFrom) params.date_from = dateFrom
@@ -164,9 +174,11 @@ export const uploadUpd = async ({ id, file }) => {
 }
 
 export const viewUpd = async (id) => {
-    const document = await readDocumentResponse(api.get(orderApiPaths.viewUpd(id), {
-        responseType: 'blob',
-    }))
+    const document = await readDocumentResponse(
+        api.get(orderApiPaths.viewUpd(id), {
+            responseType: 'blob',
+        }),
+    )
     if (document.mediaType !== 'application/pdf' && !isDocumentAttachment(document.disposition)) {
         throw new Error('Сервер не вернул файл УПД.')
     }
@@ -184,11 +196,12 @@ export function useGetOrderResources(options = {}) {
     })
 }
 
-export function useGetOrders(filters = {}) {
+export function useGetOrders(filters = {}, { enabled = true } = {}) {
     return useQuery({
         queryKey: orderKeys.list(filters),
-        queryFn: () => fetchOrders(filters),
+        queryFn: ({ signal }) => fetchOrders(filters, signal),
         staleTime: LIST_STALE_TIME,
+        enabled,
     })
 }
 

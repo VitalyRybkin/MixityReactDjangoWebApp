@@ -78,14 +78,31 @@ jobs:
       - name: Install backend dependencies
         run: uv sync --frozen
 
+      - name: Prepare notification test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends redis-server nginx jq
+          docker compose version
+
       - name: Check for missing migrations
         run: uv run python manage.py makemigrations --check --dry-run
 
       - name: Run Django system checks
         run: uv run python manage.py check
 
-      - name: Run backend tests
+      - name: Run complete backend suite on SQLite
         run: make test
+
+      - name: Run notification integration tests on PostgreSQL 17 with real Redis
+        run: make test-notifications-integration
+
+      - name: Test release, rollback and monitoring with mocked commands
+        working-directory: .
+        run: python3 -m unittest discover -s deploy -p 'test_*.py'
+
+      - name: Check Nginx notification routing
+        working-directory: .
+        run: python3 deploy/nginx/check.py
 
 
   frontend-tests:
@@ -127,15 +144,21 @@ jobs:
       - backend-tests
       - frontend-tests
 
-    if: >
-      github.event_name == 'push' &&
-      github.ref == 'refs/heads/master'
+    if: >-
+      github.ref == 'refs/heads/master' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
 
     environment:
       name: production
       url: https://app.mixity.ru
 
     steps:
+      - name: Check out tested release helper
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
       - name: Configure SSH
         env:
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
@@ -159,156 +182,10 @@ jobs:
         run: |
           set -Eeuo pipefail
 
-          ssh \
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes \
             -i ~/.ssh/id_ed25519 \
             -p "${VPS_PORT:-22}" \
             "${VPS_USER}@${VPS_HOST}" \
-            'bash -se' <<'DEPLOY_SCRIPT'
-              set -Eeuo pipefail
-
-              PROJECT_DIR="/opt/MixityReactDjangoWebApp"
-              HEALTHCHECK_ATTEMPTS=30
-              HEALTHCHECK_INTERVAL=2
-
-              cd "$PROJECT_DIR"
-
-              PREVIOUS_COMMIT="$(git rev-parse HEAD)"
-              DEPLOY_STARTED=false
-
-              rollback() {
-                exit_code=$?
-
-                if [ "$DEPLOY_STARTED" != "true" ]; then
-                  echo "Deployment failed before repository update."
-                  exit "$exit_code"
-                fi
-
-                trap - ERR
-
-                echo "========================================"
-                echo "Deployment failed. Starting rollback..."
-                echo "Previous commit: $PREVIOUS_COMMIT"
-                echo "========================================"
-
-                git reset --hard "$PREVIOUS_COMMIT"
-
-                echo "Checking previous Docker Compose configuration..."
-                docker compose config --quiet
-
-                echo "Rebuilding previous application version..."
-                docker compose build
-
-                echo "Starting previous application version..."
-                docker compose up -d --remove-orphans
-
-                echo "Container status after rollback:"
-                docker compose ps
-
-                echo "Rollback completed."
-                exit "$exit_code"
-              }
-
-              trap rollback ERR
-
-              echo "Fetching latest changes..."
-              git fetch origin master
-
-              echo "Current commit:"
-              git rev-parse HEAD
-
-              echo "Incoming commit:"
-              git rev-parse origin/master
-
-              echo "Incoming commit details:"
-              git log origin/master -1 --oneline
-
-              DEPLOY_STARTED=true
-
-              echo "Updating master..."
-              git reset --hard origin/master
-
-              echo "Checking Docker Compose configuration..."
-              docker compose config --quiet
-
-              echo "Building application..."
-              docker compose build
-
-              echo "Starting application..."
-              docker compose up -d --remove-orphans
-
-              echo "Waiting for backend readiness..."
-
-              backend_ready=false
-
-              for attempt in $(seq 1 "$HEALTHCHECK_ATTEMPTS"); do
-                echo "Healthcheck attempt ${attempt}/${HEALTHCHECK_ATTEMPTS}..."
-
-                if docker compose ps --status running --services \
-                  | grep -qx "backend"; then
-                  if docker compose exec -T backend \
-                    python manage.py check >/dev/null 2>&1; then
-                    backend_ready=true
-                    break
-                  fi
-                fi
-
-                sleep "$HEALTHCHECK_INTERVAL"
-              done
-
-              if [ "$backend_ready" != "true" ]; then
-                echo "Backend did not become ready in time."
-                docker compose ps
-                docker compose logs --tail=100 backend
-                exit 1
-              fi
-
-              echo "Backend is ready."
-              
-              echo "Checking applied Django migrations..."
-              docker compose exec -T backend \
-                python manage.py migrate --check
-              
-              echo "All Django migrations are applied."
-              
-              echo "Checking public application..."
-              
-              public_ready=false
-              
-              for attempt in $(seq 1 10); do
-                echo "Public check ${attempt}/10..."
-              
-                if curl \
-                  --fail \
-                  --silent \
-                  --show-error \
-                  --max-time 15 \
-                  https://app.mixity.ru/ \
-                  >/dev/null; then
-                  public_ready=true
-                  break
-                fi
-              
-                sleep 3
-              done
-              
-              if [ "$public_ready" != "true" ]; then
-                echo "Public application is unavailable."
-                exit 1
-              fi
-              
-              echo "Public application is available."
-
-              echo "Container status:"
-              docker compose ps
-
-              echo "Removing unused images..."
-              docker image prune -f
-
-              trap - ERR
-
-              echo "========================================"
-              echo "Deployment completed successfully."
-              echo "Deployed commit:"
-              git rev-parse HEAD
-              echo "========================================"
-          DEPLOY_SCRIPT
+            "cd /opt/MixityReactDjangoWebApp && python3 -I -u - '$GITHUB_SHA'" \
+            < deploy/release.py

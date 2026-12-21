@@ -46,21 +46,30 @@ services:
       - mixity_network
 
   backend:
+    image: &backend_image mixity-backend:${MIXITY_BACKEND_TAG:-local}
+    pull_policy: never
     build:
       context: ./backend
       dockerfile: Dockerfile
 
     environment:
+      MIXITY_STARTUP_MODE: backend
+      MIXITY_HEALTH_HOST: "${MIXITY_HEALTH_HOST:-app.mixity.ru}"
       DJANGO_SEED_DATA: "True"
 
-    healthcheck:
+    healthcheck: &app_health
       test:
-        [
-          "CMD",
-          "python",
-          "-c",
-          "import urllib.request; req=urllib.request.Request('http://' + '127.0.0.1:8000/api/health/', headers={'X-Forwarded-Proto':'https'}); urllib.request.urlopen(req, timeout=5)"
-        ]
+        - CMD
+        - python
+        - -c
+        - |
+          import http.client, os, sys
+          port = 8001 if os.environ['MIXITY_STARTUP_MODE'] == 'daphne' else 8000
+          conn = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+          conn.request('GET', '/api/health/', headers={
+              'Host': os.environ['MIXITY_HEALTH_HOST'], 'X-Forwarded-Proto': 'https',
+          })
+          sys.exit(conn.getresponse().status != 200)
       interval: 30s
       timeout: 10s
       retries: 3
@@ -76,14 +85,15 @@ services:
 
     pids_limit: 128
 
-    logging:
+    logging: &app_logging
       driver: json-file
       options:
         max-size: "10m"
         max-file: "5"
 
-    env_file:
+    env_file: &app_env
       - ./backend/.env.docker
+      - ./backend/credentials/notifications/app.env
 
     depends_on:
       db:
@@ -102,8 +112,96 @@ services:
 
     networks:
       - mixity_network
+      - notification_network
+
+  redis:
+    image: redis:7.4.12-alpine
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    logging: *app_logging
+    mem_limit: ${MIXITY_REDIS_MEMORY_LIMIT:-256m}
+    environment:
+      REDIS_MAXMEMORY: ${MIXITY_REDIS_MAXMEMORY:-128mb}
+    # Cover the image's /data volume with ephemeral storage.
+    tmpfs:
+      - /data:size=16m
+    secrets:
+      - redis_password
+    # Read the host-owned secret before the official entrypoint drops privileges.
+    # Only the password hash enters the Redis configuration, via stdin.
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        test -s /run/secrets/redis_password
+        hash=$$(sha256sum < /run/secrets/redis_password)
+        exec docker-entrypoint.sh redis-server - --maxmemory "$$REDIS_MAXMEMORY" <<EOF
+        user default reset on #$${hash%% *} ~* &* +@all -@admin -flushall -flushdb
+        save ""
+        appendonly no
+        maxmemory-policy noeviction
+        EOF
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'test "$$(REDISCLI_AUTH="$$(cat /run/secrets/redis_password)" redis-cli -e ping 2>&1)" = PONG'
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - notification_network
+
+  daphne:
+    image: *backend_image
+    pull_policy: never
+    env_file: *app_env
+    environment:
+      MIXITY_STARTUP_MODE: daphne
+      DAPHNE_DB_CONNECT_TIMEOUT: "${DAPHNE_DB_CONNECT_TIMEOUT:-2}"
+      DAPHNE_DB_STATEMENT_TIMEOUT_MS: "${DAPHNE_DB_STATEMENT_TIMEOUT_MS:-2000}"
+      DAPHNE_DB_LOCK_TIMEOUT_MS: "${DAPHNE_DB_LOCK_TIMEOUT_MS:-500}"
+      MIXITY_HEALTH_HOST: "${MIXITY_HEALTH_HOST:-app.mixity.ru}"
+    command:
+      - daphne
+      - -b
+      - 0.0.0.0
+      - -p
+      - "8001"
+      - --websocket-max-message-size
+      - "8192"
+      - --websocket-max-frame-size
+      - "8192"
+      - --ping-interval
+      - "20"
+      - --ping-timeout
+      - "30"
+      - backend.asgi:application
+    expose:
+      - "8001"
+    depends_on:
+      backend:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck: *app_health
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    logging: *app_logging
+    networks:
+      - mixity_network
+      - notification_network
 
   frontend:
+    image: mixity-frontend:${MIXITY_FRONTEND_TAG:-local}
+    pull_policy: never
     build:
       context: ./frontend
       dockerfile: Dockerfile
@@ -154,3 +252,10 @@ volumes:
 networks:
   mixity_network:
     driver: bridge
+  notification_network:
+    driver: bridge
+    internal: true
+
+secrets:
+  redis_password:
+    file: ./backend/credentials/notifications/redis_password

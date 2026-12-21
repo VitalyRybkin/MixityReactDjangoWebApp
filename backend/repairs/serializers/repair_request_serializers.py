@@ -3,6 +3,7 @@ from decimal import Decimal, localcontext
 from django.db import transaction
 from rest_framework import serializers
 
+from notifications.services.business_events import notify_request_created
 from order.models import ConstructionObject
 from order.models.rental_contract import RentalContract
 from order.serializers.customer_serializers import BaseCustomerObjectsSerializer
@@ -328,6 +329,7 @@ class RepairRequestWriteSerializer(serializers.ModelSerializer):
             specifications_data,
         )
 
+        notify_request_created(repair_request)
         return repair_request
 
     @transaction.atomic

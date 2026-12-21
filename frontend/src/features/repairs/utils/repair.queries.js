@@ -108,13 +108,13 @@ const getRepairRequestFilterParams = ({
     return params
 }
 
-export const fetchRepairRequests = async (filters = {}) => {
+export const fetchRepairRequests = async (filters = {}, signal) => {
     const params = getRepairRequestFilterParams(filters)
 
     if (filters.page) params.page = filters.page
     if (filters.pageSize) params.page_size = filters.pageSize
 
-    const response = await api.get(repairRequestsApiPaths.listCreate(), { params })
+    const response = await api.get(repairRequestsApiPaths.listCreate(), { params, signal })
 
     return response.data
 }
@@ -212,7 +212,7 @@ export function useDeleteRepairCompany() {
 export function useGetRepairRequests(filters) {
     return useQuery({
         queryKey: repairRequestsKeys.list(filters),
-        queryFn: () => fetchRepairRequests(filters),
+        queryFn: ({ signal }) => fetchRepairRequests(filters, signal),
         staleTime: LIST_STALE_TIME,
     })
 }
