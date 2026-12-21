@@ -8,11 +8,13 @@ import json
 import os
 import re
 import shutil
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
 import time
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote
 
@@ -195,9 +197,123 @@ def validate_target(target):
         )
 
 
-def image_id(reference):
+def engine_get(endpoint, path, *, missing_ok=False):
+    # The CLI does not expose image inspect's manifests=true option. Never log
+    # responses, error bodies or request paths (inspect can include secrets).
+    connection = http.client.HTTPConnection("localhost", timeout=10)
+    try:
+        connection.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        connection.sock.settimeout(10)
+        connection.sock.connect(endpoint)
+        connection.request("GET", path)
+        response = connection.getresponse()
+        if response.status == 404 and missing_ok:
+            return None
+        require(response.status == 200, "Docker Engine inspection failed")
+        result = json.loads(response.read())
+        require(isinstance(result, dict), "Invalid Docker Engine response")
+        return result
+    except (OSError, ValueError, http.client.HTTPException):
+        raise ReleaseError("Cannot read local Docker Engine metadata") from None
+    finally:
+        connection.close()
+
+
+@lru_cache(maxsize=1)
+def manifest_store():
+    # Cache only the endpoint for this invocation, never image/tag resolutions.
+    status = json.loads(run("docker", "info", "--format", "{{json .DriverStatus}}"))
+    require(isinstance(status, list), "Missing Docker image storage information")
+    drivers = [entry for entry in status if entry[:1] == ["driver-type"]]
+    if not drivers:
+        return None
+    require(
+        drivers == [["driver-type", "io.containerd.snapshotter.v1"]],
+        "Unsupported Docker image store",
+    )
+    host = run("docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
+    require(
+        host.startswith("unix:///"), "Containerd inspection requires a local Docker Unix socket"
+    )
+    endpoint = host.removeprefix("unix://")
+    version = engine_get(endpoint, "/version")
+    api = os.environ.get("DOCKER_API_VERSION") or version.get("ApiVersion", "")
+    require(re.fullmatch(r"1[.][0-9]+", api), "Invalid Docker Engine API version")
+    prefix = f"/v{api}"
+    daemon = run("docker", "info", "--format", "{{.ID}}")
+    require(
+        daemon and engine_get(endpoint, prefix + "/info").get("ID") == daemon,
+        "Docker context and Engine do not match",
+    )
+    arch = version.get("Arch")
+    require(
+        version.get("Os") == "linux" and arch in ("amd64", "arm64"), "Unsupported Docker platform"
+    )
+    return endpoint, prefix, arch
+
+
+def native_platform(platform, arch):
+    return (
+        isinstance(platform, dict)
+        and platform.get("os") == "linux"
+        and platform.get("architecture") == arch
+        and platform.get("variant", "") in ("", "v8" if arch == "arm64" else "v1")
+    )
+
+
+def platform_manifest(image, identity, arch):
+    descriptor = image.get("Descriptor")
+    require(
+        image.get("Id") == identity
+        and (descriptor is None or descriptor.get("digest") == identity),
+        "Docker image identity changed",
+    )
+    # Require a unique runnable variant even if the index also holds attestations.
+    candidates = []
+    for item in image.get("Manifests") or []:
+        require(isinstance(item, dict), "Malformed manifest summary")
+        if item.get("Kind") != "image":
+            continue
+        platform = (item.get("ImageData") or {}).get("Platform") or {}
+        if not native_platform(platform, arch):
+            continue
+        descriptor = item.get("Descriptor") or {}
+        digest = descriptor.get("digest")
+        require(
+            isinstance(digest, str)
+            and IMAGE.fullmatch(digest)
+            and item.get("ID") == digest
+            and item.get("Available") is True
+            and descriptor.get("platform", platform) == platform,
+            "Unavailable or conflicting platform manifest",
+        )
+        candidates.append(digest)
+    require(len(candidates) == 1, "Expected exactly one native image manifest")
+    return candidates[0]
+
+
+def inspect_image(reference):
     value = run("docker", "image", "inspect", "--format", "{{.Id}}", reference)
-    require(IMAGE.fullmatch(value), f"Invalid local image identity for {reference}")
+    require(IMAGE.fullmatch(value), "Invalid local image identity")
+    return value
+
+
+def local_manifest(value):
+    endpoint, prefix, arch = manifest_store()
+    image = engine_get(endpoint, f"{prefix}/images/{value}/json?manifests=true")
+    return platform_manifest(image, value, arch)
+
+
+def image_id(reference, *, manifest=None):
+    value = inspect_image(reference)
+    if reference != value:
+        require(
+            not IMAGE.fullmatch(reference) and inspect_image(value) == value,
+            "Local image ID is not independently resolvable",
+        )
+    if manifest_store():
+        native = local_manifest(value)
+        require(manifest is None or manifest == native, "Container platform manifest differs")
     return value
 
 
@@ -215,10 +331,56 @@ def container(service, compose=COMPOSE, *, optional=False):
     return cid
 
 
-def container_image(service, cid):
-    value = run("docker", "inspect", "--format", "{{.Image}}", cid)
-    require(IMAGE.fullmatch(value), f"Invalid container image for {service}")
-    return value
+def container_image(service, cid, *, rebuilt=None, references=None):
+    raw = run("docker", "inspect", "--format", "{{.Image}}", cid)
+    require(IMAGE.fullmatch(raw), f"Invalid container image for {service}")
+    store = manifest_store()
+    if not store:
+        return image_id(raw)
+
+    endpoint, prefix, arch = store
+    data = engine_get(endpoint, f"{prefix}/containers/{quote(cid, safe='')}/json")
+    config = data.get("Config") or {}
+    require(
+        (config.get("Labels") or {}).get("com.docker.compose.service") == service,
+        f"Unexpected Compose service for {service}",
+    )
+    descriptor = data.get("ImageManifestDescriptor") or {}
+    digest = descriptor.get("digest")
+    platform = descriptor.get("platform")
+    require(
+        data.get("Image") == raw
+        and isinstance(digest, str)
+        and IMAGE.fullmatch(digest)
+        and (platform is None or native_platform(platform, arch)),
+        f"Invalid container platform manifest for {service}",
+    )
+    direct = engine_get(endpoint, f"{prefix}/images/{raw}/json?manifests=true", missing_ok=True)
+    if direct is not None:
+        require(
+            platform_manifest(direct, raw, arch) == digest and inspect_image(raw) == raw,
+            f"Conflicting direct image for {service}",
+        )
+        return raw
+
+    # Only a definitive local miss permits the original name as a lookup hint.
+    # It cannot establish identity without the container's actual manifest.
+    reference = config.get("Image")
+    require(
+        isinstance(reference, str) and reference and not reference.startswith("-"),
+        f"Missing container image reference for {service}",
+    )
+    if references is not None:
+        references[service] = reference
+    if rebuilt and reference == rebuilt[0]:
+        # A same-SHA build intentionally moved this tag. Both immutable IDs
+        # and the retained alias were verified under the release lock.
+        _, previous, target = rebuilt
+        require(inspect_image(reference) == target, f"Rebuilt tag changed for {service}")
+        matches = [value for value in {previous, target} if local_manifest(value) == digest]
+        require(len(matches) == 1, f"Cannot distinguish rebuilt images for {service}")
+        return matches[0]
+    return image_id(reference, manifest=digest)
 
 
 def running_container(service, compose=COMPOSE):
@@ -258,18 +420,29 @@ def retained_overrides(images):
     return {"services": overrides}
 
 
-def snapshot(directory, target):
-    previous = run("git", "rev-parse", "HEAD")
-    require(SHA.fullmatch(previous), "Invalid deployed commit")
+def application_images(*, references=None):
     services = set(run(*COMPOSE, "config", "--services").split())
     apps = APPS + SOCKETS if services.intersection(SOCKETS) else APPS
     require(services.issuperset(apps), "Incomplete Compose service list")
-    images = {name: container_image(name, container(name)) for name in apps}
+    images = {name: container_image(name, container(name), references=references) for name in apps}
     validate_images(images, legacy_allowed=True)
+    return images
+
+
+def snapshot(directory, target, *, references=None):
+    previous = run("git", "rev-parse", "HEAD")
+    require(SHA.fullmatch(previous), "Invalid deployed commit")
+    images = application_images()
     # Legacy Compose used implicit names. Keep aliases even on same-SHA rebuilds.
     overrides = retained_overrides(images)
     for service, digest in images.items():
-        run("docker", "image", "tag", digest, overrides["services"][service]["image"])
+        tag = overrides["services"][service]["image"]
+        run("docker", "image", "tag", digest, tag)
+        require(image_id(tag) == digest, f"Retained tag verification failed for {service}")
+    require(
+        application_images(references=references) == images,
+        "Application images changed during retention",
+    )
     record = {"previous": previous, "target": target, "images": images}
     atomic_json(directory / "previous.json", record)
     atomic_json(directory / "images.json", overrides)
@@ -533,13 +706,29 @@ def deployment_preflight():
     )
 
 
-def verified_rollback(directory, record, changed):
+def restore_rebuilt_tags(directory, images, rebuilt):
+    # No replacement was requested. Prove that every service still uses its
+    # original image before repairing any name needed by later inspections.
+    check_retained(directory, images)
+    for service, previous in images.items():
+        build = rebuilt.get("backend" if service == "daphne" else service)
+        current = container_image(service, running_container(service), rebuilt=build)
+        require(current == previous, f"Unexpected image for {service} before activation")
+    for reference, previous, built in rebuilt.values():
+        require(inspect_image(reference) == built, "Rebuilt tag changed before restoration")
+        run("docker", "image", "tag", previous, reference)
+        require(image_id(reference) == previous, "Restored SHA tag verification failed")
+
+
+def verified_rollback(directory, record, changed, *, rebuilt=None):
     state = directory / "state.json"
     try:
         # Before activation, preparing already blocks another deployment even
         # when a full disk prevents further writes.
         if changed:
             atomic_json(state, "rolling_back")
+        elif rebuilt:
+            restore_rebuilt_tags(directory, record["images"], rebuilt)
         rollback(directory, record, changed)
     except (Exception, KeyboardInterrupt):
         atomic_json(state, "rollback_failed")
@@ -678,8 +867,12 @@ def recovery_record(directory):
     for service, digest in images.items():
         cid = container(service, optional=service not in old)
         if cid is not None:
+            rebuilt = None
+            if previous == target and service in old and service != "redis":
+                repository = "frontend" if service == "frontend" else "backend"
+                rebuilt = (f"mixity-{repository}:{target}", old[service], digest)
             require(
-                container_image(service, cid) in (digest, old.get(service)),
+                container_image(service, cid, rebuilt=rebuilt) in (digest, old.get(service)),
                 f"Unexpected image for {service}",
             )
 
@@ -726,7 +919,9 @@ def deploy(target):
     run(*COMPOSE, "exec", "-T", "db", "sh", "-ec", "pg_dump --version && pg_restore --version")
     directory = Path(tempfile.mkdtemp(prefix=target + "-", dir=STATE))
     print(f"Release record: {directory}")
-    record = snapshot(directory, target)
+    references = {}
+    rebuilt = {}
+    record = snapshot(directory, target, references=references)
     atomic_json(directory / "state.json", "preparing")
     atomic_json(STATE / "current.json", {"attempt": directory.name})
     changed = False
@@ -741,6 +936,16 @@ def deploy(target):
             require(remaining > 0, "Application image build deadline exceeded")
             print(f"Building {application} image for {target}")
             run(*COMPOSE, "build", application, timeout=remaining)
+            # Only a containerd fallback tied to this exact SHA tag needs repair.
+            reference = f"mixity-{application}:{target}"
+            consumers = ("backend", "daphne") if application == "backend" else ("frontend",)
+            if record["previous"] == target and any(
+                references.get(s) == reference for s in consumers
+            ):
+                previous = record["images"][application]
+                built = image_id(reference)
+                if built != previous:
+                    rebuilt[application] = (reference, previous, built)
         run(*COMPOSE, "pull", "--policy", "missing", "redis", timeout=300)
         images = target_images(target)
         disk_check(STATE, docker_root)
@@ -753,7 +958,7 @@ def deploy(target):
     except (Exception, KeyboardInterrupt) as failure:
         print(f"Release failed: {failure}", file=sys.stderr)
         try:
-            verified_rollback(directory, record, changed)
+            verified_rollback(directory, record, changed, rebuilt=rebuilt)
         except (Exception, KeyboardInterrupt) as error:
             raise ReleaseError(f"ROLLBACK FAILED: {error}. Owner intervention required.") from None
         raise ReleaseError("Deployment failed. Previous application verified.") from None
@@ -763,6 +968,13 @@ def deploy(target):
 
 
 def main(args):
+    manifest_store.cache_clear()
+    if args == ["inspect-images"]:
+        images = application_images()
+        require(application_images() == images, "Application images changed during inspection")
+        for service, digest in images.items():
+            print(f"{service} eligible for retention: {digest}")
+        return
     STATE.mkdir(parents=True, mode=0o700, exist_ok=True)
     with (STATE / "lock").open("a") as lock:
         try:
@@ -778,7 +990,9 @@ def main(args):
                 os.setpgid(0, 0)
             deploy(args[0])
         else:
-            raise ReleaseError("Expected a release SHA or (rollback|recover) RECORD_DIRECTORY")
+            raise ReleaseError(
+                "Expected inspect-images, a release SHA or (rollback|recover) RECORD_DIRECTORY"
+            )
 
 
 if __name__ == "__main__":
@@ -787,7 +1001,7 @@ if __name__ == "__main__":
         main(sys.argv[1:])
     except ReleaseError as error:
         sys.exit(str(error))
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         sys.exit(
             f"Release operation failed ({type(error).__name__}). Check records and permissions."
         )

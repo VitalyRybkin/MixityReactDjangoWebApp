@@ -3,13 +3,16 @@
 import contextlib
 import fcntl
 import hashlib
+import http.server
 import io
 import itertools
 import json
 import os
+import socketserver
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -24,6 +27,32 @@ CURRENT = {
     "redis": "sha256:" + "5" * 64,
 }
 CURRENT["daphne"] = CURRENT["backend"]
+
+
+# (container Image, local inspect Id, platform manifest) from the legacy preflight.
+LEGACY = {
+    "backend": (
+        "sha256:345830061841b429a735dd7fd2dede35a5c19d8199d7c01747d6fcafa6a436dc",
+        "sha256:bf05db355ee44417ff07a10a1764cec123ba26bee34fe6287e162ce553052a71",
+        "sha256:ea4ef6e88c72c7fd0f23ba94bb559f09f1d230a3753252f46180bc17d330f526",
+    ),
+    "frontend": (
+        "sha256:e1c38daa9b7a13bba771e392cc36a8c4aa57ebc685ef43e9d7b47ea8351c0fce",
+        "sha256:ef480f1b51582e47874f5902542e62243a81cecce4f245b50033694ef7d18baf",
+        "sha256:563b04f8562ff67903c21f3311104f2b21bd7b724bb00d6dd99887c774b76ecd",
+    ),
+}
+
+
+def manifest_summary(digest, arch="amd64", os_name="linux"):
+    platform = {"os": os_name, "architecture": arch}
+    return {
+        "ID": digest,
+        "Kind": "image",
+        "Available": True,
+        "Descriptor": {"digest": digest, "platform": platform},
+        "ImageData": {"Platform": platform},
+    }
 
 
 class DeploymentTests(unittest.TestCase):
@@ -56,7 +85,10 @@ class DeploymentTests(unittest.TestCase):
             patch("release.os.killpg", side_effect=ProcessLookupError)
         )
         self.health = stack.enter_context(patch("release.public_health"))
+        release.manifest_store.cache_clear()
+        self.addCleanup(release.manifest_store.cache_clear)
         self.calls = []
+        self.raw = {}
         self.head = OLD
         self.old = PREVIOUS.copy()
         self.running = PREVIOUS.copy()
@@ -120,7 +152,8 @@ class DeploymentTests(unittest.TestCase):
         elif "com.docker.compose.oneoff" in args[-2]:
             value = "True" if args[-1] == "oneoff" else "False"
         elif "{{.Image}}" in args:
-            value = self.running[args[-1][3:]]
+            image = self.running[args[-1][3:]]
+            value = self.raw.get(image, image)
         elif "{{.State.Running}}" in args:
             value = "false" if args[-1][3:] in self.stopped else "true"
         elif "{{.State.Health.Status}}" in args:
@@ -131,8 +164,28 @@ class DeploymentTests(unittest.TestCase):
         elif args[-1] == release.REDIS_PROBE:
             self.assertEqual(args[-6:-4], ("exec", "-T"))
             self.assertLessEqual(kwargs["timeout"], 10)
+        elif "{{json .DriverStatus}}" in args:
+            value = '[["driver-type","io.containerd.snapshotter.v1"]]' if self.raw else "[]"
+        elif "{{.Endpoints.docker.Host}}" in args:
+            value = self.endpoint
+        elif "{{.ID}}" in args:
+            value = "test-engine"
+        elif "build" in args and self.raw:
+            service = args[-1]
+            self.names[f"mixity-{service}:{NEW}"] = CURRENT[service]
+        elif "tag" in args and self.raw:
+            if args[-1] in self.names:
+                self.names[args[-1]] = args[-2]
+            else:
+                self.tags[args[-1]] = args[-2]
         elif "{{.Id}}" in args:
-            if args[-1].startswith("mixity-retained-"):
+            if self.raw and args[-1] in self.names:
+                value = self.names[args[-1]]
+            elif self.raw and args[-1] in self.tags:
+                value = self.tags[args[-1]]
+            elif args[-1].startswith("sha256:"):
+                value = args[-1]
+            elif args[-1].startswith("mixity-retained-"):
                 value = "sha256:" + args[-1].split(":")[1]
             else:
                 value = CURRENT[args[-1].split(":")[0].removeprefix("mixity-")]
@@ -154,6 +207,8 @@ class DeploymentTests(unittest.TestCase):
                 tag = overlay["services"][service]["image"]
                 self.assertIn(("docker", "image", "tag", self.old[service], tag), self.calls)
                 self.running[service] = self.old[service]
+                if self.raw:
+                    self.refs[self.old[service]] = tag
             else:
                 self.running[service] = CURRENT[service]
         elif "stop" in args:
@@ -173,6 +228,370 @@ class DeploymentTests(unittest.TestCase):
     def previous_notifications(self):
         self.old.update(redis="sha256:" + "6" * 64, daphne=PREVIOUS["backend"])
         self.running.update(self.old)
+
+    def containerd(self, legacy=False):
+        if legacy:
+            self.old = {name: index for name, (_, index, _) in LEGACY.items()}
+            self.running = self.old.copy()
+        else:
+            self.previous_notifications()
+        self.endpoint = "unix:///isolated/docker.sock"
+        self.daemon = "test-engine"
+        self.raw = {}
+        self.refs = {}
+        self.local = {}
+        self.descriptors = {}
+        self.names = {}
+        self.tags = {}
+        for service, image in list(self.old.items()) + list(CURRENT.items()):
+            if image in self.raw:
+                continue
+            name = "mixityreactdjangowebapp-" + service
+            if legacy and service in LEGACY and image == LEGACY[service][1]:
+                raw, _, digest = LEGACY[service]
+            else:
+                raw = "sha256:" + hashlib.sha256(image.encode()).hexdigest()
+                digest = "sha256:" + hashlib.sha256(raw.encode()).hexdigest()
+                name = "local-" + image.split(":")[1]
+            self.raw[image] = raw
+            self.refs[image] = name
+            self.names[name] = image
+            self.descriptors[image] = {"digest": digest}
+            unknown = manifest_summary("sha256:" + "f" * 64, "unknown", "unknown")
+            self.local[image] = {
+                "Id": image,
+                "Manifests": [unknown, manifest_summary(digest), dict(unknown, Kind="attestation")],
+            }
+        engine = patch("release.engine_get", side_effect=self.engine)
+        self.api = engine.start()
+        self.addCleanup(engine.stop)
+
+    def engine(self, endpoint, path, *, missing_ok=False):
+        self.assertEqual(endpoint, "/isolated/docker.sock")
+        if path == "/version":
+            return {"Os": "linux", "Arch": "amd64", "ApiVersion": "1.57"}
+        if path == "/v1.57/info":
+            return {"ID": self.daemon}
+        if path.startswith("/v1.57/containers/"):
+            service = path.split("/")[3].removeprefix("id-")
+            image = self.running[service]
+            return {
+                "Image": self.raw[image],
+                "Config": {
+                    "Image": self.refs[image],
+                    "Env": ["synthetic"],
+                    "Labels": {"com.docker.compose.service": service},
+                },
+                "ImageManifestDescriptor": self.descriptors.get(image),
+            }
+        self.assertTrue(path.endswith("/json?manifests=true"))
+        digest = path.split("/")[3]
+        if digest not in self.local:
+            self.assertTrue(missing_ok)
+            return None
+        return self.local[digest]
+
+    def test_read_only_preflight_resolves_measured_stopped_legacy_images(self):
+        self.containerd(legacy=True)
+        self.stopped.update(LEGACY)
+        with patch.object(release, "STATE", release.STATE / "unused") as state:
+            release.main(["inspect-images"])
+            self.assertFalse(state.exists())
+        for service, (raw, image, _) in LEGACY.items():
+            self.assertIn(f"{service} eligible for retention: {image}", self.output.getvalue())
+            self.api.assert_any_call(
+                "/isolated/docker.sock", f"/v1.57/images/{raw}/json?manifests=true", missing_ok=True
+            )
+            self.assertTrue(any(a[-1] == "mixityreactdjangowebapp-" + service for a in self.calls))
+        for args in self.calls:
+            self.assertEqual(args[0], "docker")
+            self.assertTrue(set(args) & {"inspect", "info", "ps", "config"})
+
+    def test_containerd_legacy_upgrade_and_manual_rollback(self):
+        self.containerd(legacy=True)
+        release.deploy(NEW)
+        directory = next(release.STATE.glob("*/previous.json")).parent
+        self.assertEqual(json.loads((directory / "previous.json").read_text())["images"], self.old)
+        for service, (raw, image, _) in LEGACY.items():
+            tag = release.retained_overrides(self.old)["services"][service]["image"]
+            self.assertEqual(self.tags[tag], image)
+            self.assertFalse(any("tag" in a and raw in a for a in self.calls))
+        self.stopped.update(CURRENT)
+        release.manual_rollback(directory)
+        self.assertEqual(self.running, self.old)
+        self.assertEqual(self.head, OLD)
+
+    def test_containerd_notification_automatic_rollback_and_shared_image(self):
+        self.containerd()
+        self.break_command = lambda args: args[-1] == "--check" and self.head == NEW
+        with self.assertRaisesRegex(release.ReleaseError, "Previous application verified"):
+            release.deploy(NEW)
+        self.assertEqual(self.running, self.old)
+        self.running["daphne"] = CURRENT["backend"]
+        with self.assertRaisesRegex(release.ReleaseError, "images differ"):
+            release.application_images()
+
+    def same_sha_build(self):
+        self.containerd()
+        self.head = NEW
+        for service in release.APPS:
+            reference = f"mixity-{service}:{NEW}"
+            self.refs[self.old[service]] = reference
+            self.names[reference] = self.old[service]
+
+    def test_same_sha_frontend_build_failure_permits_inspection_and_retry(self):
+        self.same_sha_build()
+        self.break_command = lambda args: args[-2:] == ("build", "frontend")
+        with self.assertRaisesRegex(release.ReleaseError, "Previous application verified"):
+            release.deploy(NEW)
+        self.assertIn("Command failed: build", self.output.getvalue())
+        self.assertEqual(self.running, self.old)
+        self.assertFalse(any("up" in args or "stop" in args for args in self.calls))
+        self.assertEqual(
+            json.loads(next(release.STATE.glob("*/state.json")).read_text()), "rolled_back"
+        )
+        release.main(["inspect-images"])
+        for name, image in self.old.items():
+            self.assertIn(f"{name} eligible for retention: {image}", self.output.getvalue())
+        self.break_command = lambda args: False
+        release.deploy(NEW)
+        self.assertEqual(self.running, CURRENT)
+
+    def assert_rebuild_rolled_back(self, failure):
+        with self.assertRaisesRegex(release.ReleaseError, "Previous application verified"):
+            release.deploy(NEW)
+        self.assertIn(failure, self.output.getvalue())
+        self.assertEqual(self.running, self.old)
+        self.assertEqual(self.head, NEW)
+        self.assertFalse(any("up" in args or "stop" in args for args in self.calls))
+        self.assertEqual(
+            json.loads(next(release.STATE.glob("*/state.json")).read_text()), "rolled_back"
+        )
+        self.assertEqual([call.args for call in self.health.call_args_list], [(False,), (True,)])
+        self.assertEqual(
+            [a[-4] for a in self.calls if a[-1] == release.REDIS_PROBE], ["backend", "daphne"]
+        )
+        for service in release.APPS:
+            tag = f"mixity-{service}:{NEW}"
+            self.assertEqual(self.names[tag], self.old[service])
+            self.assertIn(("docker", "image", "tag", self.old[service], tag), self.calls)
+        release.main(["inspect-images"])
+
+    def test_same_sha_backup_validation_failure_restores_both_tags(self):
+        self.same_sha_build()
+        self.toc = "missing migrations"
+        self.assert_rebuild_rolled_back("Archive lacks the Django migrations table")
+
+    def test_same_sha_disk_failure_after_backup_restores_both_tags(self):
+        self.same_sha_build()
+
+        def run_out_of_space(args):
+            if "--file=/dev/null" in args:
+                self.free.free = 1
+            return False
+
+        self.break_command = run_out_of_space
+        self.assert_rebuild_rolled_back("GiB available")
+        self.assertEqual(next(release.STATE.glob("*/database.dump")).read_bytes(), self.dump)
+
+    def test_same_sha_unexpected_daphne_image_rejected_before_retagging(self):
+        self.same_sha_build()
+
+        def replace_daphne(args):
+            if args[-2:] == ("build", "frontend"):
+                self.running["daphne"] = CURRENT["backend"]
+                return True
+            return False
+
+        self.break_command = replace_daphne
+        with self.assertRaisesRegex(
+            release.ReleaseError, "ROLLBACK FAILED: Unexpected image for daphne"
+        ):
+            release.deploy(NEW)
+        self.assertEqual(self.names[f"mixity-backend:{NEW}"], CURRENT["backend"])
+
+    def test_same_sha_rebuild_requires_retained_alias(self):
+        self.same_sha_build()
+        missing = release.retained_overrides(self.old)["services"]["backend"]["image"]
+
+        def fail(args):
+            if args[-2:] == ("build", "frontend"):
+                self.tags.pop(missing)
+                return True
+            return "inspect" in args and args[-1] == missing and missing not in self.tags
+
+        self.break_command = fail
+        with self.assertRaisesRegex(
+            release.ReleaseError, "ROLLBACK FAILED: Command failed: docker image"
+        ):
+            release.deploy(NEW)
+        self.assertEqual(self.names[f"mixity-backend:{NEW}"], CURRENT["backend"])
+
+    def test_same_sha_rebuild_rejects_ambiguous_prior_manifest(self):
+        self.same_sha_build()
+        self.local[CURRENT["backend"]]["Manifests"] = self.local[self.old["backend"]]["Manifests"]
+        self.break_command = lambda args: args[-2:] == ("build", "frontend")
+        with self.assertRaisesRegex(release.ReleaseError, "Cannot distinguish rebuilt images"):
+            release.deploy(NEW)
+        self.assertEqual(self.names[f"mixity-backend:{NEW}"], CURRENT["backend"])
+
+    def test_same_sha_rebuild_does_not_overwrite_unexpected_tag(self):
+        self.same_sha_build()
+        tag = f"mixity-backend:{NEW}"
+
+        def move(args):
+            if args[-2:] == ("build", "frontend"):
+                self.names[tag] = CURRENT["frontend"]
+                return True
+            return False
+
+        self.break_command = move
+        with self.assertRaisesRegex(release.ReleaseError, "Rebuilt tag changed"):
+            release.deploy(NEW)
+        self.assertEqual(self.names[tag], CURRENT["frontend"])
+
+    def test_different_sha_failed_build_leaves_target_tag_alone(self):
+        self.containerd()
+        self.break_command = lambda args: args[-2:] == ("build", "frontend")
+        with self.assertRaisesRegex(release.ReleaseError, "Previous application verified"):
+            release.deploy(NEW)
+        self.assertEqual(self.head, OLD)
+        self.assertEqual(self.names[f"mixity-backend:{NEW}"], CURRENT["backend"])
+        self.assertEqual(release.application_images(), self.old)
+
+    def test_containerd_mixed_recovery_checks_stopped_redis_and_preserves_attempt(self):
+        self.containerd()
+        self.head = NEW
+        directory = self.interrupt()
+        self.blocked()
+        # The old frontend kept the same SHA reference, now pointing at the rebuild.
+        old = self.old["frontend"]
+        self.refs[old] = f"mixity-frontend:{NEW}"
+        self.stopped.add("redis")
+        self.running["redis"] = CURRENT["frontend"]
+        self.refused(directory, "Unexpected image for redis")
+        self.running["redis"] = self.old["redis"]
+        release.recover(directory)
+        self.assertEqual(self.running, self.old)
+        self.refused(directory, "not awaiting")
+
+    def test_same_sha_rebuild_shared_manifest_is_ambiguous_between_distinct_indexes(self):
+        self.containerd()
+        self.head = NEW
+        directory = self.interrupt()
+        old = self.old["frontend"]
+        self.refs[old] = f"mixity-frontend:{NEW}"
+        self.local[CURRENT["frontend"]]["Manifests"] = self.local[old]["Manifests"]
+        self.refused(directory, "Cannot distinguish rebuilt images")
+
+    def test_unavailable_redis_target_fails_before_backup(self):
+        self.containerd()
+        self.local[CURRENT["redis"]]["Manifests"][1]["Available"] = False
+        with self.assertRaisesRegex(release.ReleaseError, "Previous application verified"):
+            release.deploy(NEW)
+        self.assertIn("Unavailable or conflicting", self.output.getvalue())
+        self.assertFalse(any("up" in args or "pg_restore" in args for args in self.calls))
+
+    def test_containerd_conflicting_index_descriptor_or_changed_service_label(self):
+        self.containerd(legacy=True)
+        image = self.local[self.old["backend"]]
+        image["Descriptor"] = {"digest": self.old["frontend"]}
+        with self.assertRaisesRegex(release.ReleaseError, "image identity changed"):
+            release.application_images()
+        with self.assertRaisesRegex(release.ReleaseError, "Unexpected Compose service"):
+            release.container_image("frontend", "id-backend")
+
+    def test_containerd_changed_latest_or_missing_container_descriptor(self):
+        self.containerd(legacy=True)
+        image = self.old["backend"]
+        self.names[self.refs[image]] = self.old["frontend"]
+        with self.assertRaisesRegex(release.ReleaseError, "manifest differs"):
+            release.application_images()
+        self.names[self.refs[image]] = image
+        for descriptor in (
+            None,
+            {},
+            {"digest": LEGACY["backend"][2][:-1]},
+            {"digest": LEGACY["backend"][2], "platform": {"os": "linux", "architecture": "arm64"}},
+        ):
+            self.descriptors[image] = descriptor
+            with self.assertRaisesRegex(release.ReleaseError, "Invalid container platform"):
+                release.application_images()
+
+    def test_containerd_rejects_ambiguous_unavailable_or_conflicting_manifests(self):
+        self.containerd(legacy=True)
+        _, image, digest = LEGACY["backend"]
+        unknown, valid, attestation = self.local[image]["Manifests"]
+        for manifests in (
+            [],
+            [unknown, attestation],
+            [valid, valid],
+            [valid, manifest_summary(CURRENT["redis"])],
+            [manifest_summary(digest, "arm64")],
+            [dict(valid, Available=False)],
+            [dict(valid, ID=digest[:-1])],
+            [dict(valid, Descriptor={})],
+            [dict(valid, Kind="attestation")],
+            [dict(valid, Available=1)],
+        ):
+            with self.subTest(manifests=manifests):
+                self.local[image]["Manifests"] = manifests
+                with self.assertRaises(release.ReleaseError):
+                    release.application_images()
+
+    def test_direct_containerd_id_requires_consistent_manifest_and_needs_no_name(self):
+        self.containerd(legacy=True)
+        image = self.old["backend"]
+        self.raw[image] = image
+        self.refs[image] = ""
+        self.assertEqual(release.container_image("backend", "id-backend"), image)
+        self.descriptors[image] = {"digest": LEGACY["frontend"][2]}
+        with self.assertRaisesRegex(release.ReleaseError, "Conflicting direct"):
+            release.application_images()
+
+    def test_missing_classic_image_does_not_fall_back_to_a_name(self):
+        self.break_command = lambda args: args[-1] == PREVIOUS["backend"]
+        with self.assertRaisesRegex(release.ReleaseError, "docker image"):
+            release.application_images()
+
+    def test_retention_rejects_tag_change_immediately(self):
+        self.containerd(legacy=True)
+
+        def retag(args):
+            if args[-1] in self.tags and "inspect" in args:
+                self.tags[args[-1]] = self.old["frontend"]
+            return False
+
+        self.break_command = retag
+        with self.assertRaisesRegex(release.ReleaseError, "Retained tag verification failed"):
+            release.deploy(NEW)
+        self.assertEqual(sum("tag" in a for a in self.calls), 1)
+        self.assertEqual(self.head, OLD)
+
+    def test_mutable_source_moving_during_retention_cannot_change_tag_source(self):
+        self.containerd(legacy=True)
+
+        def move(args):
+            if "tag" in args:
+                self.names[self.refs[self.old["backend"]]] = self.old["frontend"]
+            return False
+
+        self.break_command = move
+        with self.assertRaisesRegex(release.ReleaseError, "manifest differs"):
+            release.deploy(NEW)
+        self.assertEqual(set(self.tags.values()), set(self.old.values()))
+        self.assertEqual(self.head, OLD)
+
+    def test_wrong_context_or_remote_socket_rejected(self):
+        self.containerd(legacy=True)
+        self.endpoint = "ssh://example.invalid"
+        with self.assertRaisesRegex(release.ReleaseError, "Unix socket"):
+            release.application_images()
+        self.api.assert_not_called()
+        self.endpoint = "unix:///isolated/docker.sock"
+        self.daemon = "other"
+        with self.assertRaisesRegex(release.ReleaseError, "do not match"):
+            release.application_images()
 
     def interrupt(self, before="frontend"):
         def terminate(args):
@@ -800,6 +1219,42 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(self.head, OLD)
         self.assertEqual(self.running, PREVIOUS)
         self.assertEqual(sum("build" in a for a in self.calls), len(release.APPS))
+
+
+class EngineTransportTests(unittest.TestCase):
+    def test_unix_socket_get_only_and_not_found_is_distinct_from_engine_failure(self):
+        requests = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                requests.append(self.path)
+                code = {"/version": 200, "/missing": 404}.get(self.path, 500)
+                self.send_response(code)
+                self.end_headers()
+                self.wfile.write(b'{"ApiVersion":"1.57"}' if code == 200 else b"private")
+
+        with tempfile.TemporaryDirectory() as root:
+            endpoint = str(Path(root) / "engine.sock")
+            with socketserver.UnixStreamServer(endpoint, Handler) as server:
+                thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+                thread.start()
+                try:
+                    self.assertEqual(
+                        release.engine_get(endpoint, "/version"), {"ApiVersion": "1.57"}
+                    )
+                    self.assertIsNone(release.engine_get(endpoint, "/missing", missing_ok=True))
+                    with self.assertRaisesRegex(release.ReleaseError, "inspection failed"):
+                        release.engine_get(endpoint, "/missing")
+                    with self.assertRaisesRegex(release.ReleaseError, "inspection failed") as error:
+                        release.engine_get(endpoint, "/error", missing_ok=True)
+                    self.assertNotIn("private", str(error.exception))
+                finally:
+                    server.shutdown()
+                    thread.join(timeout=2)
+        self.assertEqual(requests, ["/version", "/missing", "/missing", "/error"])
 
 
 class ReleaseProcessTests(unittest.TestCase):

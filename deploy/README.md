@@ -58,6 +58,67 @@ permissions on the affected source paths individually. Avoid recursive
 permission changes. A separate account also needs authorized Docker and
 Compose environment access.
 
+## Read-only image preflight
+
+Before an upgrade, suspend concurrent deployment and tagging. On the trusted
+workstation, use the reviewed helper file and the owner's existing trusted
+SSH configuration. Set `DEPLOY_HOST` to the deployment account's SSH alias.
+The following streams the file on standard input, including when the legacy
+checkout has no release helper.
+
+```bash
+ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "${DEPLOY_HOST:?}" \
+  'cd /opt/MixityReactDjangoWebApp && python3 -I -B -u - inspect-images' \
+  < deploy/release.py
+```
+
+With a reviewed helper already available locally on the host, run
+`python3 -I -B -u /path/to/reviewed/release.py inspect-images` from the
+deployment checkout. Use the same Compose project and Docker context as the
+actual deployment. No Git operation, release lock, record, tag, build, pull,
+container change or database access is performed. Inspect output is restricted
+to service names and full resolved IDs or a sanitized failure.
+
+Require exit status zero and an eligible ID for backend and frontend on legacy,
+plus Redis and Daphne when configured. The helper resolves the services twice
+to detect changes. Stopped containers can be identified. This checks local
+eligibility only. It cannot prove tag write access or application readiness.
+On refusal, stop and check the daemon, original project, platform manifests
+and immutable IDs privately. Never print environment dumps or create replacement
+tags to force a match.
+
+### Local image identities
+
+* With the classic store, the container's full image ID must resolve locally
+  to itself. With Docker's [containerd store](https://docs.docker.com/engine/storage/containerd/),
+  the [container manifest descriptor](https://docs.docker.com/reference/api/engine/version/v1.57/schemas/ContainerInspectResponse/)
+  identifies the actual platform manifest. The local image ID may identify
+  an OCI index containing that manifest and other descriptors.
+* The helper uses the effective Docker context's Unix socket and checks the
+  daemon ID against the CLI. It needs the Engine's
+  [image inspection API](https://docs.docker.com/reference/api/engine/version/v1.57/operations/ImageInspect/)
+  with `manifests=true`. The native platform must be Linux amd64 or arm64.
+  A direct lookup must agree with the running or stopped container. Only an
+  HTTP 404 for the raw ID permits lookup via the container's original image
+  reference. The candidate must resolve independently by its full local ID
+  and contain exactly one available native image manifest matching the
+  container digest. Attestations and unknown platforms cannot qualify.
+* Release records continue to store full local image IDs. Compare these with
+  resolved IDs, not blindly with raw container fields. Older records must
+  still validate exactly. During same-SHA recovery a rebuilt tag can point
+  at the target while an old container remains. The recorded previous and
+  target IDs must yield one unambiguous match for that service.
+* A same-SHA rebuild can move a tag still used to identify an unchanged
+  container. If deployment fails before activation, the helper checks retained
+  aliases and the original containers against their immutable IDs and native
+  manifests. It restores only affected SHA tags observed moving during successful
+  builds and verifies each tag before the normal readiness checks. This keeps
+  later inspection and snapshots usable without recreating containers. Ambiguous
+  manifests or another tag change require owner review.
+* Retention uses immutable source IDs, checks each new tag immediately and
+  repeats container resolution before recording the snapshot. Keep the
+  Docker context and references stable throughout the operation.
+
 ## What the workflow does
 
 The existing master push and manual dispatch gates, test dependencies,
@@ -73,7 +134,7 @@ an invalid image ID or different Gunicorn and Daphne images block the release.
 Investigate the project, container IDs and image history before proceeding.
 Never substitute a tag for a missing ID.
 
-Each attempt records the previous HEAD and container image IDs in
+Each attempt records the previous HEAD and resolved local image IDs in
 `~/.local/state/mixity/releases/<SHA>-<unique>/previous.json` and creates local
 retention tags with a matching `images.json` Compose override. Save the exact
 record path printed by the workflow. The legacy build-only services also get
@@ -184,7 +245,7 @@ general repair tool for an unknown deployment.
 2. As the deployment account in the original checkout, find the **exact**
    record path printed by that workflow. Compare `git rev-parse HEAD`,
    `git diff --quiet HEAD --`, `docker compose -f docker-compose.yml ps --all`
-   and image IDs (`docker inspect --format '{{.Image}}' CONTAINER_ID`) with
+   and resolved image identities (including platform manifests) with
    the records. Confirm the correct project, healthy original PostgreSQL and
    ClamAV containers, unchanged secrets, available retained images and backup.
    Never print container environments or expanded Compose configuration.
