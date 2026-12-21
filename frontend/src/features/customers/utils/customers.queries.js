@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import api from '../../../api.js'
 import { REFERENCE_STALE_TIME } from '../../../utils/query.constants.js'
+import { orderKeys } from '../../orders/utils/orders.queries.js'
 
 import { constructionObjectsApiPaths, customerApiPaths, rentalContractsApiPaths } from './customerApiPaths.js'
 
@@ -170,7 +171,10 @@ export function useCreateCustomer() {
     return useMutation({
         mutationFn: createCustomer,
         onSuccess: async () => {
-            await queryClient.invalidateQueries({ queryKey: customerKeys.all })
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: customerKeys.all }),
+                queryClient.invalidateQueries({ queryKey: orderKeys.resources() }),
+            ])
         },
     })
 }
@@ -182,6 +186,7 @@ export function useUpdateCustomer() {
         onSuccess: (_, { id }) =>
             Promise.all([
                 queryClient.invalidateQueries({ queryKey: customerKeys.list() }),
+                queryClient.invalidateQueries({ queryKey: orderKeys.resources() }),
                 queryClient.invalidateQueries({ queryKey: customerKeys.detail(id) }),
                 queryClient.invalidateQueries({ queryKey: ['object-detail', customerApiPaths.detail(id)] }),
             ]),
@@ -193,7 +198,10 @@ export function useDeleteCustomer() {
     return useMutation({
         mutationFn: deleteCustomer,
         onSuccess: async (id) => {
-            await queryClient.invalidateQueries({ queryKey: customerKeys.list() })
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: customerKeys.list() }),
+                queryClient.invalidateQueries({ queryKey: orderKeys.resources() }),
+            ])
             queryClient.removeQueries({ queryKey: customerKeys.detail(id) })
         },
     })

@@ -180,10 +180,121 @@ it('recovers when marking all read removes the current page and refreshes the co
     await click(bell())
     await click(action('Непрочитанные'))
     await click(action('Следующая страница'))
+    expect(dialog().textContent).toContain('Страница 2')
+    api.get.mockClear()
     await click(action('Прочитать все'))
     expect(api.post).toHaveBeenCalledWith(base + 'read-all/')
+    expect(api.get.mock.calls.filter(([url]) => url === base).map(([, config]) => config.params)).toEqual([
+        { page: 1, is_read: false },
+    ])
+    expect(api.get.mock.calls.filter(([url]) => url === countUrl)).toHaveLength(1)
     expect(dialog().textContent).toContain('Нет непрочитанных уведомлений')
     expect(action('Прочитать все').disabled).toBe(true)
+    expect(bell().textContent).toBe('')
+})
+
+it('restores unread page two after a failed bulk read and keeps the error visible', async () => {
+    rows = Array.from({ length: 11 }, (_, id) => ({ ...item, id: 11 - id, title: `Заявка №${11 - id}.` }))
+    api.post.mockRejectedValueOnce(new Error())
+    await renderBell()
+    await click(bell())
+    await click(action('Непрочитанные'))
+    await click(action('Следующая страница'))
+    expect(firstRow().textContent).toContain('Заявка №1.')
+    await click(action('Прочитать все'))
+
+    expect(dialog().querySelector('[role="alert"]').textContent).toContain('Не удалось прочитать все')
+    expect(dialog().textContent).toContain('Страница 2')
+    expect(dialog().querySelectorAll('li')).toHaveLength(1)
+    expect(firstRow().textContent).toContain('Заявка №1.')
+    expect(bell().textContent).toBe('11')
+})
+
+it('keeps all-history pagination on page two when marking notifications read', async () => {
+    rows = Array.from({ length: 11 }, (_, id) => ({ ...item, id: id + 1 }))
+    await renderBell()
+    await click(bell())
+    await click(action('Следующая страница'))
+    api.get.mockClear()
+    await click(action('Прочитать все'))
+
+    expect(dialog().textContent).toContain('Страница 2')
+    expect(dialog().querySelectorAll('li')).toHaveLength(1)
+    expect(firstRow().textContent).not.toContain('Новое')
+    expect(
+        api.get.mock.calls.some(
+            ([url, config]) => url === base && config.params.page === 2 && !('is_read' in config.params),
+        ),
+    ).toBe(true)
+})
+
+it('keeps a notification that arrives during bulk reading visible from the server refresh', async () => {
+    rows = Array.from({ length: 11 }, (_, id) => ({ ...item, id: id + 1 }))
+    let finishReadAll
+    api.post.mockImplementationOnce(async () => {
+        rows = rows.map((row) => ({ ...row, is_read: true }))
+        rows.push({ ...item, id: 99, title: 'Поступило во время чтения' })
+        await new Promise((resolve) => {
+            finishReadAll = resolve
+        })
+        return { data: { updated_count: 11 } }
+    })
+
+    await renderBell()
+    await click(bell())
+    await click(action('Непрочитанные'))
+    await click(action('Следующая страница'))
+    api.get.mockClear()
+    await click(action('Прочитать все'))
+
+    expect(action('Все').disabled).toBe(true)
+    expect(action('Следующая страница').disabled).toBe(true)
+    expect(api.get.mock.calls.filter(([url]) => url === base)).toHaveLength(0)
+    expect(bell().textContent).toBe('11')
+
+    // A socket invalidation while the POST is pending must skip the obsolete page.
+    await act(async () => {
+        await client.invalidateQueries({ queryKey: ['notifications'] })
+    })
+    expect(api.get.mock.calls.filter(([url]) => url === base)).toHaveLength(0)
+    expect(bell().textContent).toBe('1')
+
+    await act(async () => {
+        finishReadAll()
+        await Promise.resolve()
+    })
+
+    expect(api.get.mock.calls.filter(([url]) => url === base).map(([, config]) => config.params)).toEqual([
+        { page: 1, is_read: false },
+    ])
+    expect(dialog().textContent).toContain('Поступило во время чтения')
+    expect(bell().textContent).toBe('1')
+    expect(rows.find((row) => row.id === 99)?.is_read).toBe(false)
+})
+
+it('recovers from a cross-tab unread page 404 without retrying the invalid page', async () => {
+    rows = Array.from({ length: 11 }, (_, id) => ({ ...item, id: id + 1 }))
+    client.setDefaultOptions({ queries: { retry: 1, retryDelay: 0 } })
+    await renderBell()
+    await click(bell())
+    await click(action('Непрочитанные'))
+    await click(action('Следующая страница'))
+    expect(dialog().textContent).toContain('Страница 2')
+
+    rows = rows.map((row) => ({ ...row, is_read: true }))
+    await act(async () => {
+        await client.invalidateQueries({ queryKey: ['notifications'] })
+    })
+
+    const unreadPageTwoRequests = api.get.mock.calls.filter(
+        ([url, config]) => url === base && config.params.page === 2 && config.params.is_read === false,
+    )
+    expect(unreadPageTwoRequests).toHaveLength(2)
+    expect(dialog().textContent).toContain('Нет непрочитанных уведомлений')
+    expect(firstRow()).toBeNull()
+    expect(dialog().textContent).not.toContain('Страница')
+    expect(action('Предыдущая страница')).toBeUndefined()
+    expect(action('Следующая страница')).toBeUndefined()
     expect(bell().textContent).toBe('')
 })
 

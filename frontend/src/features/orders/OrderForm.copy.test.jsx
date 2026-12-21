@@ -1,16 +1,20 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { createMemoryRouter, RouterProvider } from 'react-router-dom'
+import { RouterProvider, createMemoryRouter } from 'react-router-dom'
 
 import { QueryClient, QueryClientProvider, defaultScheduler, notifyManager } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import api from '../../api.js'
+
 import OrderFormPage from './OrderForm.jsx'
 import { orderKeys } from './utils/orders.queries.js'
 
-vi.mock('../../api.js', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() } }))
+vi.mock('../../api.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
+}))
 vi.mock('../../components/AppBreadcrumbs.jsx', () => ({ default: () => null }))
 vi.mock('@mui/x-date-pickers', () => ({ TimePicker: () => null }))
 vi.mock('./components/OrderDeliveryDetail.jsx', () => ({ default: () => null }))
@@ -18,28 +22,72 @@ vi.mock('./components/OrderDeliveryDetail.jsx', () => ({ default: () => null }))
 const supplier = { id: 1, name: 'Поставщик А' }
 const site = { id: 3, name: 'Стройплощадка' }
 const customer = {
-    id: 2, name: 'Заказчик А', customer_objects: [site],
-    contacts: [{ id: 4, firstName: 'Мария' }, { id: 5, firstName: 'Дмитрий' }],
+    id: 2,
+    name: 'Заказчик А',
+    customer_objects: [site],
+    contacts: [
+        { id: 4, firstName: 'Мария' },
+        { id: 5, firstName: 'Дмитрий' },
+    ],
 }
 const warehouse = { id: 6, name: 'Склад А' }
 const powder = { id: 7, name: 'Порошок', product_unit: { unit: { is_weight_based: true } } }
 const bags = { id: 8, name: 'Мешки', is_piece_based: true, product_unit: { value: 25 } }
 const pack = { id: 9, name: 'Поддон' }
 const resources = {
-    clients: [supplier], customers: [customer], warehouses: [warehouse], products: [powder, bags], pack_types: [pack],
+    clients: [supplier],
+    customers: [customer],
+    warehouses: [warehouse],
+    products: [powder, bags],
+    pack_types: [pack],
 }
 const original = {
-    id: 42, client: supplier, customer: { id: 2 }, customer_object: site, contacts: [4, 5], warehouse,
-    status: 'completed', order_date: '2021-01-01', delivery_date: '2021-01-02',
-    delivery_from: '09:30:00', delivery_to: '12:00:00', samples: true, description: 'Старая заявка',
-    user: 88, created_at: '2021-01-01T10:00:00Z', upd_pdf: '/old.pdf', confirmed_passport_ids: [90],
-    order_delivery: { id: 33, carrier: 20, driver: 21, truck: 22, delivery_cost: 55, delivery_compensation: 20, demurrage: 7 },
+    id: 42,
+    client: supplier,
+    customer: { id: 2 },
+    customer_object: site,
+    contacts: [4, 5],
+    warehouse,
+    status: 'completed',
+    order_date: '2021-01-01',
+    delivery_date: '2021-01-02',
+    delivery_from: '09:30:00',
+    delivery_to: '12:00:00',
+    samples: true,
+    description: 'Старая заявка',
+    user: 88,
+    created_at: '2021-01-01T10:00:00Z',
+    upd_pdf: '/old.pdf',
+    confirmed_passport_ids: [90],
+    order_delivery: {
+        id: 33,
+        carrier: 20,
+        driver: 21,
+        truck: 22,
+        delivery_cost: 55,
+        delivery_compensation: 20,
+        demurrage: 7,
+    },
     order_products: [
         {
-            id: 41, product: powder, weight_quantity: '2.30', piece_based_quantity: null, pack_type: pack,
-            price_at_sale: '999.00', price_at_purchase: '990.00', quality_passport: 90, new_quality_passport: { number: 87 },
+            id: 41,
+            product: powder,
+            weight_quantity: '2.30',
+            piece_based_quantity: null,
+            pack_type: pack,
+            price_at_sale: '999.00',
+            price_at_purchase: '990.00',
+            quality_passport: 90,
+            new_quality_passport: { number: 87 },
         },
-        { id: 43, product: bags, piece_based_quantity: 4, weight_quantity: null, price_at_sale: '77', price_at_purchase: '33' },
+        {
+            id: 43,
+            product: bags,
+            piece_based_quantity: 4,
+            weight_quantity: null,
+            price_at_sale: '77',
+            price_at_purchase: '33',
+        },
     ],
 }
 const detail = '/api/orders/42/'
@@ -54,31 +102,39 @@ let client
 let router
 
 const renderForm = async (path = '/orders/create?copyFrom=42') => {
-    router = createMemoryRouter([
-        { path: '/', element: <div>Orders</div> },
-        { path: '/orders/create', element: <OrderFormPage /> },
-        { path: '/orders/:id/edit', element: <OrderFormPage /> },
-    ], { initialEntries: ['/?status=completed', path] })
-    await act(async () => root.render(
-        <QueryClientProvider client={client}>
-            <RouterProvider router={router} />
-        </QueryClientProvider>,
-    ))
+    router = createMemoryRouter(
+        [
+            { path: '/', element: <div>Orders</div> },
+            { path: '/orders/create', element: <OrderFormPage /> },
+            { path: '/orders/:id/edit', element: <OrderFormPage /> },
+        ],
+        { initialEntries: ['/?status=completed', path] },
+    )
+    await act(async () =>
+        root.render(
+            <QueryClientProvider client={client}>
+                <RouterProvider router={router} />
+            </QueryClientProvider>,
+        ),
+    )
 }
 
-const inputs = (label) => [...container.querySelectorAll('input')].filter((input) =>
-    [...input.labels].some((item) => item.textContent.startsWith(label)),
-)
+const inputs = (label) =>
+    [...container.querySelectorAll('input')].filter((input) =>
+        [...input.labels].some((item) => item.textContent.startsWith(label)),
+    )
 const save = () => container.querySelector('button[type="submit"]')
 const button = (text) => [...document.querySelectorAll('button')].find((item) => item.textContent === text)
 const click = async (element) => act(async () => element.click())
-const submit = async () => act(async () => {
-    container.querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
-})
-const setValue = async (input, value) => act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value)
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-})
+const submit = async () =>
+    act(async () => {
+        container.querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+const setValue = async (input, value) =>
+    act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
 const expectNoWrites = () => {
     expect(api.post).not.toHaveBeenCalled()
     expect(api.patch).not.toHaveBeenCalled()
@@ -91,8 +147,14 @@ beforeEach(() => {
     responses = {
         [detail]: structuredClone(original),
         [directories]: resources,
-        [sales]: [{ product: powder, sale_price: '100.00' }, { product: bags, sale_price: '20.00' }],
-        [purchases]: [{ product: powder, purchase_price: '50.00' }, { product: bags, purchase_price: '5.00' }],
+        [sales]: [
+            { product: powder, sale_price: '100.00' },
+            { product: bags, sale_price: '20.00' },
+        ],
+        [purchases]: [
+            { product: powder, purchase_price: '50.00' },
+            { product: bags, purchase_price: '5.00' },
+        ],
         [passportState]: { passport: null },
     }
     api.get.mockImplementation(async (path) => ({ data: await responses[path] }))
@@ -147,14 +209,31 @@ it('hydrates a draft, prices both lines from current directories and creates onl
     expect(save().disabled).toBe(true)
     await submit()
     expect(api.post).toHaveBeenCalledExactlyOnceWith('/api/orders/', {
-        id: '', client: 1, customer: 2, customer_object: 3, contacts: [4, 5], warehouse: 6,
-        status: 'draft', order_date: today, delivery_date: today, delivery_from: '09:30', delivery_to: '12:00',
-        samples: false, description: '',
+        id: '',
+        client: 1,
+        customer: 2,
+        customer_object: 3,
+        contacts: [4, 5],
+        warehouse: 6,
+        status: 'draft',
+        order_date: today,
+        delivery_date: today,
+        delivery_from: '09:30',
+        delivery_to: '12:00',
+        samples: false,
+        description: '',
         products: [
             { product: 7, quantity: '2.30', package: 9, price_at_sale: 100, price_at_purchase: 50 },
             { product: 8, quantity: 4, package: null, price_at_sale: 20, price_at_purchase: 5 },
         ],
-        delivery: { carrier: null, driver: null, truck: null, delivery_cost: '', delivery_compensation: '', demurrage: '' },
+        delivery: {
+            carrier: null,
+            driver: null,
+            truck: null,
+            delivery_cost: '',
+            delivery_compensation: '',
+            demurrage: '',
+        },
     })
     await act(async () => pending.resolve({ data: { id: 99 } }))
     expect(router.state.location.pathname).toBe('/')
@@ -217,7 +296,14 @@ it('keeps missing directory prices blank and blocks submission until manually su
 
 it('allows replacing an unavailable supplier and product without silently dropping the quantity', async () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
-        x: 0, y: 0, top: 0, left: 0, right: 200, bottom: 36, width: 200, height: 36,
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: 200,
+        bottom: 36,
+        width: 200,
+        height: 36,
     })
     const option = (text) => [...document.querySelectorAll('[role="option"]')].find((item) => item.textContent === text)
     responses[detail].client = { id: 101, name: 'Архив' }
@@ -236,7 +322,9 @@ it('allows replacing an unavailable supplier and product without silently droppi
     expectNoWrites()
 
     await act(async () => {
-        container.querySelector('[aria-labelledby~="client-label"]').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+        container
+            .querySelector('[aria-labelledby~="client-label"]')
+            .dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
     })
     await click(option(supplier.name))
     expect(save().disabled).toBe(true)
@@ -299,10 +387,13 @@ it('ignores a copy parameter when editing and keeps saved prices and line edits 
     api.patch.mockResolvedValue({ data: { id: 42 } })
     await click(save())
     expect(api.post).not.toHaveBeenCalled()
-    expect(api.patch).toHaveBeenCalledExactlyOnceWith(detail, expect.objectContaining({
-        products: [
-            { product: 7, quantity: '2.30', package: 9, price_at_sale: 999, price_at_purchase: 990 },
-            { product: 8, quantity: '11', package: null, price_at_sale: 77, price_at_purchase: 33 },
-        ],
-    }))
+    expect(api.patch).toHaveBeenCalledExactlyOnceWith(
+        detail,
+        expect.objectContaining({
+            products: [
+                { product: 7, quantity: '2.30', package: 9, price_at_sale: 999, price_at_purchase: 990 },
+                { product: 8, quantity: '11', package: null, price_at_sale: 77, price_at_purchase: 33 },
+            ],
+        }),
+    )
 })

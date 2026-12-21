@@ -71,6 +71,7 @@ async function render(userId, hasPermission = () => true) {
 }
 
 beforeEach(() => {
+    vi.stubGlobal('localStorage', globalThis.jsdom.window.localStorage)
     vi.useFakeTimers()
     sockets = []
     vi.stubGlobal(
@@ -137,7 +138,7 @@ const variants = {
     repair: [repairRequestsKeys.list({ page: 2 }), repairRequestsKeys.list({ page: 1, status: 'open' })],
     additional_service: [additionalServiceKeys.list({}, 1), additionalServiceKeys.list({ status: 'open' }, 2)],
 }
-const untouched = [
+const untouched = () => [
     orderKeys.detail(7),
     orderKeys.resources(),
     repairRequestsKeys.detail(7),
@@ -145,13 +146,13 @@ const untouched = [
     ['clients', 'list'],
 ]
 function seedLists() {
-    for (const key of [...Object.values(variants).flat(), ...untouched]) client.setQueryData(key, [])
+    for (const key of [...Object.values(variants).flat(), ...untouched()]) client.setQueryData(key, [])
 }
 function expectInvalidated(entities) {
     for (const [entity, keys] of Object.entries(variants)) {
         for (const key of keys) expect(client.getQueryState(key).isInvalidated).toBe(entities.includes(entity))
     }
-    for (const key of untouched) expect(client.getQueryState(key).isInvalidated).toBe(false)
+    for (const key of untouched()) expect(client.getQueryState(key).isInvalidated).toBe(false)
 }
 
 it.each([
@@ -454,7 +455,8 @@ it('refreshes only active authorized lists each minute while disconnected', asyn
         expect(inactive).not.toHaveBeenCalled()
         expect(client.getQueryState(variants.repair[1]).isInvalidated).toBe(true)
         expect(client.getQueryState(variants.additional_service[1]).isInvalidated).toBe(true)
-        for (const key of [...untouched, ...variants.order]) expect(client.getQueryState(key).isInvalidated).toBe(false)
+        for (const key of [...untouched(), ...variants.order])
+            expect(client.getQueryState(key).isInvalidated).toBe(false)
     } finally {
         stopActive()
         stopDenied()

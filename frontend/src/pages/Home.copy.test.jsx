@@ -4,6 +4,8 @@ import { MemoryRouter } from 'react-router-dom'
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { useGetCustomers } from '../features/customers/utils/customers.queries.js'
+
 import Home from './Home.jsx'
 import { PERMISSIONS } from './auth/permissions.js'
 
@@ -17,6 +19,8 @@ let root
 let permissions
 let locks
 let actions
+let sidebarCustomers
+let orderResources
 
 vi.mock('react-router-dom', async (importOriginal) => ({
     ...(await importOriginal()),
@@ -38,19 +42,24 @@ vi.mock('@mui/x-data-grid', () => ({
 }))
 vi.mock('../components/AppBreadcrumbs.jsx', () => ({ default: () => null }))
 vi.mock('./components/CustomPagination.jsx', () => ({ default: () => null }))
-vi.mock('./components/FilterSidebar.jsx', () => ({ default: () => null }))
+vi.mock('./components/FilterSidebar.jsx', () => ({
+    default: ({ customers = [] }) => {
+        sidebarCustomers = customers
+        return null
+    },
+}))
 vi.mock('./auth/context/useAuth.js', () => ({
     useAuth: () => ({ hasPermission: (permission) => permissions.includes(permission) }),
 }))
 vi.mock('../features/customers/utils/customers.queries.js', () => ({
-    useGetCustomers: () => ({ data: [] }),
+    useGetCustomers: vi.fn(() => ({ data: [] })),
 }))
 vi.mock('../features/orders/hooks/useOrdersFilters.js', () => ({
     useOrdersFilters: () => ({ formattedFilters: {}, draftFilters: {} }),
 }))
 vi.mock('../features/orders/utils/orders.queries.js', () => ({
     useGetOrders: () => ({ data: [order], isPending: locks.loading }),
-    useGetOrderResources: () => ({ data: { warehouses: [] } }),
+    useGetOrderResources: () => ({ data: orderResources }),
     useDeleteOrder: () => ({ mutate: deleteOrder, isPending: locks.deleting }),
     useExportOrders: () => ({ isFetching: locks.exporting }),
     useUploadUpd: () => ({ isPending: locks.uploading }),
@@ -68,6 +77,18 @@ beforeEach(() => {
     document.body.appendChild(container)
     root = createRoot(container)
     locks = {}
+    sidebarCustomers = undefined
+    orderResources = {
+        customers: [
+            {
+                id: 8,
+                name: 'Покупатель',
+                contacts: [{ name: 'Лишние данные' }],
+                customer_objects: [{ id: 9 }],
+            },
+        ],
+        warehouses: [],
+    }
 })
 
 afterEach(async () => {
@@ -142,6 +163,22 @@ it('keeps ordinary order creation available without source access', async () => 
     expect(actions).toBeUndefined()
     await act(async () => container.querySelector('[data-testid="AddIcon"]').closest('button').click())
     expect(navigate).toHaveBeenCalledExactlyOnceWith('/orders/create', { state: { from: '/' } })
+})
+
+it('uses only order-authorized customer names in filters without requesting the customer directory', async () => {
+    await renderHome('view')
+
+    expect(sidebarCustomers).toEqual([{ id: 8, name: 'Покупатель' }])
+    expect(useGetCustomers).not.toHaveBeenCalled()
+    expect(container.querySelector('[data-grid]')).not.toBeNull()
+})
+
+it('keeps the order list available when order resources contain no customer choices', async () => {
+    orderResources = { customers: [], warehouses: [] }
+    await renderHome('view')
+
+    expect(sidebarCustomers).toEqual([])
+    expect(container.querySelector('[data-grid]')).not.toBeNull()
 })
 
 it.each(['exporting', 'loading', 'uploading', 'deleting'])('locks both copy actions while %s', async (lock) => {

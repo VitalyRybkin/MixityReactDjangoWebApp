@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
+import { flushSync } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
@@ -89,7 +90,8 @@ function NotificationPanel({ count, onClose }) {
     const [page, setPage] = useState(1)
     const [filter, setFilter] = useState('all')
     const unreadOnly = filter === 'unread'
-    const history = useNotifications(page, unreadOnly ? false : undefined)
+    const [resettingUnread, setResettingUnread] = useState(false)
+    const history = useNotifications(page, unreadOnly ? false : undefined, !resettingUnread)
     const read = useReadNotification()
     const readAll = useReadAllNotifications()
     const online = useSyncExternalStore(subscribeOnline, isOnline)
@@ -107,6 +109,25 @@ function NotificationPanel({ count, onClose }) {
             onClose()
             navigate(path)
         }
+    }
+
+    const markAllRead = () => {
+        if (!isOnline() || readAll.isPending) return
+
+        if (!unreadOnly || page === 1) {
+            readAll.mutate()
+            return
+        }
+
+        // Suspend the old page before even a fast POST or socket event can invalidate it.
+        // Leave the page in place on failure and fetch page one only after success.
+        flushSync(() => setResettingUnread(true))
+        readAll.mutate(undefined, {
+            onSettled: (_, error) => {
+                if (!error) setPage(1)
+                setResettingUnread(false)
+            },
+        })
     }
 
     return (
@@ -132,15 +153,17 @@ function NotificationPanel({ count, onClose }) {
                             setPage(1)
                         }}
                     >
-                        <ToggleButton value="all">Все</ToggleButton>
-                        <ToggleButton value="unread">Непрочитанные</ToggleButton>
+                        <ToggleButton value="all" disabled={readAll.isPending}>
+                            Все
+                        </ToggleButton>
+                        <ToggleButton value="unread" disabled={readAll.isPending}>
+                            Непрочитанные
+                        </ToggleButton>
                     </ToggleButtonGroup>
                     <Button
                         size="small"
                         disabled={!online || readAll.isPending || (count.data === 0 && !unreadOnPage)}
-                        onClick={() => {
-                            if (isOnline()) readAll.mutate()
-                        }}
+                        onClick={markAllRead}
                     >
                         Прочитать все
                     </Button>
@@ -190,7 +213,7 @@ function NotificationPanel({ count, onClose }) {
                 <Stack direction="row" justifyContent="center" alignItems="center" spacing={1} sx={{ py: 0.5 }}>
                     <IconButton
                         aria-label="Предыдущая страница"
-                        disabled={page === 1}
+                        disabled={readAll.isPending || page === 1}
                         onClick={() => setPage(page - 1)}
                     >
                         <ChevronLeftIcon />
@@ -200,7 +223,7 @@ function NotificationPanel({ count, onClose }) {
                     </Typography>
                     <IconButton
                         aria-label="Следующая страница"
-                        disabled={!history.data?.next}
+                        disabled={readAll.isPending || !history.data?.next}
                         onClick={() => setPage(page + 1)}
                     >
                         <ChevronRightIcon />

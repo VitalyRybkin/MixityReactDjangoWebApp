@@ -45,12 +45,13 @@ function usePersonalRequest() {
     return { client, scope, current, inSession }
 }
 
-export function useNotifications(page, isRead) {
+export function useNotifications(page, isRead, enabled = true) {
     const { scope, inSession } = usePersonalRequest()
     return useQuery({
         queryKey: notificationKeys.list(scope, page, isRead),
         queryFn: ({ signal }) => inSession(() => fetchNotifications(page, isRead, signal)),
-        enabled: Boolean(scope),
+        enabled: Boolean(scope) && enabled,
+        ...(page > 1 && { retry: (failureCount, error) => error?.response?.status !== 404 && failureCount < 1 }),
     })
 }
 
