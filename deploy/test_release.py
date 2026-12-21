@@ -1,6 +1,7 @@
 """Simulate the VPS with disposable files, mocked programs and HTTPS responses."""
 
 import contextlib
+import fcntl
 import hashlib
 import io
 import itertools
@@ -50,6 +51,10 @@ class DeploymentTests(unittest.TestCase):
         self.free.free = 20 * 2**30
         stack.enter_context(patch("release.time.monotonic", side_effect=itertools.count(0, 300)))
         stack.enter_context(patch("release.subprocess.run", side_effect=self.command))
+        stack.enter_context(patch("release.os.getpgrp", return_value=4242))
+        self.group_check = stack.enter_context(
+            patch("release.os.killpg", side_effect=ProcessLookupError)
+        )
         self.health = stack.enter_context(patch("release.public_health"))
         self.calls = []
         self.head = OLD
@@ -80,7 +85,7 @@ class DeploymentTests(unittest.TestCase):
             raise subprocess.CalledProcessError(1, args, stderr=b"private diagnostics")
         value = ""
         if args[:2] == ("git", "rev-parse"):
-            value = self.head if args[-1] == "HEAD" else NEW
+            value = self.head if args[-1] == "HEAD" else args[-1].removesuffix("^{commit}")
         elif args[:2] == ("git", "checkout"):
             self.head = args[-1]
         elif args[-1] == "json":
@@ -108,7 +113,9 @@ class DeploymentTests(unittest.TestCase):
             value = "redis:7.4.12-alpine"
         elif "ps" in args:
             name = args[-1]
-            if name not in self.stopped or "--all" in args:
+            if (name not in CURRENT or name in self.running) and (
+                name not in self.stopped or "--all" in args
+            ):
                 value = self.container_ids.get(name, "id-" + name)
         elif "com.docker.compose.oneoff" in args[-2]:
             value = "True" if args[-1] == "oneoff" else "False"
@@ -142,7 +149,7 @@ class DeploymentTests(unittest.TestCase):
             self.assertIn("--no-build", args)
             self.assertIn("--no-deps", args)
             self.assertIn("never", args)
-            if self.head == OLD:
+            if args[4] == "-f":
                 overlay = json.loads(Path(args[5]).read_text())
                 tag = overlay["services"][service]["image"]
                 self.assertIn(("docker", "image", "tag", self.old[service], tag), self.calls)
@@ -166,6 +173,321 @@ class DeploymentTests(unittest.TestCase):
     def previous_notifications(self):
         self.old.update(redis="sha256:" + "6" * 64, daphne=PREVIOUS["backend"])
         self.running.update(self.old)
+
+    def interrupt(self, before="frontend"):
+        def terminate(args):
+            if "up" in args and args[-1] == before:
+                # Leave the actual files and mixed stack without unwinding through auto-rollback.
+                raise SystemExit(137)
+            return False
+
+        self.break_command = terminate
+        with self.assertRaises(SystemExit) as stopped:
+            release.deploy(NEW)
+        self.assertEqual(stopped.exception.code, 137)
+        self.break_command = lambda args: False
+        self.recovery_start = len(self.calls)
+        self.health.reset_mock()
+        current = json.loads((release.STATE / "current.json").read_text())
+        directory = release.STATE / current["attempt"]
+        self.assertFalse((directory / "deployed.json").exists())
+        self.assertEqual(json.loads((directory / "activation.json").read_text())["images"], CURRENT)
+        self.assertEqual(json.loads((directory / "state.json").read_text()), "activating")
+        for path in [release.STATE / "current.json", *directory.iterdir()]:
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        return directory
+
+    def refused(self, directory, message):
+        begin = len(self.calls)
+        with self.assertRaisesRegex(release.ReleaseError, message):
+            release.main(["recover", str(directory)])
+        for args in self.calls[begin:]:
+            self.assertFalse(set(args) & {"checkout", "stop", "up", "build", "pull", "tag"})
+
+    def test_interrupted_mixed_activation_recovers_stopped_services_once(self):
+        self.previous_notifications()
+        self.old["redis"] = self.running["redis"] = CURRENT["redis"]
+        directory = self.interrupt()
+        self.assertEqual(self.running, dict(self.old, backend=CURRENT["backend"]))
+        self.stopped.update(CURRENT)
+        release.main(["recover", str(directory)])
+        self.assertEqual(self.head, OLD)
+        self.assertEqual(self.running, self.old)
+        self.assertFalse(self.stopped)
+        self.assertEqual(json.loads((directory / "state.json").read_text()), "recovered")
+        self.assertFalse((directory / "deployed.json").exists())
+        self.assertEqual((directory / "database.dump").read_bytes(), self.dump)
+        calls = self.calls[self.recovery_start :]
+        self.assertFalse(any(set(a) & {"build", "pull", "pg_restore"} for a in calls))
+        self.assertEqual([a[-1] for a in calls if "up" in a], list(release.APPS + release.SOCKETS))
+        self.assertEqual([c.args for c in self.health.call_args_list], [(False,), (True,)])
+        self.assertEqual(
+            [a[-4] for a in self.calls if a[-1] == release.REDIS_PROBE], ["backend", "daphne"]
+        )
+        self.refused(directory, "not awaiting")
+
+    def test_legacy_recovery_allows_only_absent_or_target_notification_services(self):
+        directory = self.interrupt(before="daphne")
+        self.assertNotIn("daphne", self.running)
+        self.running["redis"] = CURRENT["frontend"]
+        self.refused(directory, "Unexpected image for redis")
+        self.running["redis"] = CURRENT["redis"]
+        release.recover(directory)
+        self.assertEqual(self.running, PREVIOUS)
+        self.assertIn((*release.COMPOSE, "stop", "daphne", "redis"), self.calls)
+        self.health.assert_called_once_with(False)
+
+    def test_legacy_recovery_before_either_socket_service_exists(self):
+        directory = self.interrupt()
+        self.assertEqual(set(self.running), set(PREVIOUS))
+        release.recover(directory)
+        self.assertEqual(self.running, PREVIOUS)
+
+    def test_missing_corrupt_or_substituted_recovery_evidence(self):
+        self.previous_notifications()
+        directory = self.interrupt()
+        for path in [release.STATE / "current.json", *directory.iterdir()]:
+            with self.subTest(path=path.name):
+                original = path.read_bytes()
+                path.unlink()
+                self.refused(directory, "Missing or unsafe")
+                path.write_bytes(b"synthetic")
+                path.chmod(0o600)
+                self.refused(directory, "Invalid|changed|inconsistent")
+                path.write_bytes(original)
+        previous = directory / "previous.json"
+        data = json.loads(previous.read_text())
+        data["previous"] = NEW
+        previous.write_text(json.dumps(data))
+        self.refused(directory, "does not match")
+
+    def test_unsafe_directory_records_and_compose_override(self):
+        directory = self.interrupt()
+        alias = release.STATE / "alias"
+        alias.symlink_to(directory)
+        self.refused(alias, "unsafe recovery directory")
+        self.refused(release.STATE, "unsafe recovery directory")
+        override = directory / "images.json"
+        override.chmod(0o644)
+        self.refused(directory, "unsafe recovery file")
+        override.chmod(0o600)
+        data = json.loads(override.read_text())
+        data["services"]["backend"]["command"] = "synthetic"
+        override.write_text(json.dumps(data))
+        self.refused(directory, "Retained service identities")
+        override.unlink()
+        override.symlink_to(directory / "activation.json")
+        self.refused(directory, "unsafe recovery file")
+
+    def test_wrong_service_image_oneoff_missing_and_ambiguous_stopped_container(self):
+        self.previous_notifications()
+        directory = self.interrupt()
+        self.stopped.add("daphne")
+        self.running["daphne"] = CURRENT["frontend"]
+        self.refused(directory, "Unexpected image for daphne")
+        for value in ("", "oneoff", "id-daphne\nid-other"):
+            self.container_ids["daphne"] = value
+            self.refused(directory, "Expected one|one-off")
+
+    def test_missing_retained_or_changed_target_image(self):
+        directory = self.interrupt()
+        self.break_command = lambda args: args[-1].startswith("mixity-retained-")
+        self.refused(directory, "docker image")
+        self.break_command = lambda args: False
+        with patch.dict(CURRENT, frontend=PREVIOUS["frontend"]):
+            self.refused(directory, "Target images changed")
+
+    def test_wrong_checkout_dirty_tree_or_different_database_container(self):
+        directory = self.interrupt()
+        self.head = OLD
+        self.refused(directory, "Checkout does not match")
+        self.head = NEW
+        self.break_command = lambda args: args[:2] == ("git", "diff")
+        self.refused(directory, "git diff")
+        self.break_command = lambda args: False
+        self.container_ids["db"] = "id-other"
+        self.refused(directory, "Prerequisite containers changed")
+
+    def test_exclusive_lock_and_lingering_compose_group_both_block_recovery(self):
+        directory = self.interrupt()
+        with (release.STATE / "lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.refused(directory, "deployment lock")
+        self.group_check.assert_not_called()
+        self.group_check.side_effect = None
+        self.refused(directory, "process group still present")
+        self.group_check.assert_called_once_with(4242, 0)
+        self.group_check.side_effect = PermissionError
+        self.refused(directory, "process group still present")
+
+    def test_completed_or_automatically_rolled_back_attempt_is_ineligible(self):
+        release.deploy(NEW)
+        directory = next(release.STATE.glob("*/deployed.json")).parent
+        self.refused(directory, "Completed release")
+        deployed = directory / "deployed.json"
+        original = deployed.read_bytes()
+        deployed.unlink()
+        self.refused(directory, "not awaiting")
+        self.blocked("Missing")
+        deployed.write_bytes(original)
+        deployed.chmod(0o600)
+        self.previous_notifications()
+        self.break_command = (
+            lambda args: "up" in args and args[-1] == "frontend" and args[4] != "-f"
+        )
+        with self.assertRaisesRegex(release.ReleaseError, "Previous application verified"):
+            release.deploy(NEW)
+        failed = release.STATE / json.loads((release.STATE / "current.json").read_text())["attempt"]
+        self.assertEqual(json.loads((failed / "state.json").read_text()), "rolled_back")
+        self.refused(failed, "not awaiting")
+
+    def blocked(self, message="Unresolved"):
+        def evidence():
+            return {p: p.read_bytes() for p in release.STATE.rglob("*") if p.is_file()}
+
+        before = evidence()
+        start = len(self.calls)
+        with self.assertRaisesRegex(release.ReleaseError, message):
+            release.deploy(NEW)
+        self.assertEqual(evidence(), before)
+        for args in self.calls[start:]:
+            self.assertFalse(set(args) & {"checkout", "tag", "build", "up", "stop", "fetch"})
+
+    def test_interruption_before_first_replacement_keeps_recovery_eligible(self):
+        self.previous_notifications()
+        first = self.interrupt(before="backend")
+        self.assertEqual(self.head, NEW)
+        self.assertEqual(self.running, self.old)
+        self.blocked()
+        release.recover(first)
+        self.assertEqual(self.head, OLD)
+        release.deploy(NEW)
+        self.assertEqual(self.running, CURRENT)
+
+    def test_mixed_activation_cannot_be_superseded(self):
+        self.previous_notifications()
+        first = self.interrupt()
+        self.assertEqual(self.running, dict(self.old, backend=CURRENT["backend"]))
+        self.blocked()
+        release.recover(first)
+        self.assertEqual(self.running, self.old)
+
+    def test_same_sha_and_identical_images_require_resolution_between_attempts(self):
+        self.head = NEW
+        self.running = CURRENT.copy()
+        self.old = CURRENT.copy()
+        first = self.interrupt()
+        self.blocked()
+        release.recover(first)
+        second = self.interrupt()
+        self.assertNotEqual(first, second)
+        self.refused(first, "not awaiting")
+        self.blocked()
+        release.recover(second)
+        self.refused(second, "not awaiting")
+
+    def test_interrupted_preparation_requires_owner_review(self):
+        with patch("release.backup", side_effect=SystemExit(137)), self.assertRaises(SystemExit):
+            release.deploy(NEW)
+        directory = next(release.STATE.glob("*/state.json")).parent
+        self.assertEqual(json.loads((directory / "state.json").read_text()), "preparing")
+        self.blocked()
+        self.refused(directory, "not awaiting")
+
+    def test_verified_automatic_and_manual_rollback_allow_next_deployment(self):
+        self.previous_notifications()
+        self.break_command = lambda args: "up" in args and args[4] != "-f"
+        with self.assertRaisesRegex(release.ReleaseError, "Previous application verified"):
+            release.deploy(NEW)
+        self.break_command = lambda args: False
+        release.deploy(NEW)
+        release.manual_rollback(next(release.STATE.glob("*/deployed.json")).parent)
+        release.deploy(NEW)
+        self.assertEqual(self.running, CURRENT)
+
+    def test_failed_automatic_rollback_blocks_deployment(self):
+        self.break_command = lambda args: "up" in args
+        with self.assertRaisesRegex(release.ReleaseError, "ROLLBACK FAILED"):
+            release.deploy(NEW)
+        self.break_command = lambda args: False
+        self.blocked()
+        state = next(release.STATE.glob("*/state.json"))
+        self.assertEqual(json.loads(state.read_text()), "rollback_failed")
+
+    def test_interrupted_automatic_rollback_blocks_deployment(self):
+        self.break_command = lambda args: "up" in args
+        with patch("release.rollback", side_effect=SystemExit(137)), self.assertRaises(SystemExit):
+            release.deploy(NEW)
+        self.break_command = lambda args: False
+        self.blocked()
+        state = next(release.STATE.glob("*/state.json"))
+        self.assertEqual(json.loads(state.read_text()), "rolling_back")
+
+    def test_historical_records_without_pointer_allow_deployment(self):
+        history = release.STATE / (OLD + "-historical")
+        history.mkdir()
+        (history / "previous.json").write_text("{}")
+        (history / "deployed.json").write_text(json.dumps(PREVIOUS))
+        release.deploy(NEW)
+        self.assertEqual(self.running, CURRENT)
+
+    def test_corrupt_missing_or_inconsistent_current_evidence_blocks_deployment(self):
+        release.deploy(NEW)
+        pointer = release.STATE / "current.json"
+        original = json.loads(pointer.read_text())
+        pointer.unlink()
+        self.blocked("Missing")
+        for value in (
+            "{",
+            "[]",
+            '{"attempt":"../other"}',
+            json.dumps(dict(original, outcome="recovered")),
+        ):
+            pointer.write_text(value)
+            pointer.chmod(0o600)
+            self.blocked("Invalid|Inconsistent")
+        release.atomic_json(pointer, original)
+        state = release.STATE / original["attempt"] / "state.json"
+        for value in ("recovered", "failed", "unknown", {}):
+            release.atomic_json(state, value)
+            self.blocked("Unresolved|Inconsistent")
+
+    def test_stale_pointer_cannot_hide_newer_activation(self):
+        self.head = NEW
+        self.running = CURRENT.copy()
+        self.old = CURRENT.copy()
+        release.deploy(NEW)
+        pointer = release.STATE / "current.json"
+        previous = pointer.read_bytes()
+        self.interrupt()
+        pointer.write_bytes(previous)
+        self.blocked()
+        pointer.unlink()
+        self.blocked()
+
+    def test_interruption_during_recovery_cannot_be_replayed(self):
+        self.previous_notifications()
+        directory = self.interrupt()
+        with patch("release.checkout", side_effect=SystemExit(137)), self.assertRaises(SystemExit):
+            release.recover(directory)
+        self.assertEqual(self.head, NEW)
+        self.assertEqual(json.loads((directory / "state.json").read_text()), "recovering")
+        self.blocked()
+        self.refused(directory, "not awaiting")
+
+    def test_failed_recovery_preserves_evidence_and_cannot_be_replayed(self):
+        self.previous_notifications()
+        directory = self.interrupt()
+        evidence = {p: p.read_bytes() for p in directory.iterdir() if p.name != "state.json"}
+        self.break_command = lambda args: args[-1] == release.REDIS_PROBE
+        with self.assertRaisesRegex(release.ReleaseError, "Recovery failed: Authenticated Redis"):
+            release.recover(directory)
+        self.assertNotIn("Rollback verified", self.output.getvalue())
+        self.assertEqual(json.loads((directory / "state.json").read_text()), "recovery_failed")
+        self.blocked()
+        self.assertEqual(evidence, {p: p.read_bytes() for p in evidence})
+        self.assertFalse((directory / "deployed.json").exists())
+        self.refused(directory, "not awaiting")
 
     def test_only_checkout_relaxes_permissions_on_deploy_and_rollback(self):
         self.addCleanup(os.umask, os.umask(0o077))
@@ -224,7 +546,9 @@ class DeploymentTests(unittest.TestCase):
         self.container_ids.clear()
         for digest in ("", "invalid", CURRENT["backend"]):
             self.running["daphne"] = digest
-            with self.assertRaisesRegex(release.ReleaseError, "Invalid container image|images differ"):
+            with self.assertRaisesRegex(
+                release.ReleaseError, "Invalid container image|images differ"
+            ):
                 release.deploy(NEW)
         self.assertFalse(any("checkout" in a or "up" in a for a in self.calls))
 
@@ -478,10 +802,57 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(sum("build" in a for a in self.calls), len(release.APPS))
 
 
+class ReleaseProcessTests(unittest.TestCase):
+    def test_group_one_is_never_an_eligible_deployment_group(self):
+        with self.assertRaisesRegex(release.ReleaseError, "Invalid release process group"):
+            release.require_quiescent(1)
+
+    def test_group_blocks_until_last_process_exits(self):
+        with subprocess.Popen(
+            [sys.executable, "-I", "-c", "import sys; sys.stdin.read()"],
+            stdin=subprocess.PIPE,
+            start_new_session=True,
+        ) as process:
+            with self.assertRaisesRegex(release.ReleaseError, "process group still present"):
+                release.require_quiescent(process.pid)
+            process.communicate(timeout=10)
+        release.require_quiescent(process.pid)
+
+    def test_workflow_stdin_and_recovery_cli_fail_closed_in_empty_checkout(self):
+        script = Path(release.__file__).resolve()
+        with tempfile.TemporaryDirectory() as root:
+            for args, expected in (
+                (["-I", "-u", "-", NEW], "Missing, unreadable or empty file"),
+                ([str(script), "recover", root], "unsafe recovery directory"),
+            ):
+                result = subprocess.run(
+                    [sys.executable, *args],
+                    cwd=root,
+                    env={"HOME": root, "PATH": ""},
+                    input=script.read_bytes(),
+                    capture_output=True,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(expected, result.stderr.decode())
+                self.assertNotIn(b"Traceback", result.stderr)
+
+    def test_interrupted_atomic_write_leaves_previous_state_intact(self):
+        with tempfile.TemporaryDirectory() as root:
+            state = Path(root) / "state.json"
+            release.atomic_json(state, "recovering")
+            with patch("release.os.replace", side_effect=OSError), self.assertRaises(OSError):
+                release.atomic_json(state, "recovered")
+            self.assertEqual(release.read_record(state), "recovering")
+            self.assertEqual(list(state.parent.iterdir()), [state])
+
+
 class RedisProbeTests(unittest.TestCase):
     def probe(self, url, ping=True):
         # Execute the exact inline program without installing Redis on the VPS.
-        modules = {name: Mock() for name in ("app_settings", "redis", "redis.backoff", "redis.retry")}
+        modules = {
+            name: Mock() for name in ("app_settings", "redis", "redis.backoff", "redis.retry")
+        }
         modules["app_settings"].project_settings.NOTIFICATIONS_REDIS_URL = url
         connect = modules["redis"].Redis.from_url
         client = connect.return_value

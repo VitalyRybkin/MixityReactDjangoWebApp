@@ -168,6 +168,110 @@ docker compose -f docker-compose.yml ps
    repeat coordinated activation on the confirmed revision and verify again.
    Resolve any incomplete rollback first. Never reinstate a compromised password.
 
+## Interrupted activation recovery
+
+Use **`recover`** only after a hard interruption during application replacement
+or readiness checks. For example, Gunicorn may already use the target image
+while the frontend and Daphne still use the previous release. Use **`rollback`**
+for an owner-requested reversal of a successful release with `deployed.json`.
+Handled release failures already attempt rollback. Neither command is a
+general repair tool for an unknown deployment.
+
+1. Suspend deployments, credential rotation and manual Compose changes.
+   Drain traffic. Confirm the SSH job, helper and Docker/Compose subprocesses
+   have ended and the engine has finished pending operations. A lost SSH
+   connection alone does not establish this. Keep stopped containers in place.
+2. As the deployment account in the original checkout, find the **exact**
+   record path printed by that workflow. Compare `git rev-parse HEAD`,
+   `git diff --quiet HEAD --`, `docker compose -f docker-compose.yml ps --all`
+   and image IDs (`docker inspect --format '{{.Image}}' CONTAINER_ID`) with
+   the records. Confirm the correct project, healthy original PostgreSQL and
+   ClamAV containers, unchanged secrets, available retained images and backup.
+   Never print container environments or expanded Compose configuration.
+3. Confirm that applied migrations, existing data and startup commands are
+   compatible with the previous code. Recovery leaves the current schema
+   and all newer writes in place. It never restores the archive or reverses
+   migrations. Follow the legacy user-deactivation guidance below.
+4. Set `RECORD` to the absolute path from step 2 and run once.
+
+   ```bash
+   set -eu
+   cd /opt/MixityReactDjangoWebApp
+   python3 deploy/release.py recover "${RECORD:?}"
+   docker compose -f docker-compose.yml -f "$RECORD/images.json" ps
+   ```
+
+The command takes the same exclusive lock as deployment and rollback. It
+refuses recovery if the original process group still exists, the tracked
+checkout is dirty or at another commit, the attempt is stale, or any required
+record, archive digest, retained tag or target image fails validation. Even a
+redeployment of the same SHA with identical images has its own attempt.
+For each application service exactly one container must match that service's
+previous or target image ID, including stopped containers. During a legacy
+upgrade Redis and Daphne may still be absent. If present, each must use its
+target image. Ambiguous identities and one-off containers block recovery.
+
+After validation the helper marks the attempt `recovering`, reuses the
+retained-image rollback with builds and pulls disabled, and records
+`recovered` only after readiness passes. Check HTTPS and business data,
+then verify authenticated delivery when returning to a notification release.
+The helper checks the WSS transport and both Redis connections on that path.
+
+**If refused**, preserve all evidence and inspect the reported condition
+before taking action. If a process is still running, wait for it to finish
+and recheck the stack. For unknown identities, incompatible migrations,
+an interruption before activation, an older record without activation data,
+or a failed or interrupted recovery, keep releases suspended and escalate
+for an owner-reviewed recovery plan. Do not edit records, create a substitute
+`deployed.json`, restart individual containers or retry a partially executed
+rollback. A recovery failure records `recovery_failed` when possible.
+
+### Recovery record retention
+
+Keep the private release directory, `previous.json`, `images.json`,
+`database.dump`, retained tags and SHA-tagged images through the recovery
+window. After backup validation and before activation, the helper atomically
+records `activation.json` with both releases' identities, the checkout,
+process group, prerequisite container IDs and archive digest. Keep
+`state.json` and the parent release store's `current.json` with these files.
+The latter binds an active attempt to its activation record. After verification
+it identifies the outcome and the digests of the associated release records.
+Never select a directory by SHA or timestamp alone. Retain failed attempts
+for investigation and review disk use before any owner-approved retirement.
+
+### Deployment blocked by an earlier attempt
+
+Under the exclusive lock, the helper checks release state before taking a
+new snapshot, tagging images or changing checkout. Manual rollback also
+checks before taking over. This applies even to another run of the same SHA.
+A historical installation with no pointer or activation and state files can
+deploy normally. A missing pointer alongside newer records requires review.
+
+| State | Operator action |
+| --- | --- |
+| `preparing` | Check whether checkout changed before activation. Compare HEAD and all live images with the previous record. |
+| `activating` | Follow the recovery procedure above, even if no container has changed yet. |
+| `rolling_back`, `recovering` | Wait for running work to finish. If interrupted, obtain owner review. |
+| `rollback_failed`, `recovery_failed`, old `failed` or inconsistent evidence | Suspend releases and reconcile the stack with the owner. |
+| `completed`, `rolled_back`, `recovered` | Deployment can proceed with matching checkout, pointer and records. |
+
+An automatic failure before activation stays in `preparing` while the helper
+restores the checkout. Only verified rollback records `rolled_back`.
+A new deployment never acknowledges unresolved work.
+
+For exceptional states outside guarded recovery, keep automation paused and
+hold the release lock during owner-directed repair. Establish the exact
+known-good Git revision, images, database and volume identities from independent
+evidence. Reconcile the checkout and services, verify migration compatibility,
+health and business data, and record the owner's approval. Restore intact
+matching records from a trusted copy if available. If no trustworthy pointer
+can be reconstructed from intact records, the owner can archive the entire
+record set (including the pointer, attempts and dumps) together in private
+storage outside the release directory after verification. Leave the original
+lock file in place, keep retained images and preserve the archive for audit.
+This returns the verified installation to the historical first-run case.
+Never remove a pointer alone or move evidence just to bypass the guard.
+
 ## Rollback
 
 A command or readiness failure after checkout triggers rollback and fails the
@@ -213,7 +317,8 @@ Resume deletions only after returning to compatible code and reviewing the data.
 The old entrypoint still runs its normal initialization. Database writes,
 seed changes and shared media/static contents survive rollback. If the SSH
 session or host dies, or recovery fails, suspend further releases. Compare
-HEAD, the record and live image IDs before restarting anything. Retain all
+HEAD, the record and live image IDs before restarting anything. For an
+interrupted activation follow [the recovery procedure](#interrupted-activation-recovery). Retain all
 artifacts, investigate service health privately and escalate incompatible
 schema or data issues for an owner-approved recovery. Never restore a partial
 archive or discard newer writes automatically.

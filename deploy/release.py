@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -54,6 +55,53 @@ class ReleaseError(RuntimeError):
 def require(condition, message):
     if not condition:
         raise ReleaseError(message)
+
+
+def atomic_json(path, value):
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as tmp:
+        try:
+            json.dump(value, tmp, indent=2)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            os.replace(tmp.name, path)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def private_file(path):
+    message = f"Missing or unsafe recovery file: {path.name}"
+    try:
+        info = path.lstat()
+    except OSError:
+        raise ReleaseError(message) from None
+    require(
+        stat.S_ISREG(info.st_mode)
+        and info.st_uid == os.getuid()
+        and not info.st_mode & 0o077
+        and info.st_size,
+        message,
+    )
+    return path
+
+
+def read_record(path):
+    try:
+        return json.loads(private_file(path).read_bytes())
+    except (ValueError, RecursionError):
+        raise ReleaseError(f"Invalid recovery record: {path.name}") from None
+
+
+def file_digest(path):
+    digest = hashlib.sha256()
+    with private_file(path).open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def run(*args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, timeout=60):
@@ -153,8 +201,10 @@ def image_id(reference):
     return value
 
 
-def container(service, compose=COMPOSE):
+def container(service, compose=COMPOSE, *, optional=False):
     cid = run(*compose, "ps", "--all", "-q", service)
+    if optional and not cid:
+        return None
     require(cid and len(cid.splitlines()) == 1, f"Expected one container for {service}")
     # --all also returns containers created by compose run. A leftover task
     # cannot stand in for a missing service, even if it used the same image.
@@ -179,6 +229,11 @@ def running_container(service, compose=COMPOSE):
 
 
 def validate_images(images, *, legacy_allowed):
+    require(
+        isinstance(images, dict)
+        and all(isinstance(value, str) and IMAGE.fullmatch(value) for value in images.values()),
+        "Invalid image identities",
+    )
     if legacy_allowed and set(images) == set(APPS):
         return
     require(set(images) == set(APPS + SOCKETS), "Incomplete image identities")
@@ -195,6 +250,14 @@ def checkout(sha):
     require(run("git", "rev-parse", "HEAD") == sha, "Checkout identity mismatch")
 
 
+def retained_overrides(images):
+    overrides = {}
+    for service, digest in images.items():
+        repository = "backend" if service == "daphne" else service
+        overrides[service] = {"image": f"mixity-retained-{repository}:{digest.split(':')[1]}"}
+    return {"services": overrides}
+
+
 def snapshot(directory, target):
     previous = run("git", "rev-parse", "HEAD")
     require(SHA.fullmatch(previous), "Invalid deployed commit")
@@ -204,15 +267,12 @@ def snapshot(directory, target):
     images = {name: container_image(name, container(name)) for name in apps}
     validate_images(images, legacy_allowed=True)
     # Legacy Compose used implicit names. Keep aliases even on same-SHA rebuilds.
-    overrides = {}
+    overrides = retained_overrides(images)
     for service, digest in images.items():
-        repository = "backend" if service == "daphne" else service
-        tag = f"mixity-retained-{repository}:{digest.split(':')[1]}"
-        run("docker", "image", "tag", digest, tag)
-        overrides[service] = {"image": tag}
+        run("docker", "image", "tag", digest, overrides["services"][service]["image"])
     record = {"previous": previous, "target": target, "images": images}
-    (directory / "previous.json").write_text(json.dumps(record, indent=2))
-    (directory / "images.json").write_text(json.dumps({"services": overrides}))
+    atomic_json(directory / "previous.json", record)
+    atomic_json(directory / "images.json", overrides)
     print(f"Previous release {previous}, retained images {images}")
     return record
 
@@ -222,6 +282,7 @@ def backup(directory):
     partial = directory / "database.partial"
     db = (*COMPOSE, "exec", "-T", "db")
     with partial.open("xb") as dump:
+        os.fchmod(dump.fileno(), 0o600)
         run(
             *db,
             "sh",
@@ -362,6 +423,18 @@ def activate(compose, images):
     verify(compose, images)
 
 
+def check_retained(directory, images):
+    retained = read_record(directory / "images.json")
+    require(
+        retained == retained_overrides(images), "Retained service identities differ from record"
+    )
+    for service, digest in images.items():
+        require(
+            image_id(retained["services"][service]["image"]) == digest,
+            f"Retained image unavailable or changed: {service}",
+        )
+
+
 def rollback(directory, record, changed):
     print(f"Restoring {record['previous']}")
     previous = record["previous"]
@@ -369,13 +442,7 @@ def rollback(directory, record, changed):
     validate_images(images, legacy_allowed=True)
     compose = (*COMPOSE, "-f", str(directory / "images.json"))
     if changed:
-        retained = json.loads((directory / "images.json").read_text())["services"]
-        require(set(retained) == set(images), "Retained service identities differ from record")
-        for service, digest in images.items():
-            require(
-                image_id(retained[service]["image"]) == digest,
-                f"Retained image unavailable or changed: {service}",
-            )
+        check_retained(directory, images)
     cleanup_failed = False
     if changed and "daphne" not in images:
         try:
@@ -394,6 +461,92 @@ def rollback(directory, record, changed):
     print("Rollback verified. Database was not restored.")
 
 
+VERIFIED = ("completed", "rolled_back", "recovered")
+
+
+def verified_record(directory, outcome):
+    # Bind the terminal outcome to this attempt and the files actually present.
+    # A rollback before activation has neither activation nor deployed images.
+    files = ["previous.json", "images.json"]
+    if outcome != "rolled_back" or os.path.lexists(directory / "activation.json"):
+        files.append("activation.json")
+    if outcome == "completed" or os.path.lexists(directory / "deployed.json"):
+        files.append("deployed.json")
+    return {
+        "attempt": directory.name,
+        "outcome": outcome,
+        "records": {name: file_digest(directory / name) for name in files},
+    }
+
+
+def finish(directory, outcome):
+    atomic_json(directory / "state.json", outcome)
+    atomic_json(STATE / "current.json", verified_record(directory, outcome))
+
+
+def deployment_preflight():
+    # A missing or replaced pointer must not hide an unfinished operation.
+    current = STATE / "current.json"
+    tracked = False
+    for directory in STATE.iterdir():
+        state = directory / "state.json"
+        if not (os.path.lexists(state) or os.path.lexists(directory / "activation.json")):
+            continue
+        tracked = True
+        outcome = read_record(state)
+        if outcome == "activating":
+            raise ReleaseError("Unresolved activation. Inspect the release and use recover.")
+        if outcome in (
+            "preparing",
+            "rolling_back",
+            "rollback_failed",
+            "recovering",
+            "recovery_failed",
+        ):
+            raise ReleaseError(
+                f"Unresolved release ({outcome}). Preserve records for owner review."
+            )
+        require(outcome in VERIFIED, "Unresolved release. Invalid state requires owner review.")
+    if not tracked and not os.path.lexists(current):
+        return  # Historical installations have no activation or state records.
+
+    pointer = read_record(current)
+    name = pointer.get("attempt") if isinstance(pointer, dict) else None
+    require(
+        isinstance(name, str) and re.fullmatch(r"[0-9a-f]{40}-[a-z0-9_]+", name),
+        "Invalid current release record. Owner review required.",
+    )
+    directory = STATE / name
+    require(directory.is_dir() and not directory.is_symlink(), "Invalid current release directory")
+    outcome = read_record(directory / "state.json")
+    require(
+        outcome in VERIFIED and pointer == verified_record(directory, outcome),
+        "Inconsistent release evidence. Owner review required.",
+    )
+    record = read_record(directory / "previous.json")
+    revision = "target" if outcome == "completed" else "previous"
+    require(
+        isinstance(record, dict)
+        and record.get("target") == name[:40]
+        and record.get(revision) == run("git", "rev-parse", "HEAD"),
+        "Checkout differs from verified release. Owner review required.",
+    )
+
+
+def verified_rollback(directory, record, changed):
+    state = directory / "state.json"
+    try:
+        # Before activation, preparing already blocks another deployment even
+        # when a full disk prevents further writes.
+        if changed:
+            atomic_json(state, "rolling_back")
+        rollback(directory, record, changed)
+    except (Exception, KeyboardInterrupt):
+        atomic_json(state, "rollback_failed")
+        raise
+    finish(directory, "rolled_back")
+
+
 def manual_rollback(directory):
     require(directory.resolve().parent == STATE.resolve(), "Unknown release directory")
     record = json.loads((directory / "previous.json").read_text())
@@ -404,16 +557,155 @@ def manual_rollback(directory):
         "Release record does not match the current checkout",
     )
     validate_images(deployed, legacy_allowed=False)
+    validate_images(record["images"], legacy_allowed=True)
     if "daphne" in record["images"]:
         validate_redis(configured_services(COMPOSE))
     for service, digest in deployed.items():
         current = container_image(service, container(service))
         require(current == digest, f"Current {service} image changed")
-    rollback(directory, record, changed=True)
+    check_retained(directory, record["images"])
+    deployment_preflight()
+    atomic_json(STATE / "current.json", {"rollback": directory.name})
+    verified_rollback(directory, record, changed=True)
+
+
+def prerequisites():
+    ids = {}
+    for name in ("db", "clamav"):
+        ids[name] = running_container(name)
+        status = run("docker", "inspect", "--format", "{{.State.Health.Status}}", ids[name])
+        require(status == "healthy", f"Prerequisite unavailable: {name}")
+    return ids
+
+
+def target_images(target):
+    images = {name: image_id(f"mixity-{name}:{target}") for name in APPS}
+    images["daphne"] = images["backend"]
+    images["redis"] = image_id(run(*COMPOSE, "config", "--images", "redis"))
+    return images
+
+
+def mark_activation(directory, record, images, ids):
+    activation = directory / "activation.json"
+    atomic_json(
+        activation,
+        {
+            "attempt": directory.name,
+            "checkout": str(Path.cwd()),
+            "group": os.getpgrp(),
+            "previous": record,
+            "images": images,
+            "prerequisites": ids,
+            "backup": file_digest(directory / "database.dump"),
+        },
+    )
+    atomic_json(directory / "state.json", "activating")
+    # Publish eligibility last. A SHA (or even the complete image set) can recur.
+    atomic_json(
+        STATE / "current.json", {"attempt": directory.name, "digest": file_digest(activation)}
+    )
+
+
+def require_quiescent(group):
+    # The SSH parent can die while docker compose or its plugin still runs.
+    require(type(group) is int and group > 1, "Invalid release process group")
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return
+    except PermissionError:
+        pass
+    raise ReleaseError("Deployment process group still present. Wait and investigate.")
+
+
+def recovery_record(directory):
+    require(
+        directory.resolve().parent == STATE.resolve()
+        and not directory.is_symlink()
+        and directory.is_dir()
+        and directory.stat().st_uid == os.getuid()
+        and not directory.stat().st_mode & 0o077,
+        "Unknown or unsafe recovery directory",
+    )
+    require(not os.path.lexists(directory / "deployed.json"), "Completed release. Use rollback.")
+    state = directory / "state.json"
+    require(read_record(state) == "activating", "Release is not awaiting activation recovery")
+    path = directory / "activation.json"
+    require(
+        read_record(STATE / "current.json")
+        == {"attempt": directory.name, "digest": file_digest(path)},
+        "Stale or inconsistent activation record",
+    )
+    activation = read_record(path)
+    record = read_record(directory / "previous.json")
+    require(
+        isinstance(activation, dict)
+        and activation.get("attempt") == directory.name
+        and activation.get("checkout") == str(Path.cwd())
+        and isinstance(record, dict)
+        and activation.get("previous") == record,
+        "Activation does not match the previous release or checkout",
+    )
+    require_quiescent(activation.get("group"))
+    previous, target = record.get("previous"), record.get("target")
+    require(
+        isinstance(previous, str)
+        and SHA.fullmatch(previous)
+        and isinstance(target, str)
+        and SHA.fullmatch(target)
+        and directory.name.startswith(target + "-"),
+        "Invalid release revisions",
+    )
+    old, images = record.get("images"), activation.get("images")
+    validate_images(old, legacy_allowed=True)
+    validate_images(images, legacy_allowed=False)
+    run("git", "diff", "--quiet", "HEAD", "--")
+    require(run("git", "rev-parse", "HEAD") == target, "Checkout does not match interrupted target")
+    require(
+        run("git", "rev-parse", "--verify", previous + "^{commit}") == previous,
+        "Previous commit unavailable",
+    )
+    require(
+        file_digest(directory / "database.dump") == activation.get("backup"),
+        "Validated backup changed",
+    )
+    credentials()
+    os.environ.update(MIXITY_BACKEND_TAG=target, MIXITY_FRONTEND_TAG=target)
+    require(prerequisites() == activation.get("prerequisites"), "Prerequisite containers changed")
+    validate_target(target)
+    require(target_images(target) == images, "Target images changed")
+    check_retained(directory, old)
+    for service, digest in images.items():
+        cid = container(service, optional=service not in old)
+        if cid is not None:
+            require(
+                container_image(service, cid) in (digest, old.get(service)),
+                f"Unexpected image for {service}",
+            )
+
+    return record
+
+
+def recover(directory):
+    record = recovery_record(directory)
+    # A second interruption during rollback needs owner review, never a blind retry.
+    state = directory / "state.json"
+    atomic_json(state, "recovering")
+    try:
+        rollback(directory, record, changed=True)
+    except (Exception, KeyboardInterrupt) as error:
+        atomic_json(state, "recovery_failed")
+        reason = str(error) if isinstance(error, ReleaseError) else type(error).__name__
+        raise ReleaseError(
+            f"Recovery failed: {reason}. Preserve records for owner review."
+        ) from None
+    finish(directory, "recovered")
+    print("Interrupted activation recovered and verified.")
 
 
 def deploy(target):
     require(SHA.fullmatch(target), "A full tested commit SHA is required")
+    deployment_preflight()
     credentials()
     docker_root = run("docker", "info", "--format", "{{.DockerRootDir}}")
     disk_check(STATE, docker_root)
@@ -430,14 +722,13 @@ def deploy(target):
         "Tested commit unavailable",
     )
     run(*COMPOSE, "config", "--quiet")
-    for name in ("db", "clamav"):
-        cid = running_container(name)
-        status = run("docker", "inspect", "--format", "{{.State.Health.Status}}", cid)
-        require(status == "healthy", f"Prerequisite unavailable: {name}")
+    ids = prerequisites()
     run(*COMPOSE, "exec", "-T", "db", "sh", "-ec", "pg_dump --version && pg_restore --version")
     directory = Path(tempfile.mkdtemp(prefix=target + "-", dir=STATE))
     print(f"Release record: {directory}")
     record = snapshot(directory, target)
+    atomic_json(directory / "state.json", "preparing")
+    atomic_json(STATE / "current.json", {"attempt": directory.name})
     changed = False
     try:
         checkout(target)
@@ -451,36 +742,52 @@ def deploy(target):
             print(f"Building {application} image for {target}")
             run(*COMPOSE, "build", application, timeout=remaining)
         run(*COMPOSE, "pull", "--policy", "missing", "redis", timeout=300)
-        images = {name: image_id(f"mixity-{name}:{target}") for name in APPS}
-        images["daphne"] = images["backend"]
-        images["redis"] = image_id(run(*COMPOSE, "config", "--images", "redis"))
+        images = target_images(target)
         disk_check(STATE, docker_root)
         backup(directory)
         disk_check(STATE, docker_root)
+        mark_activation(directory, record, images, ids)
         changed = True
         activate(COMPOSE, images)
-        (directory / "deployed.json").write_text(json.dumps(images, indent=2))
+        atomic_json(directory / "deployed.json", images)
     except (Exception, KeyboardInterrupt) as failure:
         print(f"Release failed: {failure}", file=sys.stderr)
         try:
-            rollback(directory, record, changed)
+            verified_rollback(directory, record, changed)
         except (Exception, KeyboardInterrupt) as error:
             raise ReleaseError(f"ROLLBACK FAILED: {error}. Owner intervention required.") from None
         raise ReleaseError("Deployment failed. Previous application verified.") from None
+    # deployed.json already excludes recovery if interrupted during this final write.
+    finish(directory, "completed")
     print(f"Release verified: {target}. WSS transport only.")
+
+
+def main(args):
+    STATE.mkdir(parents=True, mode=0o700, exist_ok=True)
+    with (STATE / "lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ReleaseError("Another release operation holds the deployment lock") from None
+        if len(args) == 2 and args[0] == "rollback":
+            manual_rollback(Path(args[1]))
+        elif len(args) == 2 and args[0] == "recover":
+            recover(Path(args[1]))
+        elif len(args) == 1:
+            if os.getpgrp() != os.getpid():
+                os.setpgid(0, 0)
+            deploy(args[0])
+        else:
+            raise ReleaseError("Expected a release SHA or (rollback|recover) RECORD_DIRECTORY")
 
 
 if __name__ == "__main__":
     os.umask(0o077)
     try:
-        STATE.mkdir(parents=True, mode=0o700, exist_ok=True)
-        with (STATE / "lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            if len(sys.argv) == 3 and sys.argv[1] == "rollback":
-                manual_rollback(Path(sys.argv[2]))
-            elif len(sys.argv) == 2:
-                deploy(sys.argv[1])
-            else:
-                sys.exit("Expected a release SHA or rollback RECORD_DIRECTORY")
-    except (ReleaseError, OSError, ValueError) as error:
+        main(sys.argv[1:])
+    except ReleaseError as error:
         sys.exit(str(error))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        sys.exit(
+            f"Release operation failed ({type(error).__name__}). Check records and permissions."
+        )
