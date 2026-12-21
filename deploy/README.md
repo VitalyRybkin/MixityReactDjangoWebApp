@@ -146,10 +146,13 @@ only after the backend build succeeds. Both blocking builds use the full tested
 SHA tags and share one 1,800-second deadline; this is the total build budget,
 not 1,800 seconds per image. The GitHub Actions deploy job has no explicit
 `timeout-minutes`; the release helper enforces this build deadline. Daphne
-shares the backend image. After both builds, the helper verifies the local
-application image IDs before creating a backup or activating the release. The
-Redis image is pulled only when missing. Disk checks repeat after the builds
-and backup.
+shares the backend image. The helper captures each local image ID immediately
+after its build succeeds. It checks both SHA tags against those IDs before
+backup and again after validating and hashing the archive. A mismatch blocks
+activation, even if a tag points back to the previous image. Keep concurrent
+tagging suspended because Compose resolves tags separately from these checks.
+The Redis image is pulled only when missing. Disk checks repeat after the
+builds and backup.
 
 Serialization is intended to reduce overlapping CPU and memory demand. It is
 motivated by REST timeouts observed while uncached backend and frontend builds

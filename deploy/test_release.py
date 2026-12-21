@@ -209,6 +209,9 @@ class DeploymentTests(unittest.TestCase):
                 self.running[service] = self.old[service]
                 if self.raw:
                     self.refs[self.old[service]] = tag
+            elif self.raw and service != "redis":
+                app = "backend" if service == "daphne" else service
+                self.running[service] = self.names[f"mixity-{app}:{NEW}"]
             else:
                 self.running[service] = CURRENT[service]
         elif "stop" in args:
@@ -338,6 +341,82 @@ class DeploymentTests(unittest.TestCase):
             reference = f"mixity-{service}:{NEW}"
             self.refs[self.old[service]] = reference
             self.names[reference] = self.old[service]
+
+    def assert_tag_change_refused(self, service, trigger, *, after_backup=False):
+        tag = f"mixity-{service}:{NEW}"
+        previous = self.head
+
+        def move(args):
+            if trigger(args):
+                self.assertEqual(self.names[tag], CURRENT[service])
+                self.names[tag] = self.old[service]
+            return False
+
+        self.break_command = move
+        if previous == NEW:
+            error, state = "ROLLBACK FAILED: Rebuilt tag changed", "rollback_failed"
+        else:
+            error, state = "Previous application verified", "rolled_back"
+        with self.assertRaisesRegex(release.ReleaseError, error):
+            release.deploy(NEW)
+        self.assertIn(f"Target images changed: {service}", self.output.getvalue())
+        self.assertEqual([a[-1] for a in self.calls if "build" in a], list(release.APPS))
+        self.assertFalse(any("up" in a or "stop" in a for a in self.calls))
+        self.assertFalse(any("tag" in a and a[-1] == tag for a in self.calls))
+        self.assertEqual(self.names[tag], self.old[service])
+        self.assertEqual(self.running, self.old)
+        self.assertEqual(self.head, previous)
+        directory = next(release.STATE.glob("*/state.json")).parent
+        self.assertEqual(json.loads((directory / "state.json").read_text()), state)
+        self.assertEqual((directory / "database.dump").exists(), after_backup)
+        self.assertFalse((directory / "activation.json").exists())
+        self.assertFalse((directory / "deployed.json").exists())
+
+    def test_same_sha_backend_tag_moves_back_during_successful_frontend_build(self):
+        self.same_sha_build()
+        self.assert_tag_change_refused("backend", lambda a: a[-2:] == ("build", "frontend"))
+
+    def test_different_sha_frontend_tag_changes_during_redis_pull(self):
+        self.containerd()
+        self.assert_tag_change_refused("frontend", lambda a: "pull" in a)
+
+    def test_same_sha_frontend_tag_changes_during_backup(self):
+        self.same_sha_build()
+        self.assert_tag_change_refused(
+            "frontend", lambda a: "--file=/dev/null" in a, after_backup=True
+        )
+
+    def test_different_sha_backend_tag_changes_during_backup(self):
+        self.containerd()
+        self.assert_tag_change_refused(
+            "backend", lambda a: "--file=/dev/null" in a, after_backup=True
+        )
+
+    def test_same_sha_unchanged_application_ids_are_valid(self):
+        self.same_sha_build()
+        with patch.dict(CURRENT, **PREVIOUS, daphne=PREVIOUS["backend"]):
+            release.deploy(NEW)
+            self.assertEqual(self.running, CURRENT)
+            directory = next(release.STATE.glob("*/state.json")).parent
+            self.assertEqual(json.loads((directory / "state.json").read_text()), "completed")
+            self.assertEqual(json.loads((directory / "deployed.json").read_text()), CURRENT)
+
+    def test_tag_change_during_activation_fails_running_image_check(self):
+        self.containerd()
+
+        def move(args):
+            if "up" in args and args[-1] == "backend" and self.head == NEW:
+                self.names[f"mixity-frontend:{NEW}"] = self.old["frontend"]
+            return False
+
+        self.break_command = move
+        with self.assertRaisesRegex(release.ReleaseError, "Previous application verified"):
+            release.deploy(NEW)
+        self.assertIn("Wrong image for frontend", self.output.getvalue())
+        self.assertEqual(self.running, self.old)
+        directory = next(release.STATE.glob("*/activation.json")).parent
+        self.assertEqual(json.loads((directory / "activation.json").read_text())["images"], CURRENT)
+        self.assertFalse((directory / "deployed.json").exists())
 
     def test_same_sha_frontend_build_failure_permits_inspection_and_retry(self):
         self.same_sha_build()
@@ -1066,7 +1145,11 @@ class DeploymentTests(unittest.TestCase):
             expected_builds,
         )
         steps = [a for a in self.calls if "pg_restore" in a or "up" in a]
-        for service in ("backend", "frontend"):
+        pull = next(a for a in self.calls if "pull" in a)
+        before_backup = self.calls[self.calls.index(pull) : self.calls.index(steps[0])]
+        after_backup = self.calls[self.calls.index(steps[1]) : self.calls.index(steps[2])]
+        for build in builds:
+            service = build[-1]
             inspect = (
                 "docker",
                 "image",
@@ -1076,8 +1159,9 @@ class DeploymentTests(unittest.TestCase):
                 f"mixity-{service}:{NEW}",
             )
             with self.subTest(service=service):
-                self.assertLess(self.calls.index(builds[-1]), self.calls.index(inspect))
-                self.assertLess(self.calls.index(inspect), self.calls.index(steps[0]))
+                self.assertEqual(self.calls[self.calls.index(build) + 1], inspect)
+                self.assertIn(inspect, before_backup)
+                self.assertIn(inspect, after_backup)
         self.assertIn("--list", steps[0])
         self.assertIn("--file=/dev/null", steps[1])
         self.assertEqual(steps[2][-1], "backend")

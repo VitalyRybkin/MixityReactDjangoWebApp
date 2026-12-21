@@ -767,15 +767,22 @@ def prerequisites():
     return ids
 
 
-def target_images(target):
-    images = {name: image_id(f"mixity-{name}:{target}") for name in APPS}
-    images["daphne"] = images["backend"]
-    images["redis"] = image_id(run(*COMPOSE, "config", "--images", "redis"))
-    return images
+def redis_image():
+    return image_id(run(*COMPOSE, "config", "--images", "redis"))
+
+
+def check_application_tags(target, images):
+    for name in APPS:
+        require(
+            image_id(f"mixity-{name}:{target}") == images[name],
+            f"Target images changed: {name}",
+        )
 
 
 def mark_activation(directory, record, images, ids):
     activation = directory / "activation.json"
+    backup_digest = file_digest(directory / "database.dump")
+    check_application_tags(record["target"], images)
     atomic_json(
         activation,
         {
@@ -785,7 +792,7 @@ def mark_activation(directory, record, images, ids):
             "previous": record,
             "images": images,
             "prerequisites": ids,
-            "backup": file_digest(directory / "database.dump"),
+            "backup": backup_digest,
         },
     )
     atomic_json(directory / "state.json", "activating")
@@ -862,7 +869,8 @@ def recovery_record(directory):
     os.environ.update(MIXITY_BACKEND_TAG=target, MIXITY_FRONTEND_TAG=target)
     require(prerequisites() == activation.get("prerequisites"), "Prerequisite containers changed")
     validate_target(target)
-    require(target_images(target) == images, "Target images changed")
+    check_application_tags(target, images)
+    require(redis_image() == images["redis"], "Target images changed: redis")
     check_retained(directory, old)
     for service, digest in images.items():
         cid = container(service, optional=service not in old)
@@ -930,24 +938,28 @@ def deploy(target):
         os.environ.update(MIXITY_BACKEND_TAG=target, MIXITY_FRONTEND_TAG=target)
         run(*COMPOSE, "config", "--quiet")
         validate_target(target)
+        images = {}
         build_deadline = time.monotonic() + BUILD_TIMEOUT
         for application in APPS:
             remaining = build_deadline - time.monotonic()
             require(remaining > 0, "Application image build deadline exceeded")
             print(f"Building {application} image for {target}")
             run(*COMPOSE, "build", application, timeout=remaining)
-            # Only a containerd fallback tied to this exact SHA tag needs repair.
             reference = f"mixity-{application}:{target}"
+            built = image_id(reference)
+            images[application] = built
+            # Only a containerd fallback tied to this exact SHA tag needs repair.
             consumers = ("backend", "daphne") if application == "backend" else ("frontend",)
             if record["previous"] == target and any(
                 references.get(s) == reference for s in consumers
             ):
                 previous = record["images"][application]
-                built = image_id(reference)
                 if built != previous:
                     rebuilt[application] = (reference, previous, built)
         run(*COMPOSE, "pull", "--policy", "missing", "redis", timeout=300)
-        images = target_images(target)
+        images["daphne"] = images["backend"]
+        images["redis"] = redis_image()
+        check_application_tags(target, images)
         disk_check(STATE, docker_root)
         backup(directory)
         disk_check(STATE, docker_root)
