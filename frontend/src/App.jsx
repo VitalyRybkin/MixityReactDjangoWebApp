@@ -13,6 +13,8 @@ import { useQueryClient } from '@tanstack/react-query'
 import { endAuthSession } from './api.js'
 import ProtectedRoute from './components/routing/ProtectedRoute.jsx'
 import GlobalApiErrorSnackbar from './components/ui/feedback/GlobalApiErrorSnackbar.jsx'
+import AdditionalServiceForm from './features/additionalServices/AdditionalServiceForm.jsx'
+import AdditionalServicesList from './features/additionalServices/AdditionalServicesList.jsx'
 import CatalogPage from './features/catalog/Catalog.jsx'
 import CatalogPrices from './features/catalog/CatalogPrices.jsx'
 import ClientDetailPage from './features/clients/ClientDetail.jsx'
@@ -26,14 +28,13 @@ import CarrierDetailPage from './features/logistic/carriers/CarrierDetail.jsx'
 import CarriersList from './features/logistic/carriers/CarriersList.jsx'
 import CarrierDriverListPage from './features/logistic/drivers/CarrierDriverList.jsx'
 import CarrierTruckListPage from './features/logistic/trucks/CarrierTruckList.jsx'
+import NotificationSync from './features/notifications/NotificationSync.jsx'
 import OrderFilteringPage from './features/orders/OrderFilteringPage.jsx'
 import OrderFormPage from './features/orders/OrderForm.jsx'
 import RepairCompanyDetailPage from './features/repairs/RepairCompanyDetail.jsx'
 import RepairCompanyFormPage from './features/repairs/RepairCompanyForm.jsx'
 import RepairCompaniesList from './features/repairs/RepairCompniesList.jsx'
 import RepairRequestFormPage from './features/repairs/RepairRequestForm.jsx'
-import AdditionalServiceForm from './features/additionalServices/AdditionalServiceForm.jsx'
-import AdditionalServicesList from './features/additionalServices/AdditionalServicesList.jsx'
 import RepairRequestListPage from './features/repairs/RepairRequestList.jsx'
 import WarehouseInfoPage from './features/warehouses/WarehouseDetail.jsx'
 import WarehouseFormPage from './features/warehouses/WarehouseForm.jsx'
@@ -72,6 +73,7 @@ function AuthenticatedApp() {
     return (
         <ProtectedRoute>
             <AuthProvider>
+                <NotificationSync />
                 <Outlet />
             </AuthProvider>
         </ProtectedRoute>

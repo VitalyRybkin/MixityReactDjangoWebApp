@@ -9,6 +9,7 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from logistic.models import Carrier
+from notifications.services.business_events import notify_request_created
 from order.models import ConstructionObject
 from order.models.rental_contract import RentalContract
 
@@ -295,6 +296,7 @@ class AdditionalServiceWriteSerializer(serializers.ModelSerializer):
                 for index, item in enumerate(items_data)
             ]
         )
+        notify_request_created(instance)
         return instance
 
     @transaction.atomic

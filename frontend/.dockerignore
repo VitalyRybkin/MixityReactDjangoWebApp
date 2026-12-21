@@ -12,10 +12,9 @@ dist
 npm-debug.log*
 *.log
 
-# Environment files
-.env.local
-.env.*
-.env.*.local
+# Environment files (VITE_API_URL is supplied by the build argument)
+**/.env
+**/.env.*
 
 # Docker files
 Dockerfile

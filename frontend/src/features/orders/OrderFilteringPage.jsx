@@ -18,7 +18,6 @@ import CustomPagination from '../../pages/components/CustomPagination.jsx'
 import { exportOrdersToExcel } from '../../pages/utils/exportOrders.js'
 import { formatDate } from '../../pages/utils/orders.date-filters.js'
 import { localeText } from '../../utils/localeDataGridText.js'
-import { useGetCustomers } from '../customers/utils/customers.queries.js'
 
 import { orderFilteringPageSx as sx } from './OrderFilteringPage.styles.js'
 import { useOrdersFilters } from './hooks/useOrdersFilters.js'
@@ -53,8 +52,10 @@ export default function OrderFilteringPage() {
     const location = useLocation()
     const entity = location.state?.entity
 
-    const { data: customers = [] } = useGetCustomers()
     const { data: orderResources } = useGetOrderResources()
+    const customers = Array.isArray(orderResources?.customers)
+        ? orderResources.customers.map(({ id, name }) => ({ id, name }))
+        : []
     const warehouses = orderResources?.warehouses ?? []
     const products = orderResources?.products ?? []
     const uploadUpd = useUploadUpd()
@@ -132,14 +133,16 @@ export default function OrderFilteringPage() {
 
             <PageHeader
                 title="Поиск заявок"
-                actions={hasPermission(PERMISSIONS.orders.export) ? (
-                    <DownloadAction
-                        title="Экспорт в Excel"
-                        onClick={handleExport}
-                        disabled={isDownloading || loadingOrders}
-                        loading={isDownloading || loadingOrders}
-                    />
-                ) : null}
+                actions={
+                    hasPermission(PERMISSIONS.orders.export) ? (
+                        <DownloadAction
+                            title="Экспорт в Excel"
+                            onClick={handleExport}
+                            disabled={isDownloading || loadingOrders}
+                            loading={isDownloading || loadingOrders}
+                        />
+                    ) : null
+                }
             />
 
             <Divider />
@@ -160,6 +163,7 @@ export default function OrderFilteringPage() {
                         value={draftFilters.customerId}
                         options={customers}
                         onChange={(value) => handleDraftFilterChange('customerId', value)}
+                        disabled={!customers.length}
                         fullWidth
                     />
 

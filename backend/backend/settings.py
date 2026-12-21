@@ -15,7 +15,7 @@ from pathlib import Path
 from datetime import timedelta
 from typing import Any
 
-from app_settings import project_settings
+from app_settings import Settings, project_settings
 from backend.middleware import RetryOnceOnDbEofMiddleware
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -76,6 +76,10 @@ if DEBUG:
         "rest_framework.renderers.BrowsableAPIRenderer"
     )
 
+# Ignore grants from these groups only when selecting request notification recipients.
+# Direct grants, other groups and active superusers still qualify. API access is unchanged.
+NOTIFICATION_EXCLUDED_GROUPS = ("Accountant",)
+
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
         "rest_framework_simplejwt.authentication.JWTAuthentication",
@@ -93,7 +97,7 @@ REST_FRAMEWORK = {
     },
 }
 
-SIMPLE_JWT = {
+SIMPLE_JWT: dict[str, Any] = {
     "ACCESS_TOKEN_LIFETIME": timedelta(minutes=30),
     "REFRESH_TOKEN_LIFETIME": timedelta(days=1),
     "ROTATE_REFRESH_TOKENS": True,
@@ -118,6 +122,7 @@ INSTALLED_APPS = [
     "logistic.apps.LogisticConfig",
     "core.apps.CoreConfig",
     "contacts.apps.ContactsConfig",
+    "notifications.apps.NotificationsConfig",
     "common.apps.CommonConfig",
     "order.apps.OrderConfig",
     "repairs.apps.RepairsConfig",
@@ -158,53 +163,82 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = "backend.wsgi.application"
+ASGI_APPLICATION = "backend.asgi.application"
+
+NOTIFICATIONS_WS_ORIGINS = (
+    CSRF_TRUSTED_ORIGINS
+    if project_settings.NOTIFICATIONS_WS_ORIGINS is None
+    else [
+        origin.strip()
+        for origin in project_settings.NOTIFICATIONS_WS_ORIGINS.split(",")
+        if origin.strip()
+    ]
+)
+NOTIFICATIONS_MAX_AGE = int(SIMPLE_JWT["ACCESS_TOKEN_LIFETIME"].total_seconds())
+REDIS_CHANNEL_LAYER: dict[str, Any] = {
+    "BACKEND": "channels_redis.core.RedisChannelLayer",
+    "CONFIG": {
+        "prefix": project_settings.NOTIFICATIONS_REDIS_PREFIX,
+        "group_expiry": NOTIFICATIONS_MAX_AGE + 60,
+        "hosts": [{
+            "address": project_settings.NOTIFICATIONS_REDIS_URL,
+            "socket_connect_timeout": 0.5,
+            # channels-redis uses five-second blocking BZPOPMIN reads.
+            "socket_timeout": 10,
+        }],
+    },
+}
+CHANNEL_LAYERS = {
+    "default": (
+        {"BACKEND": "channels.layers.InMemoryChannelLayer"}
+        if IS_TESTING else REDIS_CHANNEL_LAYER
+    )
+}
 
 
 # Database
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
-DATABASES: dict[str, dict[str, Any]]
-
-if IS_TESTING:
-    DATABASES = {
-            'default': {
-            'ENGINE': 'django.db.backends.sqlite3',
-            'NAME': ':memory:',
-            'OPTIONS': {},
+def _database_settings(config: Settings, *, testing: bool) -> dict[str, Any]:
+    common = {"CONN_HEALTH_CHECKS": True, "CONN_MAX_AGE": 0}
+    if testing:
+        return {
+            **common,
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": ":memory:",
+            "OPTIONS": {},
         }
-    }
-else:
-    DATABASES= {
-        # "default": {
-        #     "ENGINE": "django.db.backends.sqlite3",
-        #     "NAME": BASE_DIR / "db.sqlite3",
-        # }
-        "default": {
-            "ENGINE": "django.db.backends.postgresql",
-            "NAME": project_settings.DB_NAME,
-            "USER": project_settings.DB_USER,
-            "PASSWORD": project_settings.DB_PASSWORD,
-            "HOST": project_settings.DB_HOST,
-            "PORT": project_settings.DB_PORT,
-            "OPTIONS": {
-                "sslmode": project_settings.DB_SSL_MODE,
-                "sslrootcert": project_settings.DB_SSL_ROOT_CERT,
-            },
-        }
-    }
 
-DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
-DATABASES["default"]["CONN_MAX_AGE"] = 0
-
-if DATABASES["default"]["ENGINE"] == "django.db.backends.postgresql":
-    DATABASES["default"].setdefault("OPTIONS", {}).update({
+    options: dict[str, Any] = {
+        "sslmode": config.DB_SSL_MODE,
+        "sslrootcert": config.DB_SSL_ROOT_CERT,
         "connect_timeout": 10,
         "keepalives": 1,
         "keepalives_idle": 30,
         "keepalives_interval": 10,
         "keepalives_count": 5,
         "application_name": "django-dev",
-    })
+    }
+    if config.MIXITY_STARTUP_MODE == "daphne":
+        # Set PostgreSQL session limits only for the socket service.
+        options["connect_timeout"] = config.DAPHNE_DB_CONNECT_TIMEOUT
+        options["options"] = (
+            f"-c statement_timeout={config.DAPHNE_DB_STATEMENT_TIMEOUT_MS} "
+            f"-c lock_timeout={config.DAPHNE_DB_LOCK_TIMEOUT_MS}"
+        )
+    return {
+        **common,
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": config.DB_NAME,
+        "USER": config.DB_USER,
+        "PASSWORD": config.DB_PASSWORD,
+        "HOST": config.DB_HOST,
+        "PORT": config.DB_PORT,
+        "OPTIONS": options,
+    }
+
+
+DATABASES = {"default": _database_settings(project_settings, testing=IS_TESTING)}
 
 # Password validation
 # https://docs.djangoproject.com/en/5.2/ref/settings/#auth-password-validators

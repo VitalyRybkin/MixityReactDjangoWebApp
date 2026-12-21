@@ -9,6 +9,7 @@ def build_docs_index_sections() -> list[dict[str, str]]:
         "Logistic Documentation": "swagger-logistic",
         "Stock Documentation": "swagger-stock",
         "Contacts Documentation": "swagger-contacts",
+        "Notifications Documentation": "swagger-notifications",
         "Common Documentation": "swagger-common",
         "Client Documentation": "swagger-client",
         "Customer Documentation": "swagger-customer",

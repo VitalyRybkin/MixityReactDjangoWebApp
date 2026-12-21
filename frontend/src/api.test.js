@@ -52,6 +52,22 @@ beforeEach(() => {
 })
 
 describe('authentication session changes', () => {
+    it('prevents adapter dispatch when the synchronous request interceptor cannot read the session', async () => {
+        const tab = await loadTab()
+        const adapter = vi.fn(async (config) => responseFor(config, {}))
+        const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementationOnce(() => {
+            throw new DOMException('Storage access denied', 'SecurityError')
+        })
+
+        try {
+            await expect(tab.default.get('/api/orders/', { adapter })).rejects.toBeDefined()
+            expect(getItem).toHaveBeenCalledWith(tab.AUTH_SESSION_ID_KEY)
+            expect(adapter).not.toHaveBeenCalled()
+        } finally {
+            getItem.mockRestore()
+        }
+    })
+
     it.each(['success', 'network failure', 'abort'])(
         'rejects a pending request after logout despite its eventual %s',
         async (outcome) => {
