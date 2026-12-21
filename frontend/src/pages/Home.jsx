@@ -82,10 +82,21 @@ const initialDefaults = {
 
 // Displays orders in desktop and mobile views and coordinates order actions and exports.
 const Home = () => {
-    const { hasPermission } = useAuth()
+    const { user, hasPermission } = useAuth()
+    const canViewOrders = hasPermission(PERMISSIONS.orders.view)
 
-    const canCopyOrders = hasPermission(PERMISSIONS.orders.add) && hasPermission(PERMISSIONS.orders.view)
+    // Discard open dialogs and prepared documents when access changes.
+    return <OrdersDashboard key={`${user?.id}-${canViewOrders}`} canViewOrders={canViewOrders} />
+}
+
+const OrdersDashboard = ({ canViewOrders }) => {
+    const { hasPermission } = useAuth()
+    const canAddOrders = hasPermission(PERMISSIONS.orders.add)
+    const canCopyOrders = canAddOrders && canViewOrders
     const canChangeOrders = hasPermission(PERMISSIONS.orders.change)
+    // Home needs reference data for list filters or the warehouse selector for exports.
+    const needsResources =
+        canViewOrders || (hasPermission(PERMISSIONS.orders.export) && (canAddOrders || canChangeOrders))
     const canDeleteOrders = hasPermission(PERMISSIONS.orders.delete)
     const canManageOrderUpd = hasPermission(PERMISSIONS.orders.manageUpd)
     const navigate = useNavigate()
@@ -132,9 +143,14 @@ const Home = () => {
         handleDateBlur,
     } = useOrdersFilters(STORAGE_KEY, initialDefaults)
 
-    const { data: orders, isPending: loadingOrders, isError: ordersError } = useGetOrders(formattedFilters)
-    // These are order-form reference data, not the restricted stock management endpoint.
-    const { data: orderResources, error: orderResourcesError } = useGetOrderResources()
+    const list = useGetOrders(formattedFilters, { enabled: canViewOrders })
+    const resources = useGetOrderResources({ enabled: needsResources })
+    // Disabled queries can still return cached data or remain pending.
+    const orders = canViewOrders ? list.data : []
+    const loadingOrders = canViewOrders && list.isPending
+    const ordersError = canViewOrders && list.isError
+    const orderResources = needsResources ? resources.data : undefined
+    const orderResourcesError = needsResources && resources.error
     const customers = Array.isArray(orderResources?.customers)
         ? orderResources.customers.map(({ id, name }) => ({ id, name }))
         : []

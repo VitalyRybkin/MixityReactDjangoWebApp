@@ -196,11 +196,12 @@ export function useGetOrderResources(options = {}) {
     })
 }
 
-export function useGetOrders(filters = {}) {
+export function useGetOrders(filters = {}, { enabled = true } = {}) {
     return useQuery({
         queryKey: orderKeys.list(filters),
         queryFn: ({ signal }) => fetchOrders(filters, signal),
         staleTime: LIST_STALE_TIME,
+        enabled,
     })
 }
 
