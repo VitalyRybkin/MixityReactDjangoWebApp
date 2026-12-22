@@ -28,7 +28,7 @@ function Harness() {
                 isEdit
                 open
                 setOpen={() => {}}
-                customerPrices={EMPTY}
+                objectPrices={EMPTY}
                 warehousePrices={EMPTY}
                 orderProducts={EMPTY}
                 setOrderProducts={() => {}}

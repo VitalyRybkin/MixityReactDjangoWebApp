@@ -7,5 +7,12 @@ export function normalizeOrderPrice(value) {
     return Number.isFinite(price) ? price : null
 }
 
+export function getSalesObjectId(form) {
+    const value = form?.customer_object
+    const raw = typeof value === 'object' ? value?.id : value
+    const id = typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : raw
+    return Number.isSafeInteger(id) && id > 0 ? id : null
+}
+
 export const hasValidOrderPrices = (row) =>
     ['price_at_sale', 'price_at_purchase'].every((field) => normalizeOrderPrice(row[field]) !== null)

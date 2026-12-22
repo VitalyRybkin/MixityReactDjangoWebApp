@@ -72,6 +72,7 @@ export const catalogProductSx = {
     },
 
     entityButton: {
+        overflowWrap: 'anywhere',
         width: '100%',
         minHeight: 44,
 
@@ -164,6 +165,18 @@ export const catalogProductSx = {
         },
     },
 
+    saleColumns: {
+        gridTemplateColumns: { xs: '1fr auto', sm: '100px minmax(0, 1fr) max-content' },
+        '& > :last-child': { minWidth: { sm: 140 }, textAlign: 'right' },
+        py: 1,
+    },
+
+    objectName: {
+        overflowWrap: 'anywhere',
+        gridColumn: { xs: '1 / -1', sm: 'auto' },
+        gridRow: { xs: 2, sm: 'auto' },
+    },
+
     priceHeaderPrice: {
         textAlign: 'right',
     },
@@ -203,6 +216,11 @@ export const catalogProductSx = {
 
         '&:hover': {
             bgcolor: 'action.hover',
+        },
+
+        '&:disabled': {
+            cursor: 'default',
+            bgcolor: 'transparent',
         },
     },
 

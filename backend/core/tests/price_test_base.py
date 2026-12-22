@@ -131,7 +131,7 @@ class SalePricesBaseTest:
     factory = SalePriceHistoryFactory
     fields_map = {
         "date": FieldSpec("date", str, required=True),
-        "customer": FieldSpec("customer", int, required=True),
+        "construction_object": FieldSpec("construction_object", int, required=True),
         "sale_price": FieldSpec("sale_price", float, required=True),
     }
 

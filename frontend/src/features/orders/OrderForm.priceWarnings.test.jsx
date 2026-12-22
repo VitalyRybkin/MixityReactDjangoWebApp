@@ -30,7 +30,7 @@ vi.mock('./utils/orders.queries.js', () => {
     }
 })
 vi.mock('../customers/utils/customers.queries.js', () => ({
-    useGetCustomerPrices: () => ({ data: [], isSuccess: true, isLoading: false, isFetching: false }),
+    useGetConstructionObjectPrices: () => ({ data: [], isSuccess: true, isLoading: false, isFetching: false }),
 }))
 vi.mock('../warehouses/utils/stocks.queries.js', () => ({
     useGetWarehousePrices: () => ({ data: [], isSuccess: true, isLoading: false, isFetching: false }),
@@ -89,8 +89,8 @@ afterEach(async () => {
 })
 
 it.each([
-    ['sale-updated', 'Цена заказчика обновлена по справочнику.'],
-    ['sale-missing', 'Для нового заказчика не найдена справочная цена. Укажите цену вручную.'],
+    ['sale-updated', 'Цена продажи обновлена по справочнику объекта.'],
+    ['sale-missing', 'Для нового объекта не найдена справочная цена. Укажите цену вручную.'],
     ['purchase-updated', 'Цена склада обновлена по справочнику.'],
     ['purchase-missing', 'Для нового склада не найдена справочная цена. Укажите цену вручную.'],
 ])('shows the %s notification through the existing warning snackbar', async (name, message) => {

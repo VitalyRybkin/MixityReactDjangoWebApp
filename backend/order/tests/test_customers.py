@@ -1,12 +1,16 @@
+from datetime import timedelta
 from typing import Any, Dict
+
+from django.contrib.auth import get_user_model
+from django.urls import reverse
 
 from catalog.tests.api.factories import SalePriceHistoryFactory
 from catalog.tests.api.test_products import BaseTestPriceHistory
 from core.tests.base_test_case import BaseAPIContractMixin, BaseAPIMixin
 from core.tests.utils import FieldSpec
 from order.models import Customer
-from order.routes import CustomerRoutes
-from order.tests.factories import CustomerFactory
+from order.routes import ConstructionObjectsRoutes, CustomerRoutes
+from order.tests.factories import ConstructionObjectFactory, CustomerFactory
 
 
 class CustomerBaseTest:
@@ -70,25 +74,20 @@ class TestCustomerAPIList(CustomerBaseTest, BaseAPIMixin):
         }
 
 
-class TestCustomerPriceHistory(
+class TestConstructionObjectPriceHistory(
     BaseTestPriceHistory,
     BaseAPIContractMixin,
 ):
-    """
-    TestCustomerPriceHistory is a test class for validating customer price history functionality.
-
-    Attributes:
-        pk_url_name (str): The name of the primary key URL route for accessing customer price history.
-        factory: Factory instance for generating price history test data.
-        price_context_factory: Factory for creating customer-related test data.
-        context_field (str): The field name used to associate price history with the customer.
-    """
+    """Order form prices are scoped to one construction object."""
 
     __test__ = True
-    pk_url_name = f"order_customers:{CustomerRoutes.PRICES.name}"
+    pk_url_name = f"order_customers:{ConstructionObjectsRoutes.PRICES.name}"
     factory = SalePriceHistoryFactory
-    price_context_factory = CustomerFactory
-    context_field = "customer"
+    price_context_factory = ConstructionObjectFactory
+    context_field = "construction_object"
+
+    def get_url_kwargs(self) -> dict[str, int]:
+        return {"pk": self.obj.construction_object_id}
 
     def test_with_add_order_permission_returns_200(self) -> None:
         self._with_add_order_permission_logic()
@@ -98,3 +97,40 @@ class TestCustomerPriceHistory(
 
     def test_with_view_order_permission_returns_200(self) -> None:
         self._with_view_order_permission_logic()
+
+    def test_latest_prices_never_fall_back_to_sibling_objects(self) -> None:
+        assert self.url is not None
+        sibling = ConstructionObjectFactory.create(
+            customer=self.obj.construction_object.customer
+        )
+        other = self.factory.create(construction_object=sibling)
+        newer = self.factory.create(
+            product=self.obj.product,
+            construction_object=sibling,
+            date=self.obj.date + timedelta(days=1),
+        )
+        self.assertEqual(self.client.get(self.url).data, [])
+        query = {"products": [self.obj.product_id, other.product_id]}
+        response = self.client.get(self.url, query)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([row["id"] for row in response.data], [self.obj.pk])
+        response = self.client.get(self.get_detail_url(sibling.pk), query)
+        self.assertEqual([row["id"] for row in response.data], [newer.pk, other.pk])
+
+    def test_order_permission_is_required(self) -> None:
+        assert self.url is not None
+        self.client.force_authenticate(
+            user=get_user_model().objects.create_user(username="no-orders")
+        )
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+
+    def test_cannot_delete_object_with_prices(self) -> None:
+        site = self.obj.construction_object
+        url = reverse(
+            f"order_customers:{ConstructionObjectsRoutes.DETAIL.name}",
+            kwargs={"pk": site.customer_id, "object_pk": site.pk},
+        )
+        response = self.client.delete(url)
+        self.assertEqual(response.status_code, 400, response.data)
+        site.refresh_from_db()
+        self.obj.refresh_from_db()

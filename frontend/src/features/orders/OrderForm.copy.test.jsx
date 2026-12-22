@@ -92,7 +92,7 @@ const original = {
 }
 const detail = '/api/orders/42/'
 const directories = '/api/orders/resources/'
-const sales = '/api/orders/customers/2/prices/'
+const sales = '/api/orders/construction_objects/3/prices/'
 const purchases = '/api/stocks/6/prices/'
 const passportState = '/api/catalog/quality-passports/state/'
 let responses
@@ -396,4 +396,130 @@ it('ignores a copy parameter when editing and keeps saved prices and line edits 
             ],
         }),
     )
+})
+
+const otherSite = { id: 17, name: 'Вторая площадка' }
+const otherSales = '/api/orders/construction_objects/17/prices/'
+const prepareSites = () => {
+    responses[directories] = {
+        ...resources,
+        customers: [{ ...customer, customer_objects: [site, otherSite] }, { id: 25, name: 'Заказчик Б', customer_objects: [] }],
+    }
+    responses[otherSales] = [
+        { product: powder, sale_price: '0.00' },
+        { product: bags, sale_price: '15.50' },
+    ]
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+        x: 0, y: 0, top: 0, left: 0, right: 200, bottom: 36, width: 200, height: 36,
+    })
+}
+
+const selectField = async (label, text) => {
+    const input = inputs(label)[0]
+    await act(async () => {
+        input.focus()
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    })
+    await click([...document.querySelectorAll('[role="option"]')].find((item) => item.textContent === text))
+}
+
+it('keeps the original object until confirmed and replaces only sale prices on PATCH', async () => {
+    prepareSites()
+    responses[detail].status = 'draft'
+    await renderForm('/orders/42/edit')
+    await selectField('Объект / Адрес', otherSite.name)
+    expect(api.get.mock.calls.some(([url]) => url === otherSales)).toBe(false)
+    const cancel = [...document.querySelectorAll('[role="dialog"] button')].find((item) => item.textContent === 'Отмена')
+    await click(cancel)
+    expect(inputs('Объект / Адрес')[0].value).toBe(site.name)
+    expect(save().disabled).toBe(true)
+    await selectField('Объект / Адрес', otherSite.name)
+    await click(button('Заменить цены'))
+    expect(api.get).toHaveBeenCalledWith(otherSales, expect.objectContaining({ params: { products: [7, 8] } }))
+    api.patch.mockResolvedValue({ data: { id: 42 } })
+    await click(save())
+    expect(api.patch.mock.calls[0][1]).toMatchObject({
+        customer_object: 17,
+        products: [
+            { price_at_sale: 0, price_at_purchase: 990 },
+            { price_at_sale: 15.5, price_at_purchase: 33 },
+        ],
+    })
+})
+
+it('copies to another object of the same customer using its current prices', async () => {
+    prepareSites()
+    await renderForm()
+    await selectField('Объект / Адрес', otherSite.name)
+    await click(save())
+    expect(api.post.mock.calls[0][1]).toMatchObject({
+        customer_object: 17,
+        products: [{ price_at_sale: 0, price_at_purchase: 50 }, { price_at_sale: 15.5, price_at_purchase: 5 }],
+    })
+})
+
+it('clears sales on customer change and skips pricing without an object', async () => {
+    prepareSites()
+    await renderForm()
+    api.get.mockClear()
+    await selectField('Заказчик', 'Заказчик Б')
+    expect(inputs('Объект / Адрес')[0].value).toBe('')
+    expect(api.get.mock.calls.some(([url]) => url.endsWith('/prices/'))).toBe(false)
+    expect(save().disabled).toBe(true)
+})
+
+it.each([[403, 'Нет доступа к ценам объекта'], [500, 'Ошибка загрузки цен объекта']])(
+    'reports sales lookup failure %i separately from a missing quote',
+    async (status, message) => {
+        const get = api.get.getMockImplementation()
+        api.get.mockImplementation((path, config) =>
+            path === sales ? Promise.reject({ response: { status } }) : get(path, config),
+        )
+        await renderForm()
+        expect(container.textContent).toContain(message)
+        expect(container.textContent).not.toContain('не найдена справочная цена')
+        expect(save().disabled).toBe(true)
+    },
+)
+
+it('aborts an obsolete copy lookup and ignores its late response', async () => {
+    prepareSites()
+    const pending = Promise.withResolvers()
+    responses[sales] = pending.promise
+    await renderForm()
+    const [, config] = api.get.mock.calls.find(([url]) => url === sales)
+    expect(config.paramsSerializer).toEqual({ indexes: null })
+    await selectField('Объект / Адрес', otherSite.name)
+    expect(config.signal.aborted).toBe(true)
+    await act(async () => pending.resolve([{ product: powder, sale_price: '777' }]))
+    await click(save())
+    expect(api.post.mock.calls[0][1].products.map((row) => row.price_at_sale)).toEqual([0, 15.5])
+})
+
+it('preserves stored prices after a directory refresh and an unrelated edit', async () => {
+    await renderForm('/orders/42/edit')
+    responses[sales] = [{ product: powder, sale_price: '555' }]
+    await act(async () => {
+        await client.invalidateQueries({ queryKey: ['construction-object-prices', site.id] })
+    })
+    expect(save().disabled).toBe(true)
+    const note = container.querySelector('textarea:not([aria-hidden="true"])')
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(note, 'Изменено')
+        note.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    api.patch.mockResolvedValue({ data: { id: 42 } })
+    await click(save())
+    expect(api.patch.mock.calls[0][1]).toMatchObject({
+        description: 'Изменено',
+        products: [{ price_at_sale: 999, price_at_purchase: 990 }, { price_at_sale: 77, price_at_purchase: 33 }],
+    })
+})
+
+it('skips the sales endpoint when the template has a customer but no object', async () => {
+    responses[detail].customer_object = null
+    await renderForm()
+    expect(api.get.mock.calls.some(([url]) => url.includes('/construction_objects/') || url.includes('/customers/'))).toBe(false)
+    expect(api.get).toHaveBeenCalledWith(purchases, expect.anything())
+    expect(save().disabled).toBe(true)
 })

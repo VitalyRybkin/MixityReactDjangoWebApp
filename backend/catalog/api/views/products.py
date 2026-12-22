@@ -13,6 +13,7 @@ from catalog.api.serializers.product_price_serializers import (
     PurchasePriceHistoryUpdateSerializer,
     PurchasePriceHistoryWriteSerializer,
     SalesPriceHistoryReadSerializer,
+    SalesPriceHistoryUpdateSerializer,
     SalesPriceHistoryWriteSerializer,
 )
 from catalog.models import (
@@ -105,12 +106,19 @@ class ProductSalesPriceRetrieveUpdateDestroyAPIView(
 
     queryset = SalesPriceHistory.objects.select_related(
         "product",
-        "customer",
+        "construction_object__customer",
     )
 
     read_serializer_class = SalesPriceHistoryReadSerializer
-    write_serializer_class = PurchasePriceHistoryUpdateSerializer
+    write_serializer_class = SalesPriceHistoryUpdateSerializer
     serializer_class = SalesPriceHistoryReadSerializer
+    schema_include_put = True
+    schema_hard_delete = True
+
+    def get_serializer_class(self) -> type[BaseSerializer]:
+        if self.request.method in ("PUT", "PATCH"):
+            return self.write_serializer_class
+        return self.read_serializer_class
 
 
 class ProductSalesPriceListCreateAPIView(
@@ -124,12 +132,20 @@ class ProductSalesPriceListCreateAPIView(
 
     pagination_class = PriceHistoryPagination
 
-    schema_parameters = [
+    query_parameters = [
+        OpenApiParameter(
+            "construction_object",
+            OpenApiTypes.INT,
+            OpenApiParameter.QUERY,
+            required=False,
+            description="История по объекту. Для GET укажите либо construction_object, либо customer.",
+        ),
         OpenApiParameter(
             "customer",
             OpenApiTypes.INT,
             OpenApiParameter.QUERY,
-            required=True,
+            required=False,
+            description="История по всем объектам покупателя. Не совмещать с construction_object.",
         ),
     ]
 
@@ -149,19 +165,30 @@ class ProductSalesPriceListCreateAPIView(
 
         queryset = (
             SalesPriceHistory.objects.filter(product_id=product_id)
-            .select_related("customer")
-            .order_by("-date")
+            .select_related("construction_object__customer")
+            .order_by("-date", "-id")
         )
 
         if self.request.method == "GET":
-            customer_id = get_required_int_query_param(
-                self.request,
-                "customer",
-            )
+            params = self.request.query_params
+            if "customer" in params and "construction_object" in params:
+                raise ValidationError(
+                    {
+                        "customer": "Укажите только один фильтр: customer или construction_object."
+                    }
+                )
 
-            queryset = queryset.filter(
-                customer_id=customer_id,
-            )
+            if "customer" in params:
+                customer_id = get_required_int_query_param(self.request, "customer")
+                queryset = queryset.filter(construction_object__customer_id=customer_id)
+            else:
+                construction_object_id = get_required_int_query_param(
+                    self.request,
+                    "construction_object",
+                )
+                queryset = queryset.filter(
+                    construction_object_id=construction_object_id
+                )
 
         return queryset
 

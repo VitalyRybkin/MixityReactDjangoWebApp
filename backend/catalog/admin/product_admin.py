@@ -1,6 +1,9 @@
 from urllib.parse import urlencode
 
+from django import forms
 from django.contrib import admin
+from django.db.models import QuerySet
+from django.http import HttpRequest
 from django.urls import reverse
 from django.utils.html import format_html
 
@@ -18,6 +21,7 @@ from catalog.models import (
     SpecificationGroup,
 )
 from common.admin import BaseAdmin
+from order.models import ConstructionObject
 
 
 @admin.register(ProductGroup)
@@ -174,10 +178,32 @@ class PurchasePriceHistoryInline(admin.TabularInline):
     extra = 0
 
 
+class SalesObjectChoiceField(forms.ModelChoiceField):
+    def label_from_instance(self, obj: ConstructionObject) -> str:
+        return f"{obj.customer.name} — {obj.name} (#{obj.pk})"
+
+
+class SalesPriceInlineForm(forms.ModelForm):
+    construction_object = SalesObjectChoiceField(
+        label="Объект",
+        queryset=ConstructionObject.objects.select_related("customer").order_by(
+            "customer__name", "name", "pk"
+        ),
+    )
+
+
 class SalePriceHistoryInline(admin.TabularInline):
+    form = SalesPriceInlineForm
     model = SalesPriceHistory
     fk_name = "product"
     extra = 0
+
+    def get_queryset(self, request: HttpRequest) -> QuerySet[SalesPriceHistory]:
+        return (
+            super()
+            .get_queryset(request)
+            .select_related("product", "construction_object")
+        )
 
 
 @admin.register(Product)

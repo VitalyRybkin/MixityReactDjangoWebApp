@@ -62,6 +62,13 @@ export const PERMISSIONS = {
         addQualityPassport: 'catalog.add_qualitypassport',
     },
 
+    salesPrices: {
+        view: 'catalog.view_salespricehistory',
+        add: 'catalog.add_salespricehistory',
+        change: 'catalog.change_salespricehistory',
+        delete: 'catalog.delete_salespricehistory',
+    },
+
     carriers: {
         view: 'logistic.view_carrier',
         add: 'logistic.add_carrier',

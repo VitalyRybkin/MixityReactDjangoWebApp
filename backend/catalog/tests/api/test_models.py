@@ -1,9 +1,16 @@
 from decimal import Decimal
 
 import pytest
+from django.contrib import admin
+from django.contrib.auth import get_user_model
+from django.db import IntegrityError, transaction
+from django.db.models.deletion import ProtectedError
+from django.test import RequestFactory
 
+from catalog.admin.product_admin import SalePriceHistoryInline
 from catalog.models import (
     DescriptionItem,
+    Product,
     ProductDescription,
     ProductGroup,
     ProductPallet,
@@ -33,7 +40,7 @@ from catalog.tests.api.factories import (
 from catalog.utils.unit_choices import TitleChoices
 from core.tests.base_model_test_case import BaseModelTestCase
 from core.tests.utils import ValidationFieldSpec
-from order.tests.factories import CustomerFactory
+from order.tests.factories import ConstructionObjectFactory
 from stock.tests.factories import WarehouseFactory
 
 
@@ -103,29 +110,61 @@ class TestSalesPriceHistoryModel(BaseModelTestCase):
     def test_str_with_description(self) -> None:
         """Verify the model string representation includes its identifying fields."""
         self._logger_header("SALES PRICE HISTORY MODEL: STR WITH DESCRIPTION")
-        expected = (
-            f"{self.obj.product.name} - {self.obj.customer.name} - {self.obj.date}"
-        )
+        expected = f"{self.obj.product.name} - {self.obj.construction_object.name} - {self.obj.date}"
         self._str_method(expected)
         self._logger_success(
             "str_with_description",
-            "Product, customer, and date included in the label",
+            "Product, construction object, and date included in the label",
         )
 
     def test_sales_price_history(self) -> None:
         """Verify sales price history."""
         self._logger_header("SALES PRICE HISTORY MODEL: SALES PRICE HISTORY")
         self._test_price_history(
-            context_manager_name="latest_prices_for_customer_products",
+            context_manager_name="latest_prices_for_object_products",
             context_price_model=self._model,
-            context_factory=CustomerFactory,
+            context_factory=ConstructionObjectFactory,
             price_factory=self._factory,
-            context_field="customer_id",
-            owner_field="customer",
+            context_field="construction_object_id",
+            owner_field="construction_object",
         )
         self._logger_success(
-            "sales_price_history", "Latest price selected for the customer and product"
+            "sales_price_history",
+            "Latest price selected for the construction object and product",
         )
+
+    def test_admin_inline_identifies_the_object_and_its_customer(self) -> None:
+        request = RequestFactory().get("/")
+        request.user = get_user_model().objects.create_superuser(
+            username="prices-admin"
+        )
+        inline = SalePriceHistoryInline(Product, admin.site)
+        formset = inline.get_formset(request, self.obj.product)
+        form = formset(instance=self.obj.product).forms[0]
+        self.assertNotIn("customer", form.fields)
+        self.assertTrue(form.fields["construction_object"].required)
+        site = self.obj.construction_object
+        self.assertIn(
+            f"{site.customer.name} — {site.name} (#{site.pk})",
+            str(form["construction_object"]),
+        )
+
+    def test_object_is_required_protected_and_unique_per_product_date(self) -> None:
+        with self.assertRaises(ProtectedError):
+            self.obj.construction_object.delete()
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            SalesPriceHistory.objects.create(
+                product=self.obj.product,
+                date=self.obj.date,
+                sale_price=self.obj.sale_price,
+            )
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            SalesPriceHistory.objects.create(
+                product=self.obj.product,
+                construction_object=self.obj.construction_object,
+                date=self.obj.date,
+                sale_price=self.obj.sale_price,
+            )
 
 
 class TestProductGroupModel(BaseModelTestCase):

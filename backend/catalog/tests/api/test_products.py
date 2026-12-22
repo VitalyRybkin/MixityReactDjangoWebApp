@@ -140,11 +140,11 @@ class BaseTestPriceHistory(TestLoggerMixin):
         self._logger_header("BASE TEST PRICE HISTORY: LATEST SALES PRICE INVALID IDS")
         host = cast(PriceHistoryTestHost, self)
 
-        customer_id = 2
+        context_id = 2
         invalid_product_id = "not-an-integer"
 
         host._get_latest_price_invalid_product_id(
-            customer_id,
+            context_id,
             invalid_product_id,
         )
         self._logger_success(
