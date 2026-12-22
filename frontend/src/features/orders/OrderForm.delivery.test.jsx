@@ -44,7 +44,7 @@ vi.mock('./utils/orders.queries.js', () => ({
     useUploadUpd: () => ({ isPending: false }),
 }))
 vi.mock('../customers/utils/customers.queries.js', () => ({
-    useGetCustomerPrices: () => ({ data: [], isSuccess: true, isLoading: false, isFetching: false }),
+    useGetConstructionObjectPrices: () => ({ data: [], isSuccess: true, isLoading: false, isFetching: false }),
 }))
 vi.mock('../warehouses/utils/stocks.queries.js', () => ({
     useGetWarehousePrices: () => ({ data: [], isSuccess: true, isLoading: false, isFetching: false }),

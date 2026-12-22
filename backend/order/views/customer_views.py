@@ -25,8 +25,8 @@ from order.models import ConstructionObject, Customer
 from order.models.rental_contract import RentalContract, rental_contract_is_used
 from order.permissions import OrderFormAccessPermission
 from order.serializers.customer_serializers import (
+    ConstructionObjectPriceSerializer,
     CustomerObjectsSerializer,
-    CustomerPriceSerializer,
     CustomerRentalContractSerializer,
     CustomerRequisitesSerializer,
     CustomerSerializer,
@@ -156,6 +156,18 @@ class CustomerObjectRetrieveUpdateDestroyAPIView(BaseRetrieveUpdateDestroyAPIVie
             customer=customer,
         )
 
+    def perform_destroy(self, instance: ConstructionObject) -> None:
+        try:
+            super().perform_destroy(instance)
+        except ProtectedError as exc:
+            if any(isinstance(row, SalesPriceHistory) for row in exc.protected_objects):
+                raise ValidationError(
+                    {
+                        "construction_object": "Нельзя удалить объект с историей цен реализации."
+                    }
+                ) from exc
+            raise
+
 
 class CustomerContractsListCreateAPIView(BaseListCreateAPIView):
     """List contract history and create contracts for an active customer."""
@@ -245,12 +257,12 @@ class CustomerContractsRetrieveUpdateDestroyAPIView(BaseRetrieveUpdateDestroyAPI
             raise
 
 
-class CustomerPriceListAPIView(BaseListAPIView):
-    resource_name = "CustomerPrice"
-    schema_tags = ["Customer"]
-    read_serializer_class = CustomerPriceSerializer
+class ConstructionObjectPriceListAPIView(BaseListAPIView):
+    resource_name = "ConstructionObjectPrice"
+    schema_tags = ["Construction Objects"]
+    read_serializer_class = ConstructionObjectPriceSerializer
 
-    serializer_class = CustomerPriceSerializer
+    serializer_class = ConstructionObjectPriceSerializer
 
     permission_classes = [
         IsAuthenticated,
@@ -262,9 +274,12 @@ class CustomerPriceListAPIView(BaseListAPIView):
             name="products",
             type=int,
             location=OpenApiParameter.QUERY,
-            required=True,
+            required=False,
             many=True,
-            description="Product ids. Example: ?products=1&products=2&products=3",
+            description=(
+                "Repeat products for each product ID. Returns only the latest prices "
+                "for this construction object. Omitting products returns an empty list."
+            ),
         ),
     ]
 
@@ -281,7 +296,7 @@ class CustomerPriceListAPIView(BaseListAPIView):
                 {"products": ["Product ids must be integers."]}
             ) from exc
 
-        return SalesPriceHistory.objects.latest_prices_for_customer_products(
-            customer_id=self.kwargs["pk"],
+        return SalesPriceHistory.objects.latest_prices_for_object_products(
+            construction_object_id=self.kwargs["pk"],
             product_ids=product_ids,
-        )
+        ).select_related("product__unit_config__unit", "product__default_pack")

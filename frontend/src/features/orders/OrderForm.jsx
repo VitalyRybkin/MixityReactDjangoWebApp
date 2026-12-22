@@ -25,7 +25,7 @@ import { useFormLogic } from '../../hooks/useEntityForm.js'
 import useSnackbar from '../../hooks/useSnackbar.js'
 import { useFileUpload } from '../../hooks/useUploadFile.js'
 import { sidebarPageSx } from '../../layouts/AppSidebar.styles.js'
-import { useGetCustomerPrices } from '../customers/utils/customers.queries.js'
+import { useGetConstructionObjectPrices } from '../customers/utils/customers.queries.js'
 import { useGetWarehousePrices } from '../warehouses/utils/stocks.queries.js'
 
 import { getOrderFormContentSx, orderFormSx as sx } from './OrderForm.styles.js'
@@ -41,7 +41,7 @@ import { useViewUpd } from './hooks/useViewUpd.js'
 import { DeliveryContext } from './utils/DeliveryContext.js'
 import { emptyDeliveryInfo, emptyOrderForm } from './utils/order.form.constants.js'
 import { toDeliveryPayload, toOrderPayload } from './utils/order.form.mappers.js'
-import { hasValidOrderPrices } from './utils/orderPrices.js'
+import { getSalesObjectId, hasValidOrderPrices } from './utils/orderPrices.js'
 import { getProductId } from './utils/orderProducts.js'
 import {
     useCreateOrder,
@@ -56,8 +56,8 @@ const INVALID_SOURCE = new Error('Не удалось загрузить исх�
 
 const REFERENCE_PRICE_WARNINGS = {
     price_at_sale: {
-        updated: 'Цена заказчика обновлена по справочнику.',
-        missing: 'Для нового заказчика не найдена справочная цена. Укажите цену вручную.',
+        updated: 'Цена продажи обновлена по справочнику объекта.',
+        missing: 'Для нового объекта не найдена справочная цена. Укажите цену вручную.',
     },
     price_at_purchase: {
         updated: 'Цена склада обновлена по справочнику.',
@@ -245,16 +245,18 @@ function OrderForm({ id, copyFrom, readOnly }) {
 
     const productIds = useMemo(() => orderProducts.map(getProductId).filter(Boolean), [orderProducts])
 
-    const customerId = form.customer?.id ?? null
+    const constructionObjectId = getSalesObjectId(form)
+    const [pendingSelection, setPendingSelection] = useState(null)
+
     const warehouseId = form.warehouse?.id ?? null
 
     const {
-        data: customerPrices = EMPTY_PRICES,
-        isLoading: isLoadingCustomerPrices,
-        isFetching: isFetchingCustomerPrices,
-        isSuccess: customerPricesLoaded,
-        error: loadCustomerPricesError,
-    } = useGetCustomerPrices(customerId, productIds)
+        data: objectPrices = EMPTY_PRICES,
+        isLoading: isLoadingObjectPrices,
+        isFetching: isFetchingObjectPrices,
+        isSuccess: objectPricesLoaded,
+        error: loadObjectPricesError,
+    } = useGetConstructionObjectPrices(constructionObjectId, productIds)
 
     const {
         data: warehousePrices = EMPTY_PRICES,
@@ -267,7 +269,7 @@ function OrderForm({ id, copyFrom, readOnly }) {
     // Never serialize an unresolved reference price as 0. Zero itself remains
     // valid when explicitly stored in an order item.
     const invalidItemPrices = orderProducts.some((row) => getProductId(row) && !hasValidOrderPrices(row))
-    const pricesNotReady = isFetchingCustomerPrices || isFetchingWarehousePrices || invalidItemPrices
+    const pricesNotReady = isFetchingObjectPrices || isFetchingWarehousePrices || invalidItemPrices
 
     const { isDirty, isInitialized, unavailable, markClean } = useOrderFormData({
         isEdit,
@@ -289,6 +291,21 @@ function OrderForm({ id, copyFrom, readOnly }) {
 
     const loadingForm = isLoadingPage || (isCopy && !isInitialized)
     const controlsReadOnly = readOnly || saving || (isCopy && (loadingForm || Boolean(pageLoadError)))
+    // Intercept user selections only. Hydration uses the original setter.
+    const changeCustomerFields = (update) => {
+        if (controlsReadOnly) return
+        const next = update(form)
+        if (
+            isEdit &&
+            getSalesObjectId(next) !== constructionObjectId &&
+            orderProducts.some((row) => getProductId(row) && row.price_at_sale != null)
+        ) {
+            setPendingSelection({ update })
+            return
+        }
+        setForm(update)
+    }
+
     const copyErrors = []
     if (isCopy) {
         if (!form.client) copyErrors.push('Выберите поставщика.')
@@ -322,7 +339,7 @@ function OrderForm({ id, copyFrom, readOnly }) {
     useLoadingError(setError, {
         loadResourceError,
         loadOrderError,
-        loadCustomerPricesError,
+        loadObjectPricesError,
         loadWarehousePricesError,
     })
 
@@ -342,11 +359,12 @@ function OrderForm({ id, copyFrom, readOnly }) {
                     isEdit={isEdit}
                     open={open}
                     setOpen={setOpen}
-                    customerPrices={customerPrices}
-                    loadingCustomerPrices={isLoadingCustomerPrices}
+                    objectPrices={objectPrices}
+                    loadingObjectPrices={isLoadingObjectPrices}
                     warehousePrices={warehousePrices}
                     loadingWarehousePrices={isLoadingWarehousePrices}
-                    customerPricesReady={!customerId || (customerPricesLoaded && !isFetchingCustomerPrices)}
+                    objectPricesReady={!constructionObjectId || (objectPricesLoaded && !isFetchingObjectPrices)}
+                    objectPricesError={loadObjectPricesError}
                     warehousePricesReady={!warehouseId || (warehousePricesLoaded && !isFetchingWarehousePrices)}
                     pricesHydrated={(!isEdit && !isCopy) || isInitialized}
                     onReferencePricesChange={handleReferencePricesChange}
@@ -417,10 +435,12 @@ function OrderForm({ id, copyFrom, readOnly }) {
                                             onViewUpd={handleViewUpd}
                                         />
 
+                                        {/* Reset MUI's internal search text if a pending selection is cancelled. */}
                                         <OrderCustomerFields
+                                            key={pendingSelection ? 'confirming' : 'active'}
                                             readOnly={controlsReadOnly}
                                             form={form}
-                                            setForm={setForm}
+                                            setForm={changeCustomerFields}
                                             orderResources={orderResources}
                                             refetchOrderResources={refetch}
                                         />
@@ -471,6 +491,21 @@ function OrderForm({ id, copyFrom, readOnly }) {
                                 {totalWeight.toFixed(2)} т
                             </Typography>
                         </Box>
+
+                        {pendingSelection && (
+                            <ConfirmDialog
+                                open
+                                title="Заменить цены продажи?"
+                                text="При смене объекта текущие цены продажи, включая введённые вручную, будут сброшены. Если для нового объекта нет цены, её нужно будет указать вручную."
+                                confirmText="Заменить цены"
+                                cancelText="Отмена"
+                                onClose={() => setPendingSelection(null)}
+                                onConfirm={() => {
+                                    if (!controlsReadOnly) setForm(pendingSelection.update)
+                                    setPendingSelection(null)
+                                }}
+                            />
+                        )}
 
                         <ConfirmDialog
                             open={confirmOpen}

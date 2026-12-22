@@ -22,7 +22,6 @@ class CustomerRoutes:
     CONSTRUCTIONS = ApiRoute(
         "customers/<int:pk>/constructions/", "customer_constructions"
     )
-    PRICES = ApiRoute("customers/<int:pk>/prices/", "customer_prices")
 
 
 class ConstructionObjectsRoutes:
@@ -30,6 +29,9 @@ class ConstructionObjectsRoutes:
     Routes for managing Construction objects associated with Customers.
     """
 
+    PRICES = ApiRoute(
+        "construction_objects/<int:pk>/prices/", "construction_object_prices"
+    )
     LIST_CREATE = ApiRoute(
         "customers/<int:pk>/construction_objects/", "customer_objects_list_create"
     )

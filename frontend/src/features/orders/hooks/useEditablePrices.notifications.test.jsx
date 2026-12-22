@@ -42,7 +42,7 @@ let client
 let saleRequests
 
 function Harness({
-    customerId,
+    constructionObjectId,
     warehouseId,
     sales,
     purchases,
@@ -68,7 +68,7 @@ function Harness({
 
     useEditablePrices({
         ...shared,
-        objectId: customerId,
+        objectId: constructionObjectId,
         prices: sales,
         pricesReady: salesReady,
         priceSourceField: 'sale_price',
@@ -106,8 +106,8 @@ function Harness({
 
 function QueryHarness({ querySales, ...options }) {
     const saleQuery = useQuery({
-        queryKey: ['notification-sale-reference', options.customerId],
-        queryFn: () => saleRequests.get(options.customerId).promise,
+        queryKey: ['notification-sale-reference', options.constructionObjectId],
+        queryFn: () => saleRequests.get(options.constructionObjectId).promise,
         enabled: querySales,
         retry: false,
     })
@@ -167,7 +167,7 @@ beforeEach(() => {
         snapshots.push({ notification, rows: JSON.parse(container.querySelector('output').textContent) })
     })
     props = {
-        customerId: 1,
+        constructionObjectId: 1,
         warehouseId: 1,
         sales: [reference(1, 100), reference(2, 200)],
         purchases: [reference(1, 50), reference(2, 150)],
@@ -188,9 +188,9 @@ afterEach(async () => {
 
 describe('reference-price notifications in an existing order', () => {
     it('preserves saved prices without warning through delayed edit-form hydration', async () => {
-        await start({ customerId: null, warehouseId: null, isHydrated: false, salesReady: false, purchasesReady: false })
+        await start({ constructionObjectId: null, warehouseId: null, isHydrated: false, salesReady: false, purchasesReady: false })
 
-        await render({ customerId: 7, warehouseId: 8, isHydrated: true, salesReady: true, purchasesReady: true })
+        await render({ constructionObjectId: 7, warehouseId: 8, isHydrated: true, salesReady: true, purchasesReady: true })
 
         expect(price(SALE)).toBe(80)
         expect(price(PURCHASE)).toBe(40)
@@ -201,12 +201,12 @@ describe('reference-price notifications in an existing order', () => {
         ['a manual price', 125],
         ['an explicit zero', 0],
         ['a deliberately cleared price', null],
-    ])('replaces %s from the previous customer and notifies after the update commits', async (_label, manualPrice) => {
+    ])('replaces %s from the previous object and notifies after the update commits', async (_label, manualPrice) => {
         await start()
         await editPrice(SALE, manualPrice)
         expect(notify).not.toHaveBeenCalled()
 
-        await render({ customerId: 2, sales: [reference(1, 250)] })
+        await render({ constructionObjectId: 2, sales: [reference(1, 250)] })
 
         expect(price(SALE)).toBe(250)
         expect(price(PURCHASE)).toBe(40)
@@ -215,11 +215,11 @@ describe('reference-price notifications in an existing order', () => {
         expect(current.orderProducts[0][`${SALE}_cleared`]).toBe(false)
     })
 
-    it('keeps customer sale prices and warehouse purchase prices independent', async () => {
+    it('keeps object sale prices and warehouse purchase prices independent', async () => {
         await start()
         await editPrice(PURCHASE, 45)
 
-        await render({ customerId: 2, sales: [reference(1, 220)] })
+        await render({ constructionObjectId: 2, sales: [reference(1, 220)] })
 
         expect(price(SALE)).toBe(220)
         expect(price(PURCHASE)).toBe(45)
@@ -238,7 +238,7 @@ describe('reference-price notifications in an existing order', () => {
 
     it('waits for the current query and emits only once despite StrictMode and reference rerenders', async () => {
         await start()
-        await render({ customerId: 2, sales: [reference(1, 999)], salesReady: false })
+        await render({ constructionObjectId: 2, sales: [reference(1, 999)], salesReady: false })
         expect(notify).not.toHaveBeenCalled()
 
         await render({ sales: [reference(1, 200)], salesReady: true })
@@ -254,13 +254,13 @@ describe('reference-price notifications in an existing order', () => {
     it('distinguishes missing references from an explicit zero quote', async () => {
         await start()
 
-        await render({ customerId: 2, sales: [] })
+        await render({ constructionObjectId: 2, sales: [] })
 
         expect(price(SALE)).toBeNull()
         expectOnlySaleNotice(true)
         expect(snapshots[0].rows[0][SALE]).toBeNull()
 
-        await render({ customerId: 3, sales: [reference(1, '0.00')] })
+        await render({ constructionObjectId: 3, sales: [reference(1, '0.00')] })
 
         expect(price(SALE)).toBe(0)
         expect(notify.mock.calls[1][0]).toEqual({ field: SALE, missing: false })
@@ -269,7 +269,7 @@ describe('reference-price notifications in an existing order', () => {
     it('emits one notification for multiple changed rows and reports any missing reference', async () => {
         await start({}, [savedRow(), savedRow({ id: 20, productId: 2, price_at_sale: 160 })])
 
-        await render({ customerId: 2, sales: [reference(1, 300)] })
+        await render({ constructionObjectId: 2, sales: [reference(1, 300)] })
 
         expect(price(SALE, 10)).toBe(300)
         expect(price(SALE, 20)).toBeNull()
@@ -279,7 +279,7 @@ describe('reference-price notifications in an existing order', () => {
 
     it('preserves a manual entry equal to the cached quote when a newer quote arrives', async () => {
         await start()
-        await render({ customerId: 2, sales: [reference(1, 200)] })
+        await render({ constructionObjectId: 2, sales: [reference(1, 200)] })
         expect(price(SALE)).toBe(200)
         expectOnlySaleNotice()
 
@@ -295,7 +295,7 @@ describe('reference-price notifications in an existing order', () => {
         ['a clear', null],
     ])('preserves %s entered after an entity change while its quote is pending', async (_label, manualPrice) => {
         await start()
-        await render({ customerId: 2, sales: [], salesReady: false })
+        await render({ constructionObjectId: 2, sales: [], salesReady: false })
 
         await editPrice(SALE, manualPrice)
         await render({ sales: [reference(1, 250)], salesReady: true })
@@ -304,7 +304,7 @@ describe('reference-price notifications in an existing order', () => {
         expect(notify).not.toHaveBeenCalled()
     })
 
-    it('ignores a late previous-customer response after a newer customer has settled', async () => {
+    it('ignores a late previous-object response after a newer object has settled', async () => {
         saleRequests.set(1, deferred())
         saleRequests.set(2, deferred())
         saleRequests.set(3, deferred())
@@ -312,8 +312,8 @@ describe('reference-price notifications in an existing order', () => {
         await act(async () => saleRequests.get(1).resolve([reference(1, 100)]))
         await eventually(() => expect(client.getQueryData(['notification-sale-reference', 1])).toBeDefined())
 
-        await render({ customerId: 2 })
-        await render({ customerId: 3 })
+        await render({ constructionObjectId: 2 })
+        await render({ constructionObjectId: 3 })
         await act(async () => saleRequests.get(3).resolve([reference(1, 300)]))
         await eventually(() => {
             expect(price(SALE)).toBe(300)
@@ -329,13 +329,13 @@ describe('reference-price notifications in an existing order', () => {
 
     it('does not warn for equal settled values or an entity change without existing product rows', async () => {
         await start()
-        await render({ customerId: 2, sales: [], salesReady: false })
+        await render({ constructionObjectId: 2, sales: [], salesReady: false })
         await render({ sales: [reference(1, 80)], salesReady: true })
         expect(price(SALE)).toBe(80)
         expect(notify).not.toHaveBeenCalled()
 
         await setRows([])
-        await render({ customerId: 3, sales: [reference(1, 900)] })
+        await render({ constructionObjectId: 3, sales: [reference(1, 900)] })
 
         expect(notify).not.toHaveBeenCalled()
     })
@@ -359,9 +359,34 @@ describe('reference-price notifications in an existing order', () => {
         await start({ isEdit: false }, [savedRow({ id: 'new-row', price_at_sale: null, price_at_purchase: null })])
         expect(price(SALE, 'new-row')).toBe(100)
 
-        await render({ customerId: 2, sales: [reference(1, 300)] })
+        await render({ constructionObjectId: 2, sales: [reference(1, 300)] })
 
         expect(price(SALE, 'new-row')).toBe(300)
         expect(notify).not.toHaveBeenCalled()
     })
+})
+
+it('fills an added line without replacing a manual price on the initial line', async () => {
+    await start({ isEdit: false }, [savedRow({ price_at_sale: null, price_at_purchase: null })])
+    await editPrice(SALE, 125.75)
+    await act(async () => current.handleAdd())
+    const id = current.orderProducts[1].id
+    await render({ salesReady: false })
+    await act(async () => current.handleChange(id, { productId: 2 }))
+    await render({ sales: [reference(1, 999), reference(2, 222)], salesReady: true })
+    expect(price(SALE)).toBe(125.75)
+    expect(price(SALE, id)).toBe(222)
+    expect(price(PURCHASE, id)).toBe(150)
+    expect(notify).not.toHaveBeenCalled()
+})
+
+it('clears the previous quote without a missing-price notification when the object is removed', async () => {
+    await start()
+    await render({ constructionObjectId: null, sales: [] })
+    expect(price(SALE)).toBeNull()
+    await editPrice(SALE, 0)
+    await act(async () => current.handleChange(10, { quantity: '5' }))
+    expect(price(SALE)).toBe(0)
+    expect(price(PURCHASE)).toBe(40)
+    expect(notify).not.toHaveBeenCalled()
 })

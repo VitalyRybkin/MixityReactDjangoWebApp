@@ -21,11 +21,10 @@ export const customerKeys = {
     objectDetail: (id, objectId) => [...customerKeys.detail(id), 'object', String(objectId)],
     objects: (id) => [...customerKeys.detail(id), 'objects'],
     contracts: (id) => [...customerKeys.detail(id), 'contracts'],
-    prices: (customerId, productIds = []) => [
-        ...customerKeys.all,
-        'prices',
-        customerId,
-        [...productIds].sort((a, b) => Number(a) - Number(b)),
+    objectPrices: (objectId, productIds = []) => [
+        'construction-object-prices',
+        Number(objectId),
+        [...new Set(productIds.map(Number))].filter((id) => Number.isSafeInteger(id) && id > 0).sort((a, b) => a - b),
     ],
 }
 
@@ -50,8 +49,9 @@ export const fetchCustomerObjects = async (id) => {
     return unwrapList(res.data)
 }
 
-export const fetchCustomerPrices = async (customerId, productIds = []) => {
-    const res = await api.get(customerApiPaths.prices(customerId), {
+export const fetchConstructionObjectPrices = async (objectId, productIds, signal) => {
+    const { data } = await api.get(constructionObjectsApiPaths.prices(objectId), {
+        signal,
         params: {
             products: productIds,
         },
@@ -59,7 +59,8 @@ export const fetchCustomerPrices = async (customerId, productIds = []) => {
             indexes: null,
         },
     })
-    return unwrapList(res.data)
+    if (!Array.isArray(data)) throw new Error('Некорректный ответ при загрузке цен объекта')
+    return data
 }
 
 export const createCustomer = async (payload) => {
@@ -98,10 +99,11 @@ export const updateConstructionObject = async ({ id, objectId, payload }) => {
 
 // --- HOOKS ---
 
-export function useGetCustomers() {
+export function useGetCustomers({ enabled = true } = {}) {
     return useQuery({
         queryKey: customerKeys.list(),
         queryFn: fetchCustomers,
+        enabled,
         staleTime: REFERENCE_STALE_TIME,
     })
 }
@@ -131,11 +133,15 @@ export function useGetCustomerObjects(id) {
     })
 }
 
-export function useGetCustomerPrices(customerId, productIds = []) {
+export function useGetConstructionObjectPrices(objectId, productIds = []) {
+    const queryKey = customerKeys.objectPrices(objectId, productIds)
+    const [, id, products] = queryKey
     return useQuery({
-        queryKey: customerKeys.prices(customerId, productIds),
-        queryFn: () => fetchCustomerPrices(customerId, productIds),
-        enabled: Boolean(customerId) && productIds.length > 0,
+        queryKey,
+        queryFn: ({ signal }) => fetchConstructionObjectPrices(id, products, signal),
+        // A global keepPreviousData default must never bridge two objects.
+        placeholderData: undefined,
+        enabled: Number.isSafeInteger(id) && id > 0 && products.length > 0,
     })
 }
 

@@ -150,6 +150,7 @@ export function useEditablePrices({
         }
 
         const notification = notificationRef.current
+        if (!entityKey && orderProductPriceField === 'price_at_sale') return
         if (!isEdit || !pricesReady || !notification || notification.notified || notification.entityKey !== entityKey)
             return
 

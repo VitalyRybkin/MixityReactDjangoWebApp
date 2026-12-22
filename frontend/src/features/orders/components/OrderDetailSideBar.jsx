@@ -7,6 +7,7 @@ import { useEditablePrices } from '../hooks/useEditablePrices.js'
 import { useOrderTotals } from '../hooks/useOrderTotals.js'
 import { DeliveryContext } from '../utils/DeliveryContext.js'
 import { handlePriceChange } from '../utils/handlePriceChange.js'
+import { getSalesObjectId } from '../utils/orderPrices.js'
 import { getProductId } from '../utils/orderProducts.js'
 
 import OrderDeliveryDetail from './OrderDeliveryDetail.jsx'
@@ -18,11 +19,12 @@ export default function OrderDetailSideBar({
     isEdit,
     open,
     setOpen,
-    customerPrices,
-    loadingCustomerPrices,
+    objectPrices,
+    loadingObjectPrices,
+    objectPricesError,
     warehousePrices,
     loadingWarehousePrices,
-    customerPricesReady = true,
+    objectPricesReady = true,
     warehousePricesReady = true,
     pricesHydrated = true,
     onReferencePricesChange,
@@ -46,7 +48,7 @@ export default function OrderDetailSideBar({
     const products = orderResources?.products ?? []
 
     const warehouseId = form?.warehouse?.id ?? form?.warehouse ?? null
-    const customerId = form?.customer?.id ?? form?.customer ?? null
+    const constructionObjectId = getSalesObjectId(form)
 
     const productIdsKey = useMemo(() => {
         return orderProducts.map(getProductId).filter(Boolean).map(String).sort().join(',')
@@ -65,9 +67,9 @@ export default function OrderDetailSideBar({
         isEdit,
         products,
         orderProducts,
-        objectId: customerId,
-        prices: customerPrices,
-        pricesReady: customerPricesReady,
+        objectId: constructionObjectId,
+        prices: objectPrices,
+        pricesReady: objectPricesReady,
         isHydrated: pricesHydrated,
         onReferencePricesChange,
         setEditablePrices: setEditableSalePrices,
@@ -116,11 +118,18 @@ export default function OrderDetailSideBar({
     return (
         <AppSidebar open={open} setOpen={setOpen}>
             <Box component="fieldset" sx={sx.section}>
+                {productIdsKey && (!constructionObjectId || objectPricesError) && (
+                    <Typography variant="caption" color="text.secondary">
+                        {objectPricesError
+                            ? 'Справочные цены объекта недоступны.'
+                            : readOnly ? 'Объект не выбран.' : 'Объект не выбран. Укажите цены продажи вручную.'}
+                    </Typography>
+                )}
                 <PriceSection
                     readOnly={readOnly}
                     title="ПРОДАЖА"
                     label="Цена продажи:"
-                    loading={loadingCustomerPrices}
+                    loading={loadingObjectPrices}
                     prices={editableSalePrices}
                     total={totalSalePrice}
                     onChange={handlePriceAtSaleChange}
