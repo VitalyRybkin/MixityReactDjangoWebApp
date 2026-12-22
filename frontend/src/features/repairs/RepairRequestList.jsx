@@ -87,6 +87,8 @@ const headerCellSx = {
     backgroundColor: 'rgba(255, 255, 255, 0.08)',
 }
 
+const dateHeaderSx = { ...headerCellSx, width: '6rem', whiteSpace: 'nowrap' }
+const formatExpense = (value) => formatRubles(value ?? '0.00').replace('.', ',')
 const amountCellSx = { whiteSpace: 'nowrap' }
 const statusCellSx = {
     open: sx.filterSummaryValue,
@@ -532,7 +534,8 @@ export default function RepairRequestListPage() {
                     <TableHead>
                         <TableRow>
                             <TableCell sx={headerCellSx}>№</TableCell>
-                            <TableCell sx={headerCellSx}>Дата</TableCell>
+                            <TableCell sx={dateHeaderSx}>Открыта</TableCell>
+                            <TableCell sx={dateHeaderSx}>Закрыта</TableCell>
                             <TableCell sx={headerCellSx}>Контрагент</TableCell>
                             <TableCell sx={headerCellSx}>Объект</TableCell>
                             <TableCell sx={headerCellSx}>Исполнитель</TableCell>
@@ -550,6 +553,12 @@ export default function RepairRequestListPage() {
                                 key={request.id}
                                 description={request.description}
                                 objectTooltip={request.construction_object?.address ?? 'Адрес не указан'}
+                                amountTooltip={(
+                                    <>
+                                        <div>Запчасти: {formatExpense(request.parts_sum)}</div>
+                                        <div>Услуги: {formatExpense(request.services_sum)}</div>
+                                    </>
+                                )}
                                 tooltipsEnabled={tooltipsEnabled}
                                 hover={!isExporting}
                                 onClick={() => {
@@ -561,6 +570,7 @@ export default function RepairRequestListPage() {
                                 <TableCell>{request.id}</TableCell>
 
                                 <TableCell>{formatDateYear(request.request_date)}</TableCell>
+                                <TableCell>{formatDateYear(request.closing_date)}</TableCell>
 
                                 <TableCell>{request.construction_object?.customer_name ?? '—'}</TableCell>
 
@@ -578,7 +588,7 @@ export default function RepairRequestListPage() {
 
                                 <TableCell>{getRepairScenarioLabel(request)}</TableCell>
 
-                                <TableCell sx={amountCellSx}>
+                                <TableCell data-row-tooltip-amount sx={amountCellSx}>
                                     {formatRubles(request.request_sum)}
                                 </TableCell>
 

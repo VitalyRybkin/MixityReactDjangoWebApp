@@ -454,13 +454,24 @@ describe('repair executors and applied filters', () => {
     const executor = () => [...container.querySelectorAll('p')]
         .find((element) => element.textContent === 'Исполнитель:').nextElementSibling.textContent
 
+    it('formats opening and closing dates independently of status', async () => {
+        await renderList(3, { rows: [
+            { ...request(1), closing_date: '2026-12-03' },
+            { ...request(2), status: 'closed', closing_date: null },
+            request(3),
+        ] })
+        const rows = [...container.querySelectorAll('tbody tr')]
+        expect(rows.map((row) => row.cells[1].textContent)).toEqual(['16.11.26', '16.11.26', '16.11.26'])
+        expect(rows.map((row) => row.cells[2].textContent)).toEqual(['03.12.26', '—', '—'])
+    })
+
     it('shows the executor after the object and navigates from its cell', async () => {
         await renderList(2, { rows: [request(1), { ...request(2), repair_company_name: null }] })
         expect([...container.querySelectorAll('thead th')].map((cell) => cell.textContent)).toEqual([
-            '№', 'Дата', 'Контрагент', 'Объект', 'Исполнитель', 'Статус', 'Вид заявки',
+            '№', 'Открыта', 'Закрыта', 'Контрагент', 'Объект', 'Исполнитель', 'Статус', 'Вид заявки',
             'Сумма', 'Перевыставлено', 'Действия',
         ])
-        const cells = container.querySelectorAll('tbody td:nth-child(5)')
+        const cells = container.querySelectorAll('tbody td:nth-child(6)')
         expect([...cells].map((cell) => cell.textContent)).toEqual(['ООО Ремсервис', '—'])
         await click(cells[0])
         expect(container.querySelector('output').textContent).toBe('/repair/requests/1')
@@ -662,6 +673,31 @@ describe('repair request operations in the journal and export', () => {
         }
     })
 
+    it.each([
+        ['4500.00', '2283.00', '6783.00', '4 500,00', '2 283,00'],
+        ['1500.00', '0.00', '1500.00', '1 500,00', '0,00'],
+        ['0.00', '2750.00', '2750.00', '0,00', '2 750,00'],
+        ['0.00', '0.00', '0.00', '0,00', '0,00'],
+    ])('shows two expense lines for parts %s and services %s without fetching details', async (
+        parts, services, total, partsText, servicesText,
+    ) => {
+        await renderList(1, { rows: [{
+            ...request(1), parts_sum: parts, services_sum: services,
+            request_sum: total, rebillable_sum: '999.99',
+        }] })
+        const calls = api.get.mock.calls.length
+        const headers = [...container.querySelectorAll('thead th')].map((cell) => cell.textContent)
+        const amount = container.querySelector('tbody tr').cells[headers.indexOf('Сумма')]
+        await act(async () => amount.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
+        const tooltip = document.querySelector('[role="tooltip"] .MuiTooltip-tooltip')
+        expect([...tooltip.children].map((line) => line.textContent)).toEqual([
+            'Запчасти: ' + partsText + ' руб.', 'Услуги: ' + servicesText + ' руб.',
+        ])
+        expect(api.get).toHaveBeenCalledTimes(calls)
+        await click(amount)
+        expect(container.querySelector('output').textContent).toBe('/repair/requests/1')
+    })
+
     it('opens the object tooltip immediately on a row without a description', async () => {
         await renderList(1)
         const row = container.querySelector('tbody tr')
@@ -696,6 +732,8 @@ describe('repair request operations in the journal and export', () => {
         expect(toggle().checked).toBe(false)
         expect(localStorage.getItem(additionalServicesPreference)).toBe('true')
         await hover('[data-row-tooltip-object]')
+        await hover('[data-row-tooltip-amount]')
+        expect(tooltip()).toBeNull()
         await hover('tbody td')
         await act(async () => new Promise((resolve) => setTimeout(resolve, 250)))
         expect(tooltip()).toBeNull()
@@ -716,7 +754,7 @@ describe('repair request operations in the journal and export', () => {
         await renderList(scenarios.length, { rows: scenarios })
 
         const rows = [...container.querySelectorAll('tbody tr')]
-        expect(rows.map((row) => row.cells[6].textContent)).toEqual([
+        expect(rows.map((row) => row.cells[7].textContent)).toEqual([
             'Доставка', 'Вывоз', 'Ремонт на объекте', 'Ремонт в мастерской', 'Замена',
         ])
         expect(rows.map((row) => button('Печать соглашения', row)?.disabled)).toEqual([

@@ -53,27 +53,36 @@ class RepairRequestViewProtocol(Protocol):
 
 
 def with_specification_totals(
-    queryset: QuerySet[RepairRequest],
+    queryset: QuerySet[RepairRequest], *, breakdown: bool = False
 ) -> QuerySet[RepairRequest]:
+    expense = F("quantity") * F("price_per_item")
     totals = (
         RepairSpecification._default_manager.filter(repair_request_id=OuterRef("pk"))
         .values("repair_request_id")
         .annotate(
-            expenses=Sum(F("quantity") * F("price_per_item")),
+            expenses=Sum(expense),
             reimbursement=Sum("rebill_amount", filter=Q(is_rebillable=True)),
         )
     )
+
+    def subtotal(field: str) -> Coalesce:
+        return Coalesce(
+            Subquery(totals.values(field)),
+            Decimal("0.00"),
+            output_field=DecimalField(),
+        )
+
+    if breakdown:
+        totals = totals.annotate(
+            parts=Sum(expense, filter=Q(service_id__isnull=True)),
+            services=Sum(expense, filter=Q(service_id__isnull=False)),
+        )
+        queryset = queryset.annotate(
+            parts_sum=subtotal("parts"), services_sum=subtotal("services")
+        )
     return queryset.annotate(
-        request_sum=Coalesce(
-            Subquery(totals.values("expenses")),
-            Decimal("0.00"),
-            output_field=DecimalField(),
-        ),
-        rebillable_sum=Coalesce(
-            Subquery(totals.values("reimbursement")),
-            Decimal("0.00"),
-            output_field=DecimalField(),
-        ),
+        request_sum=subtotal("expenses"),
+        rebillable_sum=subtotal("reimbursement"),
     )
 
 
@@ -112,7 +121,8 @@ class RepairRequestQuerySetMixin:
                 "construction_object",
                 "construction_object__customer",
                 "rental_contract",
-            )
+            ),
+            breakdown=self.include_rebillable,
         )
 
         if self.include_rebillable:

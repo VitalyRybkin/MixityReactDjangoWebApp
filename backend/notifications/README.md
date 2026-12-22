@@ -8,23 +8,67 @@ There is no replay cursor or delivery guarantee.
 
 ## Local development
 
-Run from the backend directory with the usual Django environment and an isolated,
-migrated local database. Use Redis 7 with a dedicated local port. Run this in one terminal.
+Run these commands from `backend/` on macOS or Linux (GNU Make 3.81 works).
+Use Python 3.10+ for the launcher, uv with the project's Python 3.12 environment
+already synced (`uv sync --locked --all-groups`), Redis 7, Node 22.12+ with npm
+and installed frontend dependencies, `lsof` and `ps`. Prepare a migrated local
+database and `credentials/.env` (or `ENV_FILE`) first. The launcher does not
+install packages, migrate, seed, edit settings or clear Redis.
+
+Example for Bash or Zsh on macOS, with a dedicated local Redis:
 
 ```sh
-redis-server --bind 127.0.0.1 --port 6381 --save "" --appendonly no
-```
-
-In a second terminal run the ASGI application. Set the exact browser origin, including
-the port, for your local client.
-
-```sh
-uv sync --locked --all-groups
-export NOTIFICATIONS_REDIS_URL=redis://127.0.0.1:6381/0
+cd backend
+export PATH="$HOME/.local/bin:$PATH"
+export DJANGO_DEBUG=true DJANGO_ALLOWED_HOSTS=127.0.0.1,localhost
+export NOTIFICATIONS_REDIS_URL=redis://127.0.0.1:6379/0
 export NOTIFICATIONS_REDIS_PREFIX=mixity_local
-export NOTIFICATIONS_WS_ORIGINS=http://localhost:5173
-uv run daphne -b 127.0.0.1 -p 8001 --websocket-max-message-size 8192 --websocket-max-frame-size 8192 backend.asgi:application
+export NOTIFICATIONS_WS_ORIGINS=http://127.0.0.1:5173
+make dev-status
+make dev
 ```
+
+Open http://127.0.0.1:5173. Vite proxies /api and /admin to Django and
+/ws/notifications/ to Daphne. Use the same settings in all terminals.
+Alternatively start each foreground command in its own terminal:
+
+| Command | Loopback port | Service |
+| --- | --- | --- |
+| `make redis` | 6379 | Protected Redis, persistence disabled |
+| `make run` | 8000 | Django with autoreload |
+| `make daphne` | 8001 | Daphne serving backend.asgi |
+| `make frontend` | 5173 | Vite with HMR and strict port |
+
+`make dev` checks listeners before starting anything. It waits for Redis PONG,
+then both backend /api/health/ responses (including database connectivity),
+then the Vite index. Each service has a 35-second readiness deadline plus
+any in-flight probe. A second launcher in the same checkout is refused.
+Verified running services are reused. If all are running the command exits.
+Ctrl+C, SIGTERM, startup errors and managed process exits stop only the
+new process groups, including autoreload and npm children. After five seconds
+remaining groups receive SIGKILL. A forced kill of the supervisor itself
+cannot run cleanup.
+
+### Troubleshooting
+
+- `make dev-status` reports PIDs without starting or stopping anything.
+  OCCUPIED or UNVERIFIED means a listener cannot be identified as the
+  expected service in this checkout. UNREADY means the probe failed.
+  Check `lsof -nP -iTCP:5173 -sTCP:LISTEN` (substitute the affected port).
+  Stop conflicts from their original terminal. IPv6-only localhost servers
+  must be restarted on 127.0.0.1. Check both backend health URLs with
+  `curl http://127.0.0.1:8000/api/health/` and the same path on port 8001.
+- `redis-cli -h 127.0.0.1 -p 6379 ping` should return PONG. Use only a
+  dedicated local instance. Existing Redis configuration is left intact.
+  For authenticated Redis or another port use individual commands with
+  matching settings. The alternative frontend guide uses port 6381.
+- For WebSocket ECONNREFUSED check Daphne on 8001 first. Run `make daphne`
+  if missing. Open Vite at the exact allowed browser origin. For handshake
+  errors check NOTIFICATIONS_WS_ORIGINS and for missing notifications compare
+  the Redis URL and prefix across processes. Health checks do not test delivery.
+
+Run `python3 -m unittest scripts.test_dev` for focused checks. Set
+`MIXITY_DEV_INTEGRATION=1` for real processes on temporary ports with SQLite.
 
 Daphne serves Django HTTP and `ws://127.0.0.1:8001/ws/notifications/`.
 Gunicorn continues to use `backend.wsgi`. If HTTP runs separately, give both

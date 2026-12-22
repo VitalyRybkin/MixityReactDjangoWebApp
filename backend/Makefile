@@ -81,6 +81,11 @@ help:
 	@echo "  make bootstrap            Pull dev env + seed users from Bitwarden and prepare local DB"
 	@echo
 	@echo "Development:"
+	@echo "  make dev                       Start Redis, Django, Daphne and Vite (Ctrl+C stops managed services)"
+	@echo "  make dev-status                Check local listeners and readiness"
+	@echo "  make redis                     Run loopback Redis on 6379"
+	@echo "  make daphne                    Run notification ASGI server on 8001"
+	@echo "  make frontend                  Run Vite on 5173 (strict port)"
 	@echo "  make run                       Run Django development server"
 	@echo "  make shell                     Open Django shell"
 	@echo "  make migrations [app=x]        Create migrations"
@@ -205,6 +210,10 @@ pre-commit:
 # ----------------------------------------------------------------------------
 # Django - LOCAL development database
 # ----------------------------------------------------------------------------
+
+.PHONY: dev dev-status redis daphne frontend
+dev dev-status redis daphne frontend:
+	@exec python3 scripts/dev.py $@
 
 run:
 	$(DJANGO) runserver

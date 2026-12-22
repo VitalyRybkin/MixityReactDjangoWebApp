@@ -106,6 +106,12 @@ class RepairRequestFinancialSerializer(RepairRequestSerializer):
 
 
 class RepairRequestListSerializer(RepairRequestFinancialSerializer):
+    parts_sum = serializers.DecimalField(
+        read_only=True, max_digits=TOTAL_MAX_DIGITS, decimal_places=2
+    )
+    services_sum = serializers.DecimalField(
+        read_only=True, max_digits=TOTAL_MAX_DIGITS, decimal_places=2
+    )
     repair_company_name = serializers.CharField(
         source="repair_company.name", read_only=True, allow_null=True
     )
@@ -115,6 +121,8 @@ class RepairRequestListSerializer(RepairRequestFinancialSerializer):
     class Meta(RepairRequestFinancialSerializer.Meta):
         fields = RepairRequestFinancialSerializer.Meta.fields + [
             "repair_company_name",
+            "parts_sum",
+            "services_sum",
             "has_rebillable_items",
             "description",
             "closing_files",
