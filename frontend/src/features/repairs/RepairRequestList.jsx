@@ -194,10 +194,12 @@ export default function RepairRequestListPage() {
         handleFilterChange('repairCompanyId', value)
     }
 
-    const handleApplyFilters = () => {
-        if (exportInProgress.current) return
+    const handleApplyFilters = (event) => {
+        event.preventDefault()
+        if (exportInProgress.current || loadingRepairRequests || deleteRepairRequest.isPending) return
         setPage(1)
         applyFilters()
+        setFiltersOpen(false)
     }
 
     const handleResetFilters = () => {
@@ -282,6 +284,7 @@ export default function RepairRequestListPage() {
 
     const dateStr = filters.dateFrom === filters.dateTo ? endPeriod : `${startPeriod}-${endPeriod}`
 
+    const executorName = repairCompanies.find((company) => company.id === filters.repairCompanyId)?.name
     const customerInputValue = Array.isArray(customers)
         ? customers.find((customer) => customer.id === filters.customerId)?.name || '-'
         : '-'
@@ -365,6 +368,8 @@ export default function RepairRequestListPage() {
                 leading={
                     <ExpandAction
                         open={filtersOpen}
+                        aria-expanded={filtersOpen}
+                        aria-controls="repair-filters"
                         disabled={isExporting}
                         onClick={() => {
                             if (exportInProgress.current) return
@@ -380,6 +385,11 @@ export default function RepairRequestListPage() {
                     />
                 }
                 items={[
+                    {
+                        key: 'executor',
+                        label: 'Исполнитель',
+                        value: executorName,
+                    },
                     {
                         key: 'customer',
                         label: 'Контрагент',
@@ -409,6 +419,9 @@ export default function RepairRequestListPage() {
             />
 
             <Collapse
+                component="form"
+                id="repair-filters"
+                onSubmit={handleApplyFilters}
                 in={filtersOpen}
                 sx={{ pointerEvents: isExporting ? 'none' : 'auto', opacity: isExporting ? 0.6 : 1 }}
             >
@@ -493,7 +506,7 @@ export default function RepairRequestListPage() {
 
                 <Box sx={sx.actions}>
                     <ApplyAction
-                        onClick={handleApplyFilters}
+                        onClick={(event) => event.currentTarget.form.requestSubmit()}
                         sx={sx.applyButton}
                         disabled={loadingRepairRequests || deleteRepairRequest.isPending || isExporting}
                         loading={loadingRepairRequests || deleteRepairRequest.isPending}
@@ -522,6 +535,7 @@ export default function RepairRequestListPage() {
                             <TableCell sx={headerCellSx}>Дата</TableCell>
                             <TableCell sx={headerCellSx}>Контрагент</TableCell>
                             <TableCell sx={headerCellSx}>Объект</TableCell>
+                            <TableCell sx={headerCellSx}>Исполнитель</TableCell>
                             <TableCell sx={headerCellSx}>Статус</TableCell>
                             <TableCell sx={headerCellSx}>Вид заявки</TableCell>
                             <TableCell sx={headerCellSx}>Сумма</TableCell>
@@ -552,6 +566,10 @@ export default function RepairRequestListPage() {
 
                                 <TableCell data-row-tooltip-object>
                                     {request.construction_object?.name ?? '—'}
+                                </TableCell>
+
+                                <TableCell sx={{ minWidth: 140, maxWidth: 280, overflowWrap: 'anywhere' }}>
+                                    {request.repair_company_name || '—'}
                                 </TableCell>
 
                                 <TableCell sx={statusCellSx[request.status]}>

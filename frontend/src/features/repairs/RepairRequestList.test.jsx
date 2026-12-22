@@ -44,6 +44,7 @@ const request = (id) => ({
     logistics_type: null,
     rental_contract: 9,
     repair_company: 10,
+    repair_company_name: 'ООО Ремсервис',
     is_after_return: false,
     request_sum: '100.00',
     rebillable_sum: '0.00',
@@ -190,7 +191,10 @@ beforeEach(() => {
     vi.mocked(api.get).mockImplementation(async (url, config) => {
         if (url === repairRequestsApiPaths.export()) return { data: await respondToExport() }
         if (url === LIST_URL) return { data: await respondToList(Number(config.params.page || 1), config.params) }
-        if (url === '/api/repair/companies/') return { data: [] }
+        if (url === '/api/repair/companies/') return { data: [
+            { id: 10, name: 'ООО Ремсервис' },
+            { id: 11, name: 'Другая компания' },
+        ] }
         if (url === repairRequestsApiPaths.detail(1)) return { data: await respondToDetail() }
         if (url === clientApiPaths.listCreate()) return { data: await respondToClients() }
         throw new Error(`Unexpected GET ${url}`)
@@ -435,6 +439,84 @@ const openFilters = () => click(
     [...container.querySelectorAll('button')].find((element) => element.textContent === 'Фильтры'),
 )
 
+describe('repair executors and applied filters', () => {
+    const companyInput = () => [...container.querySelectorAll('.MuiAutocomplete-root')]
+        .find((field) => field.querySelector('label')?.textContent === 'Ремонтирующая компания')
+        .querySelector('input[role="combobox"]')
+    const chooseCompany = async (name) => {
+        await act(async () => {
+            companyInput().focus()
+            companyInput().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+        })
+        await click([...document.querySelectorAll('[role="option"]')].find((item) => item.textContent === name))
+    }
+    const expanded = () => container.querySelector('[aria-controls="repair-filters"]').getAttribute('aria-expanded')
+    const executor = () => [...container.querySelectorAll('p')]
+        .find((element) => element.textContent === 'Исполнитель:').nextElementSibling.textContent
+
+    it('shows the executor after the object and navigates from its cell', async () => {
+        await renderList(2, { rows: [request(1), { ...request(2), repair_company_name: null }] })
+        expect([...container.querySelectorAll('thead th')].map((cell) => cell.textContent)).toEqual([
+            '№', 'Дата', 'Контрагент', 'Объект', 'Исполнитель', 'Статус', 'Вид заявки',
+            'Сумма', 'Перевыставлено', 'Действия',
+        ])
+        const cells = container.querySelectorAll('tbody td:nth-child(5)')
+        expect([...cells].map((cell) => cell.textContent)).toEqual(['ООО Ремсервис', '—'])
+        await click(cells[0])
+        expect(container.querySelector('output').textContent).toBe('/repair/requests/1')
+    })
+
+    it('applies the executor once, resets pagination and keeps drafts out of the summary', async () => {
+        await renderList()
+        await goToSecondPage()
+        expect(expanded()).toBe('false')
+        expect(executor()).toBe('-')
+        await openFilters()
+        await chooseCompany('ООО Ремсервис')
+        expect(expanded()).toBe('true')
+        expect(executor()).toBe('-')
+        await click(button('Применить'))
+        expect(expanded()).toBe('false')
+        expect(executor()).toBe('ООО Ремсервис')
+        expect(pageCalls()).toEqual([1, 2, 1])
+        expect(api.get).toHaveBeenLastCalledWith(LIST_URL, {
+            params: expect.objectContaining({ page: 1, repair_company_id: 10 }),
+            signal: expect.any(AbortSignal),
+        })
+
+        await openFilters()
+        expect(companyInput().value).toBe('ООО Ремсервис')
+        await chooseCompany('Другая компания')
+        expect(executor()).toBe('ООО Ремсервис')
+        await refreshVisibleList()
+        expect(expanded()).toBe('true')
+        expect(executor()).toBe('ООО Ремсервис')
+        await openFilters()
+        expect(expanded()).toBe('false')
+        expect(executor()).toBe('ООО Ремсервис')
+        await openFilters()
+        await click(button('Сбросить'))
+        expect(expanded()).toBe('true')
+        expect(executor()).toBe('-')
+        expect(companyInput().value).toBe('')
+    })
+
+    it('restores the applied company name and keeps invalid submissions open', async () => {
+        localStorage.setItem('repair_requests_filters', JSON.stringify({ repairCompanyId: 10 }))
+        await renderList(1)
+        expect(executor()).toBe('ООО Ремсервис')
+        await openFilters()
+        expect(companyInput().value).toBe('ООО Ремсервис')
+        await chooseCompany('Другая компания')
+        // jsdom cannot simulate an incompletely typed native date.
+        container.querySelector('#repair-date-from').setCustomValidity('Некорректная дата')
+        await click(button('Применить'))
+        expect(expanded()).toBe('true')
+        expect(executor()).toBe('ООО Ремсервис')
+        expect(pageCalls()).toEqual([1])
+    })
+})
+
 describe('repair request operations in the journal and export', () => {
     it('corrects a reversed date range before requesting repairs', async () => {
         localStorage.setItem('repair_requests_filters', JSON.stringify({
@@ -634,7 +716,7 @@ describe('repair request operations in the journal and export', () => {
         await renderList(scenarios.length, { rows: scenarios })
 
         const rows = [...container.querySelectorAll('tbody tr')]
-        expect(rows.map((row) => row.cells[5].textContent)).toEqual([
+        expect(rows.map((row) => row.cells[6].textContent)).toEqual([
             'Доставка', 'Вывоз', 'Ремонт на объекте', 'Ремонт в мастерской', 'Замена',
         ])
         expect(rows.map((row) => button('Печать соглашения', row)?.disabled)).toEqual([
@@ -666,7 +748,6 @@ describe('repair request operations in the journal and export', () => {
 
     it('filters by every operation, combines the regular repair filter with location, and resets', async () => {
         await renderList(scenarios.length, { rows: scenarios })
-        await openFilters()
 
         for (const [label, value, ids] of [
             ['Доставка', 'delivery', [1]],
@@ -674,6 +755,7 @@ describe('repair request operations in the journal and export', () => {
             ['Замена', 'replacement', [5]],
             ['Обычный ремонт', 'null', [3, 4]],
         ]) {
+            await openFilters()
             await chooseFilter('repair-logistics', label)
             await click(button('Применить'))
             await eventually(() => expect(visibleIds()).toEqual(ids))
@@ -683,6 +765,7 @@ describe('repair request operations in the journal and export', () => {
             })
         }
 
+        await openFilters()
         await chooseFilter('repair-location', 'В мастерской')
         await click(button('Применить'))
         await eventually(() => expect(visibleIds()).toEqual([4]))
@@ -717,6 +800,7 @@ describe('repair request operations in the journal and export', () => {
         await chooseFilter('repair-logistics', 'Замена')
         await click(button('Применить'))
         await eventually(() => expect(visibleIds()).toEqual([5]))
+        await openFilters()
         await chooseFilter('repair-logistics', 'Доставка')
         await click(button('Экспорт в Excel'))
 
