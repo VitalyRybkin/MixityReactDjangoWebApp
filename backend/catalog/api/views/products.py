@@ -13,6 +13,7 @@ from catalog.api.serializers.product_price_serializers import (
     PurchasePriceHistoryUpdateSerializer,
     PurchasePriceHistoryWriteSerializer,
     SalesPriceHistoryReadSerializer,
+    SalesPriceHistoryUpdateSerializer,
     SalesPriceHistoryWriteSerializer,
 )
 from catalog.models import (
@@ -105,12 +106,19 @@ class ProductSalesPriceRetrieveUpdateDestroyAPIView(
 
     queryset = SalesPriceHistory.objects.select_related(
         "product",
-        "customer",
+        "construction_object__customer",
     )
 
     read_serializer_class = SalesPriceHistoryReadSerializer
-    write_serializer_class = PurchasePriceHistoryUpdateSerializer
+    write_serializer_class = SalesPriceHistoryUpdateSerializer
     serializer_class = SalesPriceHistoryReadSerializer
+    schema_include_put = True
+    schema_hard_delete = True
+
+    def get_serializer_class(self) -> type[BaseSerializer]:
+        if self.request.method in ("PUT", "PATCH"):
+            return self.write_serializer_class
+        return self.read_serializer_class
 
 
 class ProductSalesPriceListCreateAPIView(
@@ -124,9 +132,9 @@ class ProductSalesPriceListCreateAPIView(
 
     pagination_class = PriceHistoryPagination
 
-    schema_parameters = [
+    query_parameters = [
         OpenApiParameter(
-            "customer",
+            "construction_object",
             OpenApiTypes.INT,
             OpenApiParameter.QUERY,
             required=True,
@@ -149,18 +157,18 @@ class ProductSalesPriceListCreateAPIView(
 
         queryset = (
             SalesPriceHistory.objects.filter(product_id=product_id)
-            .select_related("customer")
-            .order_by("-date")
+            .select_related("construction_object__customer")
+            .order_by("-date", "-id")
         )
 
         if self.request.method == "GET":
-            customer_id = get_required_int_query_param(
+            construction_object_id = get_required_int_query_param(
                 self.request,
-                "customer",
+                "construction_object",
             )
 
             queryset = queryset.filter(
-                customer_id=customer_id,
+                construction_object_id=construction_object_id,
             )
 
         return queryset

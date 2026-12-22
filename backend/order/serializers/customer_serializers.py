@@ -98,7 +98,7 @@ class CustomerObjectsSerializer(BaseCustomerObjectsSerializer):
         fields = BaseCustomerObjectsSerializer.Meta.fields + ["customer"]
 
 
-class CustomerPriceSerializer(serializers.ModelSerializer):
+class ConstructionObjectPriceSerializer(serializers.ModelSerializer):
     product = ProductSerializer()
 
     class Meta:

@@ -6,7 +6,7 @@ from factory import fuzzy
 
 from catalog.models import AppUnit
 from catalog.utils.unit_choices import TitleChoices
-from order.tests.factories import CustomerFactory
+from order.tests.factories import ConstructionObjectFactory
 from stock.tests.factories import WarehouseFactory
 
 
@@ -75,7 +75,7 @@ class SalePriceHistoryFactory(factory.django.DjangoModelFactory):
         "pydecimal", left_digits=2, right_digits=2, positive=True
     )
     product = factory.SubFactory(ProductFactory)
-    customer = factory.SubFactory(CustomerFactory)
+    construction_object = factory.SubFactory(ConstructionObjectFactory)
 
 
 class SpecificationGroupFactory(factory.django.DjangoModelFactory):

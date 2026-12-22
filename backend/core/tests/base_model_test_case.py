@@ -12,7 +12,7 @@ from catalog.tests.api.factories import (
     SalePriceHistoryFactory,
 )
 from core.tests.utils import TestLoggerMixin, ValidationFieldSpec
-from order.tests.factories import CustomerFactory
+from order.tests.factories import ConstructionObjectFactory
 from stock.tests.factories import WarehouseFactory
 
 
@@ -109,7 +109,7 @@ class BaseModelTestCase(APITestCase, TestLoggerMixin):
         *,
         context_manager_name: str,
         context_price_model: type[PurchasePriceHistory | SalesPriceHistory],
-        context_factory: type[WarehouseFactory | CustomerFactory],
+        context_factory: type[WarehouseFactory | ConstructionObjectFactory],
         price_factory: type[PurchasePriceHistoryFactory | SalePriceHistoryFactory],
         context_field: str,
         owner_field: str,

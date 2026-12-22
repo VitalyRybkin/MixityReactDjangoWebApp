@@ -40,17 +40,17 @@ class _LatestPriceHistoryManager(models.Manager):
 
 
 class SalesPriceHistoryManager(_LatestPriceHistoryManager):
-    """Query sale prices scoped to a customer."""
+    """Query sale prices scoped to a construction object."""
 
-    owner_field = "customer_id"
-    related = ("product", "customer")
+    owner_field = "construction_object_id"
+    related = ("product", "construction_object__customer")
 
-    def latest_prices_for_customer_products(
-        self, *, customer_id: int, product_ids: list[int]
+    def latest_prices_for_object_products(
+        self, *, construction_object_id: int, product_ids: list[int]
     ) -> QuerySet:
         """Return the newest recorded sale price per requested product."""
         return self.latest_prices_for_products(
-            owner_id=customer_id, product_ids=product_ids
+            owner_id=construction_object_id, product_ids=product_ids
         )
 
 
@@ -110,19 +110,7 @@ class PurchasePriceHistory(models.Model):
 
 
 class SalesPriceHistory(models.Model):
-    """
-    Represents the historical record of sales prices for specific products and customers.
-
-    Attributes:
-        date (DateField): The date associated with the sales price record. Defaults to the current date.
-        sale_price (DecimalField): The sales price of the product, stored with precision of up to 10 digits
-            and 2 decimal places.
-        product (ForeignKey): The foreign key relationship to the "catalog.Product" model. This represents
-            the product associated with the sales price record.
-        customer (ForeignKey): The foreign key relationship to the "order.Customer" model. This represents
-            the customer associated with the sales price record.
-        objects (Manager): The default manager for handling model queries.
-    """
+    """An independent sales price for one product, construction object and date."""
 
     date = models.DateField(default=timezone.now)
     sale_price = models.DecimalField(max_digits=10, decimal_places=2)
@@ -131,10 +119,10 @@ class SalesPriceHistory(models.Model):
         on_delete=models.CASCADE,
         related_name="sales_price_history",
     )
-    customer = models.ForeignKey(
-        "order.Customer",
-        on_delete=models.CASCADE,
-        related_name="customer_prices",
+    construction_object = models.ForeignKey(
+        "order.ConstructionObject",
+        on_delete=models.PROTECT,
+        related_name="sales_price_history",
     )
     objects = SalesPriceHistoryManager()
 
@@ -143,7 +131,12 @@ class SalesPriceHistory(models.Model):
         db_table = "catalog_sales_price_history"
         verbose_name = "История цены реализации"
         verbose_name_plural = "История цен реализации"
-        unique_together = ("product", "customer", "date")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["product", "construction_object", "date"],
+                name="uniq_sales_price_product_object_date",
+            )
+        ]
 
     def __str__(self) -> str:
-        return f"{self.product.name} - {self.customer.name} - {self.date}"
+        return f"{self.product.name} - {self.construction_object.name} - {self.date}"

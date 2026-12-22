@@ -5,7 +5,10 @@ from catalog.models import (
     PurchasePriceHistory,
     SalesPriceHistory,
 )
-from order.serializers.customer_serializers import BaseCustomerSerializer
+from order.serializers.customer_serializers import (
+    BaseCustomerObjectsSerializer,
+    BaseCustomerSerializer,
+)
 from stock.warehouse_serializers import BaseWarehouseSerializer
 
 
@@ -33,13 +36,17 @@ class PurchasePriceHistoryReadSerializer(serializers.ModelSerializer):
 
 
 class SalesPriceHistoryReadSerializer(serializers.ModelSerializer):
-    customer = BaseCustomerSerializer(read_only=True)
+    construction_object = BaseCustomerObjectsSerializer(read_only=True)
+    customer = BaseCustomerSerializer(
+        source="construction_object.customer", read_only=True
+    )
 
     class Meta:
         model = SalesPriceHistory
         fields = [
             "id",
             "date",
+            "construction_object",
             "customer",
             "sale_price",
         ]
@@ -50,38 +57,38 @@ class SalesPriceHistoryWriteSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = SalesPriceHistory
-        fields = [
-            "id",
-            "date",
-            "customer",
-            "sale_price",
-        ]
+        fields = ["id", "date", "construction_object", "sale_price"]
 
     def validate(self, attrs: dict) -> dict:
-        product_id = self.context["view"].kwargs["pk"]
+        if self.instance is None:
+            product_id = self.context["view"].kwargs["pk"]
+            object_id = attrs["construction_object"].pk
+            date = attrs["date"]
+        else:
+            product_id = self.instance.product_id
+            object_id = self.instance.construction_object_id
+            date = attrs.get("date", self.instance.date)
 
-        date = attrs.get("date")
-        customer = attrs.get("customer")
-
-        if (
-            date is not None
-            and customer is not None
-            and SalesPriceHistory.objects.filter(
-                product_id=product_id,
-                customer=customer,
-                date=date,
-            ).exists()
-        ):
+        prices = SalesPriceHistory.objects.filter(
+            product_id=product_id, construction_object_id=object_id, date=date
+        )
+        if self.instance is not None:
+            prices = prices.exclude(pk=self.instance.pk)
+        if prices.exists():
             raise serializers.ValidationError(
                 {
-                    "date": (
-                        "Цена продажи для этого покупателя "
-                        "на указанную дату уже существует."
-                    ),
+                    "date": "Цена продажи для этого объекта на указанную дату уже существует."
                 }
             )
-
         return attrs
+
+    def to_representation(self, instance: SalesPriceHistory) -> dict:
+        return SalesPriceHistoryReadSerializer(instance, context=self.context).data
+
+
+class SalesPriceHistoryUpdateSerializer(SalesPriceHistoryWriteSerializer):
+    class Meta(SalesPriceHistoryWriteSerializer.Meta):
+        fields = ["date", "sale_price"]
 
 
 class PurchasePriceHistoryWriteSerializer(serializers.ModelSerializer):
@@ -115,43 +122,6 @@ class PurchasePriceHistoryWriteSerializer(serializers.ModelSerializer):
                 {
                     "date": (
                         "Закупочная цена для этого склада "
-                        "на указанную дату уже существует."
-                    ),
-                }
-            )
-
-        return attrs
-
-
-class SalesPriceHistoryUpdateSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = SalesPriceHistory
-        fields = [
-            "date",
-            "sale_price",
-        ]
-
-    def validate(self, attrs: dict) -> dict:
-        instance = self.instance
-
-        if instance is None:
-            return attrs
-
-        date = attrs.get("date", instance.date)
-
-        if (
-            SalesPriceHistory.objects.filter(
-                product_id=instance.product_id,
-                customer_id=instance.customer_id,
-                date=date,
-            )
-            .exclude(pk=instance.pk)
-            .exists()
-        ):
-            raise serializers.ValidationError(
-                {
-                    "date": (
-                        "Цена продажи для этого покупателя "
                         "на указанную дату уже существует."
                     ),
                 }

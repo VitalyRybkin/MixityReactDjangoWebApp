@@ -6,13 +6,13 @@ from order.routes import (
     RentalContractsRoutes,
 )
 from order.views.customer_views import (
+    ConstructionObjectPriceListAPIView,
     CustomerContactListAPIView,
     CustomerContractsListCreateAPIView,
     CustomerContractsRetrieveUpdateDestroyAPIView,
     CustomerListCreateAPIView,
     CustomerObjectRetrieveUpdateDestroyAPIView,
     CustomerObjectsListCreateAPIView,
-    CustomerPriceListAPIView,
     CustomerRetrieveUpdateDestroyAPIView,
 )
 
@@ -45,9 +45,9 @@ urlpatterns = [
         name=ConstructionObjectsRoutes.DETAIL.name,
     ),
     path(
-        CustomerRoutes.PRICES.path,
-        CustomerPriceListAPIView.as_view(),
-        name=CustomerRoutes.PRICES.name,
+        ConstructionObjectsRoutes.PRICES.path,
+        ConstructionObjectPriceListAPIView.as_view(),
+        name=ConstructionObjectsRoutes.PRICES.name,
     ),
     path(
         RentalContractsRoutes.LIST_CREATE.path,
