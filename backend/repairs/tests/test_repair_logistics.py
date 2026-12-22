@@ -55,6 +55,26 @@ class TestRepairLogistics(TestCase, TestLoggerMixin):
             field.removesuffix("_id"): value for field, value in self.context.items()
         }
 
+    def test_journal_returns_company_names_without_per_row_queries(self) -> None:
+        for company in (self.company, self.inactive_company, None):
+            RepairRequest.objects.create(repair_company=company)
+
+        # Pagination count, joined requests and prefetched closing files.
+        with self.assertNumQueries(3):
+            response = self.api.get(self.list_url)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(
+            {
+                row["repair_company"]: row["repair_company_name"]
+                for row in response.data["results"]
+            },
+            {
+                self.company.pk: self.company.name,
+                self.inactive_company.pk: self.inactive_company.name,
+                None: None,
+            },
+        )
+
     def test_logistics_operations_share_the_repair_journal(self) -> None:
         self._logger_header("REPAIR LOGISTICS: ALL OPERATIONS IN THE JOURNAL")
         service = RepairService.objects.create(name="Equipment transportation")
