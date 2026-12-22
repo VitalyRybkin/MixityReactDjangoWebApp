@@ -203,7 +203,7 @@ class RepairSpecificationWriteSerializer(serializers.ModelSerializer):
         min_value=0,
         max_digits=10,
         decimal_places=2,
-        help_text="Количество услуги: от 0 с шагом 0,1. Количество детали: от 1.",
+        help_text="Количество услуги: от 0 с шагом 0,01. Количество детали: от 1.",
         error_messages={
             "null": "Укажите количество.",
             "required": "Укажите количество.",
@@ -249,6 +249,13 @@ class RepairSpecificationWriteSerializer(serializers.ModelSerializer):
                 except InvalidOperation:
                     pass  # The decimal field reports invalid input.
                 else:
+                    # Report the service step before DRF checks the shared field precision.
+                    try:
+                        validate_service_quantity(quantity_decimal)
+                    except ValidationError as error:
+                        raise serializers.ValidationError(
+                            {"quantity": error.messages}
+                        ) from error
                     normalized = normalize_service_quantity(quantity_decimal)
                     if normalized is not quantity_decimal:
                         data = data.copy()

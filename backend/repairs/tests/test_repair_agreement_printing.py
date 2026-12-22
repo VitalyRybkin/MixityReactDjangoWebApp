@@ -336,9 +336,9 @@ class TestRepairAgreementAPI(TestLoggerMixin, APITestCase):
         self,
     ) -> None:
         service_item = self.repair.specifications.get(service__isnull=False)
-        service_item.quantity = Decimal("0.5")
+        service_item.quantity = Decimal("2.75")
         service_item.price_per_item = Decimal("20.00")
-        service_item.rebill_amount = Decimal("5.00")
+        service_item.rebill_amount = Decimal("5.50")
         service_item.save(update_fields=["quantity", "price_per_item", "rebill_amount"])
         RepairSpecification.objects.create(
             repair_request=self.repair,
@@ -357,11 +357,12 @@ class TestRepairAgreementAPI(TestLoggerMixin, APITestCase):
                 if line.category == "service"
             ],
             [
-                (Decimal("0.5"), Decimal("10.00"), Decimal("5.00")),
+                (Decimal("2.75"), Decimal("2.00"), Decimal("5.50")),
                 (Decimal("0"), None, Decimal("2.00")),
             ],
         )
-        self.assertEqual(data.total, Decimal("10.33"))
+        self.assertEqual(data.total, Decimal("10.83"))
+        self.assertIn("2,75 2,00 5,50", pdf_text(render_agreement_pdf(data, 42)))
 
     def test_rejects_invalid_quantities_on_positive_reimbursement_lines(self) -> None:
         """Invalid quantities prevent printing a line with reimbursement."""
