@@ -36,7 +36,23 @@ class TestRepairSpecificationQuantity(TestCase, TestLoggerMixin):
 
     def test_service_values_are_preserved_by_nested_save(self) -> None:
         self._logger_header("REPAIR SPECIFICATION: SAVE NESTED SERVICE QUANTITIES")
-        quantities = [0, "0.0", "0.5", "0.5000", "1", "1.5", "12.7"]
+        quantities = [
+            0,
+            "0.0",
+            "0.01",
+            "0.05",
+            "0.25",
+            "0.5",
+            "0.5000",
+            "0.51",
+            "1",
+            "1.5",
+            "2.75",
+            "2.750",
+            "2.7500",
+            "12.7",
+            "99999999.99",
+        ]
         serializer = RepairRequestWriteSerializer(
             data={
                 "location": "workshop",
@@ -72,7 +88,15 @@ class TestRepairSpecificationQuantity(TestCase, TestLoggerMixin):
 
     def test_invalid_service_values_are_rejected_by_serializer_and_model(self) -> None:
         self._logger_header("REPAIR SPECIFICATION: REJECT INVALID SERVICE QUANTITIES")
-        for quantity in ("-0.1", "0.55", "1.25", "0.5001"):
+        for quantity in (
+            "-0.01",
+            "0.001",
+            "2.751",
+            "0.5001",
+            "100000000",
+            "NaN",
+            "Infinity",
+        ):
             with self.subTest(quantity=quantity):
                 serializer = RepairSpecificationWriteSerializer(
                     data={
@@ -142,7 +166,7 @@ class TestRepairSpecificationQuantity(TestCase, TestLoggerMixin):
         )
         with self.assertRaises(ValidationError):
             sync_specification_items(
-                self.repair, [{"service": self.service, "quantity": Decimal("0.55")}]
+                self.repair, [{"service": self.service, "quantity": Decimal("0.551")}]
             )
         self.assertEqual(list(self.repair.specifications.all()), [original])
         self._logger_success("quantity", "Invalid bulk sync preserved the item")
@@ -163,7 +187,7 @@ class TestRepairSpecificationQuantity(TestCase, TestLoggerMixin):
         item = RepairSpecification.objects.create(
             repair_request=self.repair,
             part=self.part,
-            quantity=Decimal("1.25"),
+            quantity=Decimal("-1.00"),
         )
         item.service = self.service
         item.part = None
@@ -181,7 +205,7 @@ class TestRepairSpecificationQuantity(TestCase, TestLoggerMixin):
             repair_request=self.repair, service=self.service, quantity=1
         )
         specs = RepairSpecification.objects.filter(pk=item.pk)
-        specs.update(quantity=Decimal("1.25"))
+        specs.update(quantity=Decimal("-1.00"))
 
         deferred = specs.only("price_per_item").get()
         deferred.price_per_item = Decimal("17.55")
@@ -192,6 +216,6 @@ class TestRepairSpecificationQuantity(TestCase, TestLoggerMixin):
         item.price_per_item = Decimal("20.00")
         item.save()
         item.refresh_from_db()
-        self.assertEqual(item.quantity, Decimal("1.25"))
+        self.assertEqual(item.quantity, Decimal("-1.00"))
         self.assertEqual(item.price_per_item, Decimal("20.00"))
         self._logger_success("quantity", "Price updates preserved the quantity")
