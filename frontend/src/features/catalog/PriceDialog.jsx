@@ -38,7 +38,6 @@ export default function PriceDialog({
     open,
     selection,
     product,
-    customers,
     canSave,
     canDelete,
     price = null,
@@ -88,9 +87,9 @@ export default function PriceDialog({
         onSuccess,
     })
 
-    const customer = choosingObject ? customers.find((item) => item.id === form.customerId) : null
-    const { objects, isLoading, isError } = usePriceObjects(open ? customer?.id : null)
-    const object = objects.find((item) => item.id === form.objectId)
+    const customer = isSale ? selection.customer : null
+    const { objects, isLoading, isError } = usePriceObjects(open && choosingObject ? customer.id : null)
+    const object = isError || isLoading ? null : objects.find((item) => item.id === form.objectId)
 
     useEffect(() => {
         if (!open) {
@@ -99,8 +98,7 @@ export default function PriceDialog({
 
         setError('')
         setForm({
-            customerId: selection?.customer?.id,
-            objectId: isSale ? selection.entity.id : null,
+            objectId: null,
             date: price?.date ?? getToday(),
             value: price ? (isSale ? price.sale_price : price.purchase_price) : '',
         })
@@ -162,66 +160,48 @@ export default function PriceDialog({
                                     <Typography sx={sx.entityName}>{product?.name ?? '—'}</Typography>
                                 </Stack>
 
+                                {isSale && (
+                                    <Stack spacing={0.5}>
+                                        <Typography variant="caption" color="text.secondary">
+                                            Покупатель
+                                        </Typography>
+                                        <Typography sx={sx.entityName}>{customer.name}</Typography>
+                                    </Stack>
+                                )}
+
                                 {choosingObject ? (
-                                    <>
-                                        <Autocomplete
-                                            options={customers}
-                                            getOptionKey={(item) => item.id}
-                                            getOptionLabel={(item) => item.name}
-                                            value={customer ?? null}
-                                            disabled={busy}
-                                            onChange={(_, next) => {
-                                                setError('')
-                                                setForm((prev) => ({ ...prev, customerId: next?.id, objectId: null }))
-                                            }}
-                                            noOptionsText="Покупатели не найдены"
-                                            renderInput={(params) => (
-                                                <TextField {...params} label="Покупатель" required />
-                                            )}
-                                        />
-                                        <Autocomplete
-                                            options={objects}
-                                            getOptionKey={(item) => item.id}
-                                            getOptionLabel={(item) => item.name}
-                                            value={object ?? null}
-                                            disabled={!customer || busy}
-                                            loading={isLoading}
-                                            loadingText="Загрузка объектов…"
-                                            noOptionsText="У покупателя нет объектов"
-                                            onChange={(_, next) => {
-                                                setError('')
-                                                onChange('objectId')(next?.id)
-                                            }}
-                                            renderInput={(params) => (
-                                                <TextField
-                                                    {...params}
-                                                    label="Строительный объект"
-                                                    required
-                                                    error={isError}
-                                                    helperText={isError && 'Не удалось загрузить объекты'}
-                                                />
-                                            )}
-                                        />
-                                    </>
-                                ) : (
-                                    <>
-                                        {isSale && (
-                                            <Stack spacing={0.5}>
-                                                <Typography variant="caption" color="text.secondary">
-                                                    Покупатель
-                                                </Typography>
-                                                <Typography sx={sx.entityName}>{price.customer.name}</Typography>
-                                            </Stack>
+                                    <Autocomplete
+                                        options={objects}
+                                        getOptionKey={(item) => item.id}
+                                        getOptionLabel={(item) => item.name}
+                                        value={object ?? null}
+                                        disabled={busy || isError}
+                                        loading={isLoading}
+                                        loadingText="Загрузка объектов…"
+                                        noOptionsText={objects.length ? 'Объекты не найдены' : 'У покупателя нет объектов'}
+                                        onChange={(_, next) => {
+                                            setError('')
+                                            onChange('objectId')(next?.id)
+                                        }}
+                                        renderInput={(params) => (
+                                            <TextField
+                                                {...params}
+                                                label="Строительный объект"
+                                                required
+                                                error={isError}
+                                                helperText={isError && 'Не удалось загрузить объекты'}
+                                            />
                                         )}
-                                        <Stack spacing={0.5}>
-                                            <Typography variant="caption" color="text.secondary">
-                                                {isSale ? 'Строительный объект' : 'Склад'}
-                                            </Typography>
-                                            <Typography sx={sx.entityName}>
-                                                {isSale ? price.construction_object.name : selection.entity.name}
-                                            </Typography>
-                                        </Stack>
-                                    </>
+                                    />
+                                ) : (
+                                    <Stack spacing={0.5}>
+                                        <Typography variant="caption" color="text.secondary">
+                                            {isSale ? 'Строительный объект' : 'Склад'}
+                                        </Typography>
+                                        <Typography sx={sx.entityName}>
+                                            {isSale ? price.construction_object.name : selection.entity.name}
+                                        </Typography>
+                                    </Stack>
                                 )}
                             </Stack>
 

@@ -54,15 +54,15 @@ export default function CatalogPrices() {
     } = useGetCustomers({ enabled: canViewSales })
     const { data: warehouses = [], isPending: loadingWarehouses } = useGetWarehouses()
 
-    const objectId = isSale ? selection.entity.id : null
+    const customerId = isSale ? selection.customer.id : null
     const warehouseId = selection?.type === 'purchase' ? selection.entity.id : null
 
-    const salesQuery = useGetSalesPrices(id, objectId, page)
+    const salesQuery = useGetSalesPrices(id, customerId, page)
     const purchaseQuery = useGetPurchasePrices(id, warehouseId, page)
 
-    const createSalesPrice = useCreateSalesPrice(id)
-    const updateSalesPrice = useUpdateSalesPrice(id)
-    const deleteSalesPrice = useDeleteSalesPrice(id)
+    const createSalesPrice = useCreateSalesPrice(id, customerId)
+    const updateSalesPrice = useUpdateSalesPrice(id, customerId)
+    const deleteSalesPrice = useDeleteSalesPrice(id, customerId)
 
     const createPurchasePrice = useCreatePurchasePrice(id)
     const updatePurchasePrice = useUpdatePurchasePrice(id)
@@ -122,14 +122,11 @@ export default function CatalogPrices() {
         setEditingPrice(null)
     }
 
-    const handlePriceSaved = (created) => {
+    const handlePriceSaved = () => {
         const message = editingPrice ? 'Цена изменена' : 'Цена добавлена'
 
-        if (isSale && !editingPrice) {
-            handleSelect({ type: 'sale', customer: created.customer, entity: created.construction_object })
-        } else {
-            handleCloseDialog()
-        }
+        if (isSale && !editingPrice) setPage(1)
+        handleCloseDialog()
         showSnackbar(message)
     }
 
@@ -172,7 +169,6 @@ export default function CatalogPrices() {
             ) : (
                 <Box sx={sx.layout}>
                     <PriceSidebar
-                        productId={id}
                         canViewSales={canViewSales}
                         customersError={customersError}
                         customers={sortedCustomers}
@@ -198,7 +194,6 @@ export default function CatalogPrices() {
             <PriceDialog
                 open={dialogOpen}
                 selection={selection}
-                customers={sortedCustomers}
                 canSave={editingPrice ? canChange : canAdd}
                 canDelete={canDelete}
                 product={product}

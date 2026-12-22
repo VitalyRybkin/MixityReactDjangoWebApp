@@ -40,7 +40,7 @@ export default function PriceHistory({
         return (
             <Box sx={sx.history}>
                 <Typography sx={sx.empty}>
-                    {canViewSales ? 'Выберите строительный объект или склад' : 'Выберите склад'}, чтобы посмотреть
+                    {canViewSales ? 'Выберите покупателя или склад' : 'Выберите склад'}, чтобы посмотреть
                     историю цен
                 </Typography>
             </Box>
@@ -57,21 +57,17 @@ export default function PriceHistory({
         <Box sx={sx.history}>
             <Box sx={sx.historyHeader}>
                 <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-                    {isSale && (
-                        <Typography variant="body2" color="text.secondary">
-                            {selection.customer.name}
-                        </Typography>
-                    )}
                     <Typography variant="h5" sx={sx.historyTitle}>
-                        {selection.entity.name}
+                        {isSale ? selection.customer.name : selection.entity.name}
                     </Typography>
                 </Box>
 
                 {onAdd && <AddAction onClick={onAdd} disabled={loading} />}
             </Box>
 
-            <Box sx={sx.priceHeader}>
+            <Box sx={[sx.priceHeader, isSale && sx.saleColumns]}>
                 <Typography>Дата</Typography>
+                {isSale && <Typography>Объект</Typography>}
 
                 <Typography sx={sx.priceHeaderPrice}>{isSale ? 'Цена продажи' : 'Цена'}</Typography>
             </Box>
@@ -86,7 +82,7 @@ export default function PriceHistory({
 
             {!loading && !error && prices.length === 0 && (
                 <Typography sx={sx.empty}>
-                    {isSale ? 'Для этого объекта цены продажи ещё не указаны' : 'История цен отсутствует'}
+                    {isSale ? 'Для этого покупателя цены продажи ещё не указаны' : 'История цен отсутствует'}
                 </Typography>
             )}
 
@@ -99,10 +95,13 @@ export default function PriceHistory({
                         type="button"
                         disabled={!onEdit}
                         onClick={() => onEdit?.(price)}
-                        sx={sx.priceRow}
+                        sx={[sx.priceRow, isSale && sx.saleColumns]}
                     >
                         <Typography sx={sx.date}>{formatDate(price.date)}</Typography>
 
+                        {isSale && (
+                            <Typography sx={sx.objectName}>{price.construction_object?.name || '—'}</Typography>
+                        )}
                         <Typography sx={sx.price}>{formatPrice(price[priceField])} ₽</Typography>
                     </Box>
                 ))}

@@ -72,6 +72,7 @@ export const catalogProductSx = {
     },
 
     entityButton: {
+        overflowWrap: 'anywhere',
         width: '100%',
         minHeight: 44,
 
@@ -96,18 +97,6 @@ export const catalogProductSx = {
         '&:hover': {
             bgcolor: 'action.hover',
         },
-    },
-
-    customerButton: {
-        justifyContent: 'space-between',
-        fontWeight: 600,
-    },
-
-    objectButton: {
-        pl: 4,
-        gap: 1,
-        justifyContent: 'space-between',
-        overflowWrap: 'anywhere',
     },
 
     entityButtonSelected: {
@@ -174,6 +163,18 @@ export const catalogProductSx = {
             fontSize: '0.8rem',
             fontWeight: 500,
         },
+    },
+
+    saleColumns: {
+        gridTemplateColumns: { xs: '1fr auto', sm: '100px minmax(0, 1fr) max-content' },
+        '& > :last-child': { minWidth: { sm: 140 }, textAlign: 'right' },
+        py: 1,
+    },
+
+    objectName: {
+        overflowWrap: 'anywhere',
+        gridColumn: { xs: '1 / -1', sm: 'auto' },
+        gridRow: { xs: 2, sm: 'auto' },
     },
 
     priceHeaderPrice: {

@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import api from '../../../api.js'
-import { LIST_STALE_TIME, REFERENCE_STALE_TIME } from '../../../utils/query.constants.js'
+import { REFERENCE_STALE_TIME } from '../../../utils/query.constants.js'
+import { customerKeys } from '../../customers/utils/customers.queries.js'
 
 import { catalogApiPaths } from './catalogApiPaths.js'
 
@@ -16,8 +17,8 @@ export const productKeys = {
     list: () => [...productKeys.all, 'list'],
     detail: (id) => [...productKeys.all, 'detail', String(id)],
     salesPricesAll: (productId) => ['sales-prices', productId],
-    objectPrices: (productId, objectId) => [...productKeys.salesPricesAll(productId), { construction_object: objectId }],
-    salesPrices: (productId, objectId, page) => [...productKeys.objectPrices(productId, objectId), page],
+    customerPrices: (productId, customerId) => [...productKeys.salesPricesAll(productId), { customer: customerId }],
+    salesPrices: (productId, customerId, page) => [...productKeys.customerPrices(productId, customerId), page],
     purchasePricesAll: (productId) => ['purchase-prices', productId],
     purchasePrices: (productId, warehouseId, page) => [...productKeys.purchasePricesAll(productId), warehouseId, page],
 }
@@ -36,16 +37,21 @@ export const fetchProduct = async (id) => {
     return res.data
 }
 
-export const getSalesPrices = async ({ productId, objectId, page, signal }) => {
+export const getSalesPrices = async ({ productId, customerId, page, signal }) => {
     const res = await api.get(catalogApiPaths.salesPrices(productId), {
         signal,
         params: {
-            construction_object: objectId,
+            customer: customerId,
             page,
         },
     })
 
-    return res.data
+    const { data } = res
+    if (!Array.isArray(data?.results) || !Number.isInteger(data.count) ||
+        data.results.some((row) => String(row.customer?.id ?? row.customer) !== String(customerId))) {
+        throw new Error('Некорректная история цен покупателя')
+    }
+    return data
 }
 
 export const getPurchasePrices = async ({ productId, warehouseId, page }) => {
@@ -107,27 +113,12 @@ export function useGetProduct(id) {
     })
 }
 
-export function useGetSalesPrices(productId, objectId, page = 1) {
+export function useGetSalesPrices(productId, customerId, page = 1) {
     return useQuery({
-        queryKey: productKeys.salesPrices(productId, objectId, page),
-        queryFn: ({ signal }) => getSalesPrices({ productId, objectId, page, signal }),
-        enabled: Boolean(productId && objectId),
-    })
-}
-
-// The lightweight latest-price endpoint requires Order access. Catalog history does not.
-export function useHasSalesPrice(productId, objectId, enabled) {
-    return useQuery({
-        queryKey: [...productKeys.objectPrices(productId, objectId), 'available'],
-        queryFn: async ({ signal }) => {
-            const { data } = await api.get(catalogApiPaths.objectPrices(objectId), {
-                params: { products: productId },
-                signal,
-            })
-            return data.length > 0
-        },
-        enabled,
-        staleTime: LIST_STALE_TIME,
+        queryKey: productKeys.salesPrices(productId, customerId, page),
+        queryFn: ({ signal }) => getSalesPrices({ productId, customerId, page, signal }),
+        enabled: Boolean(productId && customerId),
+        placeholderData: undefined,
     })
 }
 
@@ -146,16 +137,24 @@ export function useGetPurchasePrices(productId, warehouseId, page = 1) {
     })
 }
 
-export function useDeleteSalesPrice(productId) {
+function invalidateSalesPrices(queryClient, productId, customerId, objectId) {
+    const [resource, id] = customerKeys.objectPrices(objectId)
+    return Promise.all([
+        queryClient.invalidateQueries({ queryKey: productKeys.customerPrices(productId, customerId) }),
+        queryClient.invalidateQueries({
+            queryKey: [resource, id],
+            predicate: ({ queryKey }) => queryKey[2].includes(Number(productId)),
+        }),
+    ])
+}
+
+export function useDeleteSalesPrice(productId, customerId) {
     const queryClient = useQueryClient()
 
     return useMutation({
         mutationFn: ({ id }) => deleteSalesPrice(id),
 
-        onSuccess: (_, { objectId }) =>
-            queryClient.invalidateQueries({
-                queryKey: productKeys.objectPrices(productId, objectId),
-            }),
+        onSuccess: (_, { objectId }) => invalidateSalesPrices(queryClient, productId, customerId, objectId),
     })
 }
 
@@ -174,7 +173,7 @@ export function useDeletePurchasePrice(productId) {
 
 // --- MUTATIONS ---
 
-export function useCreateSalesPrice(productId) {
+export function useCreateSalesPrice(productId, customerId) {
     const queryClient = useQueryClient()
 
     return useMutation({
@@ -184,23 +183,17 @@ export function useCreateSalesPrice(productId) {
                 payload,
             }),
 
-        onSuccess: (_, payload) =>
-            queryClient.invalidateQueries({
-                queryKey: productKeys.objectPrices(productId, payload.construction_object),
-            }),
+        onSuccess: (_, payload) => invalidateSalesPrices(queryClient, productId, customerId, payload.construction_object),
     })
 }
 
-export function useUpdateSalesPrice(productId) {
+export function useUpdateSalesPrice(productId, customerId) {
     const queryClient = useQueryClient()
 
     return useMutation({
         mutationFn: updateSalesPrice,
 
-        onSuccess: (price) =>
-            queryClient.invalidateQueries({
-                queryKey: productKeys.objectPrices(productId, price.construction_object.id),
-            }),
+        onSuccess: (price) => invalidateSalesPrices(queryClient, productId, customerId, price.construction_object.id),
     })
 }
 

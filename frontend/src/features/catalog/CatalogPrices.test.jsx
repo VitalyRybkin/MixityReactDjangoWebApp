@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import api from '../../api.js'
+import { customerKeys } from '../customers/utils/customers.queries.js'
 import { AuthContext } from '../../pages/auth/context/useAuth.js'
 
 import CatalogPrices from './CatalogPrices.jsx'
@@ -34,7 +35,7 @@ const read = [
 ]
 const write = ['catalog.add_salespricehistory', 'catalog.change_salespricehistory', 'catalog.delete_salespricehistory']
 const page = (results, count = results.length) => ({ count, results })
-const key = (object, number = 1) => productKeys.salesPrices('7', object.id, number)
+const key = (customer, number = 1) => productKeys.salesPrices('7', customer.id, number)
 
 let container, root, client, histories, getHistory
 const buttons = (scope = container) => [...scope.querySelectorAll('button')]
@@ -79,8 +80,8 @@ beforeEach(() => {
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
-    histories = { 42: page([]), 43: page([sale]), 44: page([]) }
-    getHistory = ({ construction_object }) => histories[construction_object]
+    histories = { 1: page([sale]), 2: page([]) }
+    getHistory = ({ customer }) => histories[customer]
     api.get.mockImplementation(async (url, config) => {
         if (url === product) return { data: { id: 7, name: 'Бетон' } }
         if (url === customers) return { data: [beta, alpha] }
@@ -89,13 +90,6 @@ beforeEach(() => {
         if (url === '/api/stocks/') return { data: [warehouse] }
         if (url === sales) return { data: await getHistory(config.params) }
         if (url === purchases) return { data: page([purchase]) }
-        if (
-            url === '/api/orders/construction_objects/42/prices/' ||
-            url === '/api/orders/construction_objects/44/prices/'
-        )
-            return { data: [] }
-        if (url === '/api/orders/construction_objects/43/prices/')
-            return { data: [{ id: sale.id, sale_price: sale.sale_price }] }
         throw new Error('Unexpected URL ' + url)
     })
 })
@@ -123,132 +117,111 @@ async function renderPrices(permissions = [...read, ...write]) {
     )
     await until(() => button(warehouse.name))
 }
-async function expandAlpha() {
-    await click(button(alpha.name))
-    await until(() => button(house.name))
-}
-async function viewHouse(permissions) {
+async function viewAlpha(permissions) {
     await renderPrices(permissions)
-    await expandAlpha()
-    await click(button(house.name))
+    await click(button(alpha.name))
     await until(() => button('20.11.2026'))
 }
 
-it('sorts customer groups and their objects, searches customers and marks missing prices without fetching histories', async () => {
+it('searches a flat customer list and loads one history without requesting objects or Order previews', async () => {
     await renderPrices([...read, 'order.view_order'])
-    const labels = (attribute) =>
-        [...container.querySelectorAll('button[' + attribute + ']')].map((item) => item.textContent)
-    expect(labels('aria-expanded')).toEqual(['Альфа', 'Бета'])
-    await expandAlpha()
-    await until(() => button(park.name).textContent.includes('Нет цен'))
-    expect(labels('aria-pressed')).toEqual(['Дом', 'ПаркНет цен'])
-    expect(api.get).toHaveBeenCalledWith(
-        '/api/orders/construction_objects/42/prices/',
-        expect.objectContaining({ params: { products: '7' } }),
-    )
-    expect(historyCalls()).toEqual([])
+    const labels = () => [...container.querySelectorAll('button[aria-pressed]')].map((item) => item.textContent)
+    expect(labels()).toEqual(['Альфа', 'Бета'])
     await change(container.querySelector('input'), ' бЕТ ')
-    expect(labels('aria-expanded')).toEqual(['Бета'])
+    expect(labels()).toEqual(['Бета'])
     await click(button(beta.name))
-    await until(() => button(school.name)?.textContent.includes('Нет цен'))
-    expect(labels('aria-pressed')).toEqual(['ШколаНет цен'])
+    await until(() => container.textContent.includes('ещё не указаны'))
+    expect(historyCalls()).toEqual([{ customer: 2, page: 1 }])
+    expect(api.get.mock.calls.some(([url]) => url.includes('construction_objects'))).toBe(false)
 })
 
-it('keeps same-customer histories independent, preserves date order and shows an empty object without Order access', async () => {
-    histories[43] = page([sale, { ...sale, id: 90, date: '2026-11-01', sale_price: '20.00' }])
-    await viewHouse()
-    expect(container.querySelector('h5').parentElement.textContent).toBe('АльфаДом')
-    expect(container.textContent.replace(/\s/g, ' ')).toContain('20.11.20261 234,50 ₽01.11.202620,00 ₽')
-    await click(button(park.name))
-    await until(() => container.textContent.includes('Для этого объекта цены продажи ещё не указаны'))
-    expect(button(park.name).textContent).toContain('Нет цен')
+it('shows all objects in server order in the selected customer history, including equal dates', async () => {
+    histories[1] = page([sale, { ...sale, id: 90, construction_object: park, sale_price: '20.00' }])
+    await viewAlpha()
+    expect(container.querySelector('h5').textContent).toBe(alpha.name)
+    const text = container.textContent.replace(/\s/g, ' ')
+    expect(text).toContain('ДатаОбъектЦена продажи')
+    expect(text).toContain('20.11.2026Дом1 234,50 ₽20.11.2026Парк20,00 ₽')
+    expect(historyCalls()).toEqual([{ customer: 1, page: 1 }])
+})
+
+it('rejects rows from another customer if the server ignores the filter', async () => {
+    histories[2] = page([sale])
+    await renderPrices()
+    await click(button(beta.name))
+    await until(() => container.textContent.includes('Не удалось загрузить историю цен'))
     expect(button('20.11.2026')).toBeUndefined()
-    expect(historyCalls()).toEqual([
-        { construction_object: 43, page: 1 },
-        { construction_object: 42, page: 1 },
-    ])
-    expect(client.getQueryData(key(house))).toEqual(histories[43])
-    expect(client.getQueryData(key(park))).toEqual(page([]))
-    expect(api.get.mock.calls.some(([url]) => url.startsWith('/api/orders/construction_objects/'))).toBe(false)
 })
 
-it('discards a late response after rapid switching, resets pagination and never displays another object’s rows', async () => {
+it('discards a late response after rapid switching, resets pagination and never displays another customer’s rows', async () => {
     let resolve
     const pending = new Promise((done) => {
         resolve = done
     })
-    histories[43] = page([sale], 11)
-    histories[42] = page([{ ...sale, id: 93, construction_object: park, sale_price: '400.00' }])
-    getHistory = ({ construction_object, page }) => (page === 2 ? pending : histories[construction_object])
-    await viewHouse()
+    histories[1] = page([sale], 11)
+    histories[2] = page([{ ...sale, id: 93, customer: beta, construction_object: school, sale_price: '400.00' }])
+    getHistory = ({ customer, page }) => (page === 2 ? pending : histories[customer])
+    await viewAlpha()
     await click(button('2', container.querySelector('nav')))
     await until(() => historyCalls().length === 2)
     const signal = api.get.mock.calls.filter(([url]) => url === sales)[1][1].signal
-    await click(button(park.name))
+    await click(button(beta.name))
     expect(container.textContent).not.toContain('234,50 ₽')
     await until(() => button('20.11.2026')?.textContent.includes('400,00 ₽'))
     expect(signal.aborted).toBe(true)
-    expect(historyCalls().at(-1)).toEqual({ construction_object: 42, page: 1 })
+    expect(historyCalls().at(-1)).toEqual({ customer: 2, page: 1 })
     await act(async () => resolve(page([{ ...sale, date: '2026-10-30' }], 11)))
     expect(button('30.10.2026')).toBeUndefined()
-    expect(client.getQueryData(key(house, 2))).toBeUndefined()
-    expect(button(park.name).getAttribute('aria-pressed')).toBe('true')
+    expect(client.getQueryData(key(alpha, 2))).toBeUndefined()
+    expect(button(beta.name).getAttribute('aria-pressed')).toBe('true')
     expect(button('20.11.2026').textContent).toContain('400,00 ₽')
-    await click(button(house.name))
+    await click(button(alpha.name))
     expect(container.textContent).not.toContain('400,00 ₽')
     await until(() => button('20.11.2026')?.textContent.includes('234,50 ₽'))
-    expect(client.getQueryData(key(park))).toEqual(histories[42])
-    expect(client.getQueryData(key(house))).toEqual(histories[43])
+    expect(client.getQueryData(key(beta))).toEqual(histories[2])
+    expect(client.getQueryData(key(alpha))).toEqual(histories[1])
 })
 
-it('requires a customer and a matching object, resets on customer change, and selects the created price’s object', async () => {
-    await viewHouse()
+it('fixes the selected customer and requires one of its objects on creation', async () => {
+    await viewAlpha()
     await click(add())
-    expect([...combos()].map((input) => input.value)).toEqual(['Альфа', 'Дом'])
-    await openOptions(1)
+    expect(dialog().textContent).toContain('ПокупательАльфа')
+    expect(combos()).toHaveLength(1)
+    expect(combos()[0].value).toBe('')
+    expect(submit().disabled).toBe(true)
+    await until(() => client.getQueryData(customerKeys.objects(alpha.id)) != null)
+    await openOptions(0)
     expect(options().map((item) => item.textContent)).toEqual(['Дом', 'Парк'])
     await choose('Парк')
     await change(dialog().querySelector('[type="date"]'), '2026-12-15')
     await change(dialog().querySelector('[type="number"]'), '55.25')
-    await openOptions(0)
-    await choose('Бета')
-    expect(combos()[1].value).toBe('')
-    expect(submit().disabled).toBe(true)
-    await click(combos()[0].closest('.MuiAutocomplete-root').querySelector('.MuiAutocomplete-clearIndicator'))
-    expect(combos()[1].disabled).toBe(true)
-    expect(submit().disabled).toBe(true)
-    await openOptions(0)
-    await choose('Бета')
-    expect(combos()[1].value).toBe('')
-    expect(submit().disabled).toBe(true)
-    await act(async () =>
-        dialog()
-            .querySelector('form')
-            .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
-    )
-    expect(api.post).not.toHaveBeenCalled()
-    await openOptions(1)
-    expect(options().map((item) => item.textContent)).toEqual(['Школа'])
-    await choose('Школа')
-    const created = { id: 95, date: '2026-12-15', customer: beta, construction_object: school, sale_price: '55.25' }
+    const created = { id: 95, date: '2026-12-15', customer: alpha, construction_object: park, sale_price: '55.25' }
     api.post.mockImplementation(async () => {
-        histories[44] = page([created])
+        histories[1] = page([created, sale])
         return { data: created }
     })
-    client.setQueryData(key(school, 2), page([]))
     await click(submit())
     await until(() => button('15.12.2026'))
-    expect(api.post).toHaveBeenCalledWith(sales, { construction_object: 44, date: '2026-12-15', sale_price: '55.25' })
-    expect(container.querySelector('h5').parentElement.textContent).toBe('БетаШкола')
-    expect(button(school.name).getAttribute('aria-pressed')).toBe('true')
-    expect(client.getQueryState(key(school, 2)).isInvalidated).toBe(true)
-    expect(client.getQueryState(key(house)).isInvalidated).toBe(false)
-    expect(historyCalls().length).toBe(2)
+    expect(api.post).toHaveBeenCalledWith(sales, { construction_object: 42, date: '2026-12-15', sale_price: '55.25' })
+    expect(button(alpha.name).getAttribute('aria-pressed')).toBe('true')
+    expect(button('15.12.2026').textContent).toContain('Парк')
+    expect(historyCalls()).toHaveLength(2)
+    await click(button(beta.name))
+    await until(() => container.textContent.includes('ещё не указаны'))
+    await click(add())
+    expect(combos()[0].value).toBe('')
+    expect(submit().disabled).toBe(true)
+    await until(() => client.getQueryData(customerKeys.objects(beta.id)) != null)
+    await openOptions(0)
+    expect(options().map((item) => item.textContent)).toEqual(['Школа'])
 })
 
 it('retains native date and decimal validation and displays the backend duplicate-date error', async () => {
-    await viewHouse()
+    await viewAlpha()
     await click(add())
+    await until(() => client.getQueryData(customerKeys.objects(alpha.id)) != null)
+    await openOptions(0)
+    await choose('Дом')
     const date = dialog().querySelector('[type="date"]')
     const price = dialog().querySelector('[type="number"]')
     expect(date.required && price.required).toBe(true)
@@ -270,12 +243,14 @@ it('retains native date and decimal validation and displays the backend duplicat
     expect(historyCalls()).toHaveLength(1)
 })
 
-it('locks the customer and object on edit and invalidates only the edited object’s pages and availability', async () => {
-    await viewHouse()
-    const available = [...productKeys.objectPrices('7', house.id), 'available']
-    client.setQueryData(key(house, 2), page([]))
-    client.setQueryData(key(park), page([]))
-    client.setQueryData(available, true)
+it('locks the customer and object on edit and invalidates customer history and only the edited object’s Order prices', async () => {
+    await viewAlpha()
+    const orderPrices = ['construction-object-prices', house.id, [7, 8]]
+    const otherPrices = ['construction-object-prices', park.id, [7]]
+    client.setQueryData(key(alpha, 2), page([]))
+    client.setQueryData(key(beta), page([]))
+    client.setQueryData(orderPrices, [])
+    client.setQueryData(otherPrices, [])
     await click(button('20.11.2026'))
     expect(combos()).toHaveLength(0)
     expect(dialog().textContent).toContain('ПокупательАльфа')
@@ -284,7 +259,7 @@ it('locks the customer and object on edit and invalidates only the edited object
     await change(dialog().querySelector('[type="date"]'), '2026-11-23')
     api.patch.mockImplementation(async (_, payload) => {
         const edited = { ...sale, ...payload }
-        histories[43] = page([edited])
+        histories[1] = page([edited])
         return { data: edited }
     })
     await click(submit())
@@ -294,17 +269,18 @@ it('locks the customer and object on edit and invalidates only the edited object
         sale_price: '600.50',
     })
     expect(button('23.11.2026').textContent).toContain('600,50 ₽')
-    expect(client.getQueryState(key(house, 2)).isInvalidated).toBe(true)
-    expect(client.getQueryState(available).isInvalidated).toBe(true)
-    expect(client.getQueryState(key(park)).isInvalidated).toBe(false)
+    expect(client.getQueryState(key(alpha, 2)).isInvalidated).toBe(true)
+    expect(client.getQueryState(orderPrices).isInvalidated).toBe(true)
+    expect(client.getQueryState(otherPrices).isInvalidated).toBe(false)
+    expect(client.getQueryState(key(beta)).isInvalidated).toBe(false)
 })
 
-it('confirms deletion and refreshes only this object, including its empty indicator', async () => {
-    await viewHouse()
-    client.setQueryData(key(house, 2), page([]))
-    client.setQueryData(key(park), page([]))
+it('confirms deletion and refreshes only this customer', async () => {
+    await viewAlpha()
+    client.setQueryData(key(alpha, 2), page([]))
+    client.setQueryData(key(beta), page([]))
     api.delete.mockImplementation(async () => {
-        histories[43] = page([])
+        histories[1] = page([])
     })
     await click(button('20.11.2026'))
     await click(remove())
@@ -312,13 +288,13 @@ it('confirms deletion and refreshes only this object, including its empty indica
     await click(button('Удалить', document.querySelectorAll('[role="dialog"]')[1]))
     await until(() => container.textContent.includes('ещё не указаны'))
     expect(api.delete).toHaveBeenCalledWith('/api/catalog/sales-prices/91/')
-    expect(button(house.name).textContent).toContain('Нет цен')
-    expect(client.getQueryState(key(house, 2)).isInvalidated).toBe(true)
-    expect(client.getQueryState(key(park)).isInvalidated).toBe(false)
+    expect(button(alpha.name).getAttribute('aria-pressed')).toBe('true')
+    expect(client.getQueryState(key(alpha, 2)).isInvalidated).toBe(true)
+    expect(client.getQueryState(key(beta)).isInvalidated).toBe(false)
 })
 
 it('hides mutations for readers even when they can change products', async () => {
-    await viewHouse([...read, 'catalog.change_product', 'catalog.add_product', 'catalog.delete_product'])
+    await viewAlpha([...read, 'catalog.change_product', 'catalog.add_product', 'catalog.delete_product'])
     expect(add()).toBeFalsy()
     expect(button('20.11.2026').disabled).toBe(true)
     await click(button('20.11.2026'))
@@ -329,7 +305,7 @@ it.each([
     ['change', true, false],
     ['delete', false, true],
 ])('respects independent %s permission in the sale dialog', async (permission, canSave, canDelete) => {
-    await viewHouse([...read, 'catalog.' + permission + '_salespricehistory'])
+    await viewAlpha([...read, 'catalog.' + permission + '_salespricehistory'])
     expect(add()).toBeFalsy()
     await click(button('20.11.2026'))
     expect(Boolean(submit())).toBe(canSave)
@@ -347,7 +323,7 @@ it('keeps warehouse keys, history, creation, edits and deletion unchanged withou
     expect(api.get).toHaveBeenCalledWith(purchases, { params: { warehouse: 9, page: 1 } })
     const purchaseKey = ['purchase-prices', '7', 9, 1]
     expect(client.getQueryData(purchaseKey)).toEqual(page([purchase]))
-    client.setQueryData(key(house), page([sale]))
+    client.setQueryData(key(alpha), page([sale]))
     api.post.mockResolvedValue({ data: purchase })
     api.patch.mockResolvedValue({ data: purchase })
     await click(add())
@@ -373,5 +349,5 @@ it('keeps warehouse keys, history, creation, edits and deletion unchanged withou
     expect(api.delete).toHaveBeenCalledWith('/api/catalog/purchase-prices/92/')
     expect(api.get.mock.calls.filter(([url]) => url === purchases)).toHaveLength(4)
     expect(historyCalls()).toEqual([])
-    expect(client.getQueryState(key(house)).isInvalidated).toBe(false)
+    expect(client.getQueryState(key(alpha)).isInvalidated).toBe(false)
 })
