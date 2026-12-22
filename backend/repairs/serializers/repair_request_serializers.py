@@ -106,11 +106,15 @@ class RepairRequestFinancialSerializer(RepairRequestSerializer):
 
 
 class RepairRequestListSerializer(RepairRequestFinancialSerializer):
+    repair_company_name = serializers.CharField(
+        source="repair_company.name", read_only=True, allow_null=True
+    )
     has_rebillable_items = serializers.BooleanField(read_only=True)
     closing_files = RepairClosingFileReadSerializer(many=True, read_only=True)
 
     class Meta(RepairRequestFinancialSerializer.Meta):
         fields = RepairRequestFinancialSerializer.Meta.fields + [
+            "repair_company_name",
             "has_rebillable_items",
             "description",
             "closing_files",

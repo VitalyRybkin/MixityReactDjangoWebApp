@@ -13,7 +13,7 @@ const createSpecificationRow = (type) => ({
     rebill_amount: '0.00',
 })
 
-const normalizeQuantity = (item) => normalizeDecimal(item.quantity, 8, item.type === 'service' ? 1 : 2)
+const normalizeQuantity = (item) => normalizeDecimal(item.quantity, 8, 2)
 const normalizePrice = (value) => normalizeDecimal(value, 8, 2)
 const isValidRebillAmount = (value) => /^\d{1,17}(?:[.,]\d{1,2})?$/.test(value)
 const hasUnchangedRelation = (item) =>
@@ -140,7 +140,7 @@ export function useRepairSpecifications() {
             if (!hasUnchangedQuantity(item)) {
                 const quantity = normalizeQuantity(item)
                 if (item.type === 'service' && quantity === null) {
-                    rowErrors.quantity = 'Укажите количество от 0 с шагом 0,1.'
+                    rowErrors.quantity = 'Укажите количество от 0 с шагом 0,01.'
                 }
                 if (item.type === 'part' && (quantity === null || parseFixed(quantity, 2) < 100n)) {
                     rowErrors.quantity = 'Количество должно быть не меньше 1 и содержать не более двух знаков после запятой.'

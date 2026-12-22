@@ -341,7 +341,7 @@ class TestRepairSpecificationRebill(TestCase, TestLoggerMixin):
                 "repair_company": self.company.pk,
                 "specifications[0]id": row.pk,
                 "specifications[0]service": self.service.pk,
-                "specifications[0]quantity": "3.00",
+                "specifications[0]quantity": "2.75",
                 "specifications[0]price_per_item": "120.00",
             },
             format="multipart",
@@ -350,11 +350,51 @@ class TestRepairSpecificationRebill(TestCase, TestLoggerMixin):
         row.refresh_from_db()
         self.assertTrue(row.is_rebillable)
         self.assertEqual(row.rebill_amount, Decimal("200.00"))
+        self.assertEqual(row.quantity, Decimal("2.75"))
         self.assertEqual(row.price_per_item, Decimal("120.00"))
         self._logger_success(
             "Reimbursement",
             "Multipart PUT changed the unit price and kept the rebilling fields",
         )
+
+    def test_service_hundredths_in_detail_list_and_export_totals(self) -> None:
+        repair = self.create_repair(
+            {**self.service_data, "quantity": "2.75", "price_per_item": "1000.00"},
+            self.part_data,
+        )
+        url = f"{self.list_url}{repair.pk}/"
+        detail = self.api.get(url).data
+        service = next(row for row in detail["specifications"] if row["service"])
+        self.assertEqual(service["quantity"], "2.75")
+        summary = self.api.get(self.list_url).data["results"][0]
+        exported = self.api.get(f"{self.list_url}export/").data[0]
+        for data in (detail, summary, exported):
+            self.assertEqual(data["request_sum"], "2775.10")
+            self.assertEqual(data["rebillable_sum"], "240.05")
+
+    def test_service_expenses_round_half_even(self) -> None:
+        repair = self.create_repair(
+            {**self.service_data, "quantity": "2.75", "price_per_item": "0.06"}
+        )
+        detail = self.api.get(f"{self.list_url}{repair.pk}/").data
+        self.assertEqual(detail["request_sum"], "0.16")
+
+    def test_invalid_service_quantity_returns_bad_request(self) -> None:
+        repair = self.create_repair(self.service_data)
+        row = repair.specifications.get()
+        for value in ("", "0.001", "2.751", "-0.01", "100000000", "NaN", "Infinity"):
+            with self.subTest(value=value):
+                response = self.api.patch(
+                    f"{self.list_url}{repair.pk}/",
+                    {"specifications": [{"id": row.pk, "quantity": value}]},
+                    format="json",
+                )
+                self.assertEqual(response.status_code, 400, response.data)
+                errors = response.data["errors"]["specifications"][0]["quantity"]
+                if value == "2.751":
+                    self.assertIn("Укажите количество услуги с шагом 0,01.", errors)
+        row.refresh_from_db()
+        self.assertEqual(row.quantity, Decimal("3.00"))
 
     def test_patch_normalizes_service_quantity_when_relation_is_omitted(self) -> None:
         self._logger_header("REPAIR REIMBURSEMENT: NORMALIZE QUANTITY ON ID-ONLY PATCH")
@@ -362,12 +402,12 @@ class TestRepairSpecificationRebill(TestCase, TestLoggerMixin):
         row = repair.specifications.get()
         response = self.api.patch(
             f"{self.list_url}{repair.pk}/",
-            {"specifications": [{"id": row.pk, "quantity": "1.5000"}]},
+            {"specifications": [{"id": row.pk, "quantity": "2.7500"}]},
             format="json",
         )
         self.assertEqual(response.status_code, 200, response.data)
         row.refresh_from_db()
-        self.assertEqual(row.quantity, Decimal("1.50"))
+        self.assertEqual(row.quantity, Decimal("2.75"))
         self.assertEqual(row.rebill_amount, Decimal("200.00"))
         self._logger_success(
             "Reimbursement",
