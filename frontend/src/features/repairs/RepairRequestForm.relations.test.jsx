@@ -491,19 +491,26 @@ describe('repair location and logistics', () => {
         await act(async () => addButtons[1].click())
         await select('service', SERVICE.name)
         await select('part', PART.name)
-        await setInput(quantities()[0], '1,5')
-        await setInput(prices()[0], '10')
+        await setInput(quantities()[0], '2,')
+        expect(quantities()[0].value).toBe('2,')
+        await setInput(quantities()[0], '2,75')
+        await setInput(prices()[0], '1000')
         await setInput(quantities()[1], '2')
         await setInput(prices()[1], '100')
         await setRebilling(0)
         await setRebilling(1)
+        expect(amounts()[0].value).toBe('2\u00a0750,00')
         await setInput(amounts()[1], '150,50')
+        const summary = container.textContent.replace(/\s/g, ' ')
+        expect(summary).toContain('Итого услуги:2 750,00 руб.')
+        expect(summary).toContain('Наши расходы: 2 950,00 руб.')
+        expect(summary).toContain('К перевыставлению: 2 900,50 руб.')
         await submit()
 
         expect(createRequest).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
             logistics_type: 'replacement',
             specifications: [
-                { service: SERVICE.id, part: null, quantity: '1.5', price_per_item: '10', is_rebillable: true, rebill_amount: '15.00' },
+                { service: SERVICE.id, part: null, quantity: '2.75', price_per_item: '1000', is_rebillable: true, rebill_amount: '2750.00' },
                 { service: null, part: PART.id, quantity: '2', price_per_item: '100', is_rebillable: true, rebill_amount: '150.50' },
             ],
         }))
@@ -630,7 +637,7 @@ describe('repair specifications with decimal quantities', () => {
         ])
     })
 
-    it('can change reimbursement on a historical line with off-step service quantity and no unit price', async () => {
+    it('can change reimbursement on a historical line with fractional service quantity and no unit price', async () => {
         request.specifications[0] = { ...request.specifications[0], quantity: '1.25', price_per_item: null }
         await renderForm()
         expect(quantities()[0].value).toBe('1.25')
@@ -671,13 +678,39 @@ describe('repair specifications with decimal quantities', () => {
         })
     })
 
-    it.each(['-0.1', '0,51', ''])('rejects invalid service quantity %j without rounding or saving', async (value) => {
+    it.each([
+        ['2.75', '2.75'],
+        ['2,7500', '2.75'],
+        ['0,51', '0.51'],
+        ['0.01', '0.01'],
+        ['99999999.99', '99999999.99'],
+    ])('resaves service quantity %s with a manual reimbursement', async (value, normalized) => {
+        await renderForm()
+        await setInput(amounts()[0], '27,35')
+        await setInput(quantities()[0], value)
+        await submit()
+        expect(updatePayload().specifications[0]).toEqual({
+            id: 77, quantity: normalized, is_rebillable: true, rebill_amount: '27.35',
+        })
+    })
+
+    it('rounds fractional service expenses and initial reimbursement to even cents', async () => {
+        request.specifications = [request.specifications[1]]
+        await renderForm()
+        await setInput(quantities()[0], '2.75')
+        await setInput(prices()[0], '0,06')
+        await setRebilling(0)
+        expect(amounts()[0].value).toBe('0,16')
+        expect(container.textContent).toContain('Наши расходы: 0,16 руб.')
+    })
+
+    it.each(['-0.01', '0,511', '2.751', '100000000', 'NaN', 'Infinity', ''])('rejects invalid service quantity %j without rounding or saving', async (value) => {
         await renderForm()
         await setInput(quantities()[0], value)
         await submit()
 
         expect(quantities()[0].value).toBe(value)
-        expect(container.textContent).toContain('Укажите количество от 0 с шагом 0,1.')
+        expect(container.textContent).toContain('Укажите количество от 0 с шагом 0,01.')
         expect(updateRequest).not.toHaveBeenCalled()
     })
 
