@@ -5,6 +5,8 @@ import { Box, CircularProgress, Divider, Typography } from '@mui/material'
 
 import AppBreadcrumbs from '../../components/AppBreadcrumbs.jsx'
 import AppSnackbar from '../../components/ui/feedback/AppSnackbar.jsx'
+import { useAuth } from '../../pages/auth/context/useAuth.js'
+import { PERMISSIONS } from '../../pages/auth/permissions.js'
 import { useGetCustomers } from '../customers/utils/customers.queries.js'
 import { useGetWarehouses } from '../warehouses/utils/stocks.queries.js'
 
@@ -23,24 +25,39 @@ import {
     useUpdatePurchasePrice,
     useUpdateSalesPrice,
 } from './utils/catalog.queries.js'
+import { byName } from './utils/priceObjects.js'
 
 export default function CatalogPrices() {
     const { id } = useParams()
+    const { hasPermission } = useAuth()
+    const canViewSales =
+        hasPermission(PERMISSIONS.salesPrices.view) &&
+        hasPermission(PERMISSIONS.customers.view) &&
+        hasPermission(PERMISSIONS.constructionObjects.view)
 
-    const [selection, setSelection] = useState(null)
+    const [selected, setSelection] = useState(null)
+    const selection = selected?.type === 'sale' && !canViewSales ? null : selected
+    const isSale = selection?.type === 'sale'
+    const canAdd = !isSale || hasPermission(PERMISSIONS.salesPrices.add)
+    const canChange = !isSale || hasPermission(PERMISSIONS.salesPrices.change)
+    const canDelete = !isSale || hasPermission(PERMISSIONS.salesPrices.delete)
     const [page, setPage] = useState(1)
 
     const [dialogOpen, setDialogOpen] = useState(false)
     const [editingPrice, setEditingPrice] = useState(null)
 
     const { data: product, error: productError, isPending: loadingProduct } = useGetProduct(id)
-    const { data: customers = [], isPending: loadingCustomers } = useGetCustomers()
+    const {
+        data: customers = [],
+        isLoading: loadingCustomers,
+        isError: customersError,
+    } = useGetCustomers({ enabled: canViewSales })
     const { data: warehouses = [], isPending: loadingWarehouses } = useGetWarehouses()
 
-    const customerId = selection?.type === 'sale' ? selection.entity.id : null
+    const objectId = isSale ? selection.entity.id : null
     const warehouseId = selection?.type === 'purchase' ? selection.entity.id : null
 
-    const salesQuery = useGetSalesPrices(id, customerId, page)
+    const salesQuery = useGetSalesPrices(id, objectId, page)
     const purchaseQuery = useGetPurchasePrices(id, warehouseId, page)
 
     const createSalesPrice = useCreateSalesPrice(id)
@@ -51,7 +68,7 @@ export default function CatalogPrices() {
     const updatePurchasePrice = useUpdatePurchasePrice(id)
     const deletePurchasePrice = useDeletePurchasePrice(id)
 
-    const activeQuery = selection?.type === 'sale' ? salesQuery : purchaseQuery
+    const activeQuery = isSale ? salesQuery : purchaseQuery
 
     // A removed last price can leave us on a page the API no longer serves.
     useEffect(() => {
@@ -59,9 +76,9 @@ export default function CatalogPrices() {
             setPage((current) => Math.max(1, current - 1))
         }
     }, [page, activeQuery.error])
-    const createMutation = selection?.type === 'sale' ? createSalesPrice : createPurchasePrice
-    const updateMutation = selection?.type === 'sale' ? updateSalesPrice : updatePurchasePrice
-    const deleteMutation = selection?.type === 'sale' ? deleteSalesPrice : deletePurchasePrice
+    const createMutation = isSale ? createSalesPrice : createPurchasePrice
+    const updateMutation = isSale ? updateSalesPrice : updatePurchasePrice
+    const deleteMutation = isSale ? deleteSalesPrice : deletePurchasePrice
 
     const [snackbar, setSnackbar] = useState({
         open: false,
@@ -69,15 +86,7 @@ export default function CatalogPrices() {
         severity: 'success',
     })
 
-    const sortedCustomers = useMemo(
-        () =>
-            [...customers].sort((a, b) =>
-                a.name.localeCompare(b.name, 'ru', {
-                    sensitivity: 'base',
-                }),
-            ),
-        [customers],
-    )
+    const sortedCustomers = useMemo(() => [...customers].sort(byName), [customers])
 
     const showSnackbar = (message, severity = 'success') => {
         setSnackbar({
@@ -113,10 +122,14 @@ export default function CatalogPrices() {
         setEditingPrice(null)
     }
 
-    const handlePriceSaved = () => {
+    const handlePriceSaved = (created) => {
         const message = editingPrice ? 'Цена изменена' : 'Цена добавлена'
 
-        handleCloseDialog()
+        if (isSale && !editingPrice) {
+            handleSelect({ type: 'sale', customer: created.customer, entity: created.construction_object })
+        } else {
+            handleCloseDialog()
+        }
         showSnackbar(message)
     }
 
@@ -144,9 +157,7 @@ export default function CatalogPrices() {
 
     return (
         <Box sx={sx.page}>
-            <AppBreadcrumbs
-                dynamicLabels={product ? { id: product.name } : {}}
-            />
+            <AppBreadcrumbs dynamicLabels={product ? { id: product.name } : {}} />
 
             <Typography variant="h4" sx={sx.title}>
                 История цен{product ? ` — ${product.name}` : ''}
@@ -161,6 +172,9 @@ export default function CatalogPrices() {
             ) : (
                 <Box sx={sx.layout}>
                     <PriceSidebar
+                        productId={id}
+                        canViewSales={canViewSales}
+                        customersError={customersError}
                         customers={sortedCustomers}
                         warehouses={warehouses}
                         selection={selection}
@@ -169,13 +183,14 @@ export default function CatalogPrices() {
 
                     <PriceHistory
                         selection={selection}
+                        canViewSales={canViewSales}
                         data={activeQuery.data}
                         loading={activeQuery.isFetching}
                         error={activeQuery.error}
                         page={page}
                         onPageChange={setPage}
-                        onAdd={handleAdd}
-                        onEdit={handleEdit}
+                        onAdd={canAdd ? handleAdd : null}
+                        onEdit={canChange || canDelete ? handleEdit : null}
                     />
                 </Box>
             )}
@@ -183,6 +198,9 @@ export default function CatalogPrices() {
             <PriceDialog
                 open={dialogOpen}
                 selection={selection}
+                customers={sortedCustomers}
+                canSave={editingPrice ? canChange : canAdd}
+                canDelete={canDelete}
                 product={product}
                 price={editingPrice}
                 createMutation={createMutation}

@@ -98,10 +98,11 @@ export const updateConstructionObject = async ({ id, objectId, payload }) => {
 
 // --- HOOKS ---
 
-export function useGetCustomers() {
+export function useGetCustomers({ enabled = true } = {}) {
     return useQuery({
         queryKey: customerKeys.list(),
         queryFn: fetchCustomers,
+        enabled,
         staleTime: REFERENCE_STALE_TIME,
     })
 }

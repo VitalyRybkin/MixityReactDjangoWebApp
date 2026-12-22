@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import api from '../../../api.js'
-import { REFERENCE_STALE_TIME } from '../../../utils/query.constants.js'
+import { LIST_STALE_TIME, REFERENCE_STALE_TIME } from '../../../utils/query.constants.js'
 
 import { catalogApiPaths } from './catalogApiPaths.js'
 
@@ -16,7 +16,8 @@ export const productKeys = {
     list: () => [...productKeys.all, 'list'],
     detail: (id) => [...productKeys.all, 'detail', String(id)],
     salesPricesAll: (productId) => ['sales-prices', productId],
-    salesPrices: (productId, customerId, page) => [...productKeys.salesPricesAll(productId), customerId, page],
+    objectPrices: (productId, objectId) => [...productKeys.salesPricesAll(productId), { construction_object: objectId }],
+    salesPrices: (productId, objectId, page) => [...productKeys.objectPrices(productId, objectId), page],
     purchasePricesAll: (productId) => ['purchase-prices', productId],
     purchasePrices: (productId, warehouseId, page) => [...productKeys.purchasePricesAll(productId), warehouseId, page],
 }
@@ -35,10 +36,11 @@ export const fetchProduct = async (id) => {
     return res.data
 }
 
-export const getSalesPrices = async ({ productId, customerId, page }) => {
+export const getSalesPrices = async ({ productId, objectId, page, signal }) => {
     const res = await api.get(catalogApiPaths.salesPrices(productId), {
+        signal,
         params: {
-            customer: customerId,
+            construction_object: objectId,
             page,
         },
     })
@@ -105,18 +107,27 @@ export function useGetProduct(id) {
     })
 }
 
-export function useGetSalesPrices(productId, customerId, page = 1) {
+export function useGetSalesPrices(productId, objectId, page = 1) {
     return useQuery({
-        queryKey: productKeys.salesPrices(productId, customerId, page),
+        queryKey: productKeys.salesPrices(productId, objectId, page),
+        queryFn: ({ signal }) => getSalesPrices({ productId, objectId, page, signal }),
+        enabled: Boolean(productId && objectId),
+    })
+}
 
-        queryFn: () =>
-            getSalesPrices({
-                productId,
-                customerId,
-                page,
-            }),
-
-        enabled: Boolean(productId && customerId),
+// The lightweight latest-price endpoint requires Order access. Catalog history does not.
+export function useHasSalesPrice(productId, objectId, enabled) {
+    return useQuery({
+        queryKey: [...productKeys.objectPrices(productId, objectId), 'available'],
+        queryFn: async ({ signal }) => {
+            const { data } = await api.get(catalogApiPaths.objectPrices(objectId), {
+                params: { products: productId },
+                signal,
+            })
+            return data.length > 0
+        },
+        enabled,
+        staleTime: LIST_STALE_TIME,
     })
 }
 
@@ -139,11 +150,11 @@ export function useDeleteSalesPrice(productId) {
     const queryClient = useQueryClient()
 
     return useMutation({
-        mutationFn: deleteSalesPrice,
+        mutationFn: ({ id }) => deleteSalesPrice(id),
 
-        onSuccess: () =>
+        onSuccess: (_, { objectId }) =>
             queryClient.invalidateQueries({
-                queryKey: productKeys.salesPricesAll(productId),
+                queryKey: productKeys.objectPrices(productId, objectId),
             }),
     })
 }
@@ -173,9 +184,9 @@ export function useCreateSalesPrice(productId) {
                 payload,
             }),
 
-        onSuccess: () =>
+        onSuccess: (_, payload) =>
             queryClient.invalidateQueries({
-                queryKey: productKeys.salesPricesAll(productId),
+                queryKey: productKeys.objectPrices(productId, payload.construction_object),
             }),
     })
 }
@@ -186,9 +197,9 @@ export function useUpdateSalesPrice(productId) {
     return useMutation({
         mutationFn: updateSalesPrice,
 
-        onSuccess: () =>
+        onSuccess: (price) =>
             queryClient.invalidateQueries({
-                queryKey: productKeys.salesPricesAll(productId),
+                queryKey: productKeys.objectPrices(productId, price.construction_object.id),
             }),
     })
 }

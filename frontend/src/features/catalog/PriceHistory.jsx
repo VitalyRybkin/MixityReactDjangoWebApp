@@ -25,11 +25,24 @@ const formatPrice = (value) => {
     })
 }
 
-export default function PriceHistory({ selection, data, loading, error, page, onPageChange, onAdd, onEdit }) {
+export default function PriceHistory({
+    selection,
+    canViewSales,
+    data,
+    loading,
+    error,
+    page,
+    onPageChange,
+    onAdd,
+    onEdit,
+}) {
     if (!selection) {
         return (
             <Box sx={sx.history}>
-                <Typography sx={sx.empty}>Выберите покупателя или склад, чтобы посмотреть историю цен</Typography>
+                <Typography sx={sx.empty}>
+                    {canViewSales ? 'Выберите строительный объект или склад' : 'Выберите склад'}, чтобы посмотреть
+                    историю цен
+                </Typography>
             </Box>
         )
     }
@@ -43,19 +56,24 @@ export default function PriceHistory({ selection, data, loading, error, page, on
     return (
         <Box sx={sx.history}>
             <Box sx={sx.historyHeader}>
-                <Typography variant="h5" sx={sx.historyTitle}>
-                    {selection.entity.name}
-                </Typography>
+                <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                    {isSale && (
+                        <Typography variant="body2" color="text.secondary">
+                            {selection.customer.name}
+                        </Typography>
+                    )}
+                    <Typography variant="h5" sx={sx.historyTitle}>
+                        {selection.entity.name}
+                    </Typography>
+                </Box>
 
-                <AddAction onClick={onAdd} disabled={loading} />
+                {onAdd && <AddAction onClick={onAdd} disabled={loading} />}
             </Box>
 
             <Box sx={sx.priceHeader}>
                 <Typography>Дата</Typography>
 
-                <Typography sx={sx.priceHeaderPrice}>
-                    Цена
-                </Typography>
+                <Typography sx={sx.priceHeaderPrice}>{isSale ? 'Цена продажи' : 'Цена'}</Typography>
             </Box>
 
             {loading && (
@@ -67,7 +85,9 @@ export default function PriceHistory({ selection, data, loading, error, page, on
             {!loading && error && <Typography sx={sx.empty}>Не удалось загрузить историю цен</Typography>}
 
             {!loading && !error && prices.length === 0 && (
-                <Typography sx={sx.empty}>История цен отсутствует</Typography>
+                <Typography sx={sx.empty}>
+                    {isSale ? 'Для этого объекта цены продажи ещё не указаны' : 'История цен отсутствует'}
+                </Typography>
             )}
 
             {!loading &&
@@ -77,16 +97,13 @@ export default function PriceHistory({ selection, data, loading, error, page, on
                         key={price.id}
                         component="button"
                         type="button"
-                        onClick={() => onEdit(price)}
+                        disabled={!onEdit}
+                        onClick={() => onEdit?.(price)}
                         sx={sx.priceRow}
                     >
-                        <Typography sx={sx.date}>
-                            {formatDate(price.date)}
-                        </Typography>
+                        <Typography sx={sx.date}>{formatDate(price.date)}</Typography>
 
-                        <Typography sx={sx.price}>
-                            {formatPrice(price[priceField])} ₽
-                        </Typography>
+                        <Typography sx={sx.price}>{formatPrice(price[priceField])} ₽</Typography>
                     </Box>
                 ))}
 

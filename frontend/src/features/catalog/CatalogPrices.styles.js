@@ -98,6 +98,18 @@ export const catalogProductSx = {
         },
     },
 
+    customerButton: {
+        justifyContent: 'space-between',
+        fontWeight: 600,
+    },
+
+    objectButton: {
+        pl: 4,
+        gap: 1,
+        justifyContent: 'space-between',
+        overflowWrap: 'anywhere',
+    },
+
     entityButtonSelected: {
         bgcolor: 'action.selected',
         fontWeight: 600,
@@ -203,6 +215,11 @@ export const catalogProductSx = {
 
         '&:hover': {
             bgcolor: 'action.hover',
+        },
+
+        '&:disabled': {
+            cursor: 'default',
+            bgcolor: 'transparent',
         },
     },
 
