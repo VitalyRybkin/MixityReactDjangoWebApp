@@ -95,6 +95,8 @@ class TestRepairSpecificationRebill(TestCase, TestLoggerMixin):
         self.assertEqual(by_id[rows[0].pk]["rebill_amount"], "200.00")
         self.assertEqual(by_id[rows[2].pk]["rebill_amount"], "0.00")
         summary = self.api.get(self.list_url).data["results"][0]
+        self.assertEqual(summary["parts_sum"], "25.10")
+        self.assertEqual(summary["services_sum"], "600.00")
         for data in (detail.data, summary):
             self.assertEqual(data["request_sum"], "625.10")
             self.assertEqual(data["rebillable_sum"], "240.05")
@@ -371,6 +373,30 @@ class TestRepairSpecificationRebill(TestCase, TestLoggerMixin):
         for data in (detail, summary, exported):
             self.assertEqual(data["request_sum"], "2775.10")
             self.assertEqual(data["rebillable_sum"], "240.05")
+
+    def test_list_expense_breakdown_uses_constant_queries(self) -> None:
+        fractional = {**self.service_data, "quantity": "2.75", "price_per_item": "0.06"}
+        expected = {
+            self.create_repair().pk: ("0.00", "0.00"),
+            self.create_repair(self.part_data).pk: ("25.10", "0.00"),
+            self.create_repair(fractional).pk: ("0.00", "0.16"),
+            self.create_repair(fractional, fractional).pk: ("0.00", "0.33"),
+        }
+        with self.assertNumQueries(3):
+            response = self.api.get(self.list_url)
+        self.assertEqual(response.status_code, 200, response.data)
+        rows = response.data["results"]
+        self.assertEqual(
+            {row["id"]: (row["parts_sum"], row["services_sum"]) for row in rows},
+            expected,
+        )
+        for row in rows:
+            self.assertNotIn("specifications", row)
+            detail = self.api.get(f"{self.list_url}{row['id']}/").data
+            self.assertEqual(
+                Decimal(row["parts_sum"]) + Decimal(row["services_sum"]),
+                Decimal(detail["request_sum"]),
+            )
 
     def test_service_expenses_round_half_even(self) -> None:
         repair = self.create_repair(
