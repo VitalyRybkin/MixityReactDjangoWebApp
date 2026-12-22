@@ -100,23 +100,118 @@ class TestSalePriceAPIListCreate(
             [response.data["id"], older.pk],
         )
 
-    def test_requires_an_object_even_with_a_customer(self) -> None:
+    def test_customer_history_includes_only_its_objects_and_requested_product(
+        self,
+    ) -> None:
+        self._logger_header(
+            "SALE PRICE APILIST CREATE: CUSTOMER HISTORY INCLUDES ONLY ITS OBJECTS AND REQUESTED PRODUCT"
+        )
+        assert self.url is not None
+        customer = self.obj.construction_object.customer
+        other = ConstructionObjectFactory.create(customer=customer)
+        same_date = self.factory.create(
+            product=self.obj.product, construction_object=other, date=self.obj.date
+        )
+        older = self.factory.create(
+            product=self.obj.product,
+            construction_object=other,
+            date=self.obj.date - timedelta(days=1),
+        )
+        self.factory.create(
+            product=ProductFactory.create(),
+            construction_object=other,
+            date=self.obj.date,
+        )
+        self.factory.create(
+            product=self.obj.product,
+            construction_object=ConstructionObjectFactory.create(),
+            date=self.obj.date,
+        )
+
+        response = self.client.get(self.url, {"customer": customer.pk})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["count"], 3)
+        rows = response.data["results"]
+        self.assertEqual(
+            [row["id"] for row in rows], [same_date.pk, self.obj.pk, older.pk]
+        )
+        self.assertEqual(
+            [row["construction_object"]["id"] for row in rows],
+            [other.pk, self.obj.construction_object_id, other.pk],
+        )
+        self.assertTrue(all(row["customer"]["id"] == customer.pk for row in rows))
+        self._logger_success(
+            "customer_history_includes_only_its_objects_and_requested_product",
+            "Limit price history to the customer's objects and requested product",
+        )
+
+    def test_customer_history_paginates_across_objects(self) -> None:
+        self._logger_header(
+            "SALE PRICE APILIST CREATE: CUSTOMER HISTORY PAGINATES ACROSS OBJECTS"
+        )
+        assert self.url is not None
+        customer = self.obj.construction_object.customer
+        other = ConstructionObjectFactory.create(customer=customer)
+        for days in range(1, 11):
+            self.factory.create(
+                product=self.obj.product,
+                construction_object=other,
+                date=self.obj.date + timedelta(days=days),
+            )
+        response = self.client.get(self.url, {"customer": customer.pk, "page": 2})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["count"], 11)
+        self.assertEqual([row["id"] for row in response.data["results"]], [self.obj.pk])
+        self._logger_success(
+            "customer_history_paginates_across_objects",
+            "Paginate customer price history across construction objects",
+        )
+
+    def test_history_requires_one_valid_filter(self) -> None:
+        self._logger_header(
+            "SALE PRICE APILIST CREATE: HISTORY REQUIRES ONE VALID FILTER"
+        )
         assert self.url is not None
         customer = self.obj.construction_object.customer_id
         for query in (
             {},
-            {"customer": customer},
+            {"customer": ""},
+            {"customer": "bad"},
+            {"customer": 0},
+            {"customer": -1},
+            {
+                "customer": customer,
+                "construction_object": self.obj.construction_object_id,
+            },
             {"construction_object": "bad"},
             {"construction_object": 0},
         ):
             with self.subTest(query=query):
                 self.assertEqual(self.client.get(self.url, query).status_code, 400)
+        self._logger_success(
+            "history_requires_one_valid_filter",
+            "Require exactly one valid customer or construction object filter",
+        )
+
+    def test_create_requires_an_object_even_with_a_customer(self) -> None:
+        self._logger_header(
+            "SALE PRICE APILIST CREATE: CREATE REQUIRES AN OBJECT EVEN WITH A CUSTOMER"
+        )
+        assert self.url is not None
+        customer = self.obj.construction_object.customer_id
         payload = {"date": self.obj.date, "customer": customer, "sale_price": "10.00"}
         response = self.client.post(self.url, payload, format="json")
         self.assertEqual(response.status_code, 400)
         self.assertIn("construction_object", response.data["errors"])
+        self._logger_success(
+            "create_requires_an_object_even_with_a_customer",
+            "Require a construction object even when a customer is supplied",
+        )
 
     def test_write_requires_price_permissions(self) -> None:
+        self._logger_header(
+            "SALE PRICE APILIST CREATE: WRITE REQUIRES PRICE PERMISSIONS"
+        )
         assert self.url is not None
         self.client.force_authenticate(
             user=get_user_model().objects.create_user(username="no-prices")
@@ -126,6 +221,10 @@ class TestSalePriceAPIListCreate(
                 self.url, self.payload_generator(), format="json"
             ).status_code,
             403,
+        )
+        self._logger_success(
+            "write_requires_price_permissions",
+            "Reject price creation without permission",
         )
 
     def test_duplicate_date_product_construction_object_returns_400(self) -> None:
@@ -219,6 +318,9 @@ class TestSalePriceRetrieveUpdate(SalePricesBaseTest, BaseAPIMixin):
         self._logger_success("patch_logic", "Verify a partial update succeeds")
 
     def test_update_validates_date_within_the_existing_object(self) -> None:
+        self._logger_header(
+            "SALE PRICE RETRIEVE UPDATE: UPDATE VALIDATES DATE WITHIN THE EXISTING OBJECT"
+        )
         assert self.url is not None
         previous = self.factory.create(
             product=self.obj.product,
@@ -238,8 +340,15 @@ class TestSalePriceRetrieveUpdate(SalePricesBaseTest, BaseAPIMixin):
         self.assertEqual(response.data["sale_price"], "100.25")
         previous.refresh_from_db()
         self.assertEqual(previous.date, self.obj.date - timedelta(days=1))
+        self._logger_success(
+            "update_validates_date_within_the_existing_object",
+            "Reject duplicate dates within the existing construction object",
+        )
 
     def test_price_edits_and_deletion_preserve_recorded_order_prices(self) -> None:
+        self._logger_header(
+            "SALE PRICE RETRIEVE UPDATE: PRICE EDITS AND DELETION PRESERVE RECORDED ORDER PRICES"
+        )
         assert self.url is not None
         site = self.obj.construction_object
         item = OrderItemFactory.create(
@@ -255,8 +364,15 @@ class TestSalePriceRetrieveUpdate(SalePricesBaseTest, BaseAPIMixin):
         item.refresh_from_db()
         self.assertEqual(item.price_at_sale, Decimal("125.50"))
         self.assertEqual(item.price_at_purchase, Decimal("80.25"))
+        self._logger_success(
+            "price_edits_and_deletion_preserve_recorded_order_prices",
+            "Preserve recorded order prices after editing and deleting a sale price",
+        )
 
     def test_updates_and_deletes_require_permissions(self) -> None:
+        self._logger_header(
+            "SALE PRICE RETRIEVE UPDATE: UPDATES AND DELETES REQUIRE PERMISSIONS"
+        )
         assert self.url is not None
         self.client.force_authenticate(
             user=get_user_model().objects.create_user(username="no-edit")
@@ -264,6 +380,10 @@ class TestSalePriceRetrieveUpdate(SalePricesBaseTest, BaseAPIMixin):
         response = self.client.patch(self.url, {"sale_price": "99.00"}, format="json")
         self.assertEqual(response.status_code, 403)
         self.assertEqual(self.client.delete(self.url).status_code, 403)
+        self._logger_success(
+            "updates_and_deletes_require_permissions",
+            "Reject price updates and deletions without permission",
+        )
 
     def test_delete_logic(self) -> None:
         """Verify resource deletion succeeds."""

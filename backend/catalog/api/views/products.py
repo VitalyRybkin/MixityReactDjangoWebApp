@@ -137,7 +137,15 @@ class ProductSalesPriceListCreateAPIView(
             "construction_object",
             OpenApiTypes.INT,
             OpenApiParameter.QUERY,
-            required=True,
+            required=False,
+            description="История по объекту. Для GET укажите либо construction_object, либо customer.",
+        ),
+        OpenApiParameter(
+            "customer",
+            OpenApiTypes.INT,
+            OpenApiParameter.QUERY,
+            required=False,
+            description="История по всем объектам покупателя. Не совмещать с construction_object.",
         ),
     ]
 
@@ -162,14 +170,25 @@ class ProductSalesPriceListCreateAPIView(
         )
 
         if self.request.method == "GET":
-            construction_object_id = get_required_int_query_param(
-                self.request,
-                "construction_object",
-            )
+            params = self.request.query_params
+            if "customer" in params and "construction_object" in params:
+                raise ValidationError(
+                    {
+                        "customer": "Укажите только один фильтр: customer или construction_object."
+                    }
+                )
 
-            queryset = queryset.filter(
-                construction_object_id=construction_object_id,
-            )
+            if "customer" in params:
+                customer_id = get_required_int_query_param(self.request, "customer")
+                queryset = queryset.filter(construction_object__customer_id=customer_id)
+            else:
+                construction_object_id = get_required_int_query_param(
+                    self.request,
+                    "construction_object",
+                )
+                queryset = queryset.filter(
+                    construction_object_id=construction_object_id
+                )
 
         return queryset
 
