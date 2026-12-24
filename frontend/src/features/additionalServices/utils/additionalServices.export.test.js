@@ -139,3 +139,14 @@ describe('additional services export', () => {
         await expect(fetchExportAdditionalServices()).rejects.toThrow()
     })
 })
+
+it('separates cached pages by size while keeping exports unpaginated', async () => {
+    expect(additionalServiceKeys.list({}, 1, 25)).not.toEqual(additionalServiceKeys.list({}, 1, 50))
+    vi.mocked(api.get).mockResolvedValue({ data: [] })
+    await getAdditionalServices({}, 2, undefined, 25)
+    await fetchExportAdditionalServices({ page: 2, pageSize: 25 })
+    expect(api.get.mock.calls).toEqual([
+        [listPath, { params: { page: 2, page_size: 25 } }],
+        [exportPath, { params: {} }],
+    ])
+})

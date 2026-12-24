@@ -16,11 +16,11 @@ from django.db.models.functions import Coalesce
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter
 from rest_framework import status
-from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 
+from common.pagination import RequestListPagination
 from core.openapi import ERRORS_DETAIL, ERRORS_DETAIL_WRITE
 from core.openapi.base_views import (
     BaseListAPIView,
@@ -166,16 +166,6 @@ class RepairRequestQuerySetMixin:
         return queryset.order_by(self.ordering, "-id")
 
 
-class CustomPagination(PageNumberPagination):
-    """
-    Custom pagination class for RepairRequestListAPIView.
-    """
-
-    page_size = 10
-    page_size_query_param = "page_size"
-    max_page_size = 100
-
-
 class RepairRequestListAPIView(RepairRequestQuerySetMixin, BaseListCreateAPIView):
     """
     API view for listing and creating RepairRequests.
@@ -186,7 +176,7 @@ class RepairRequestListAPIView(RepairRequestQuerySetMixin, BaseListCreateAPIView
 
     read_serializer_class = RepairRequestListSerializer
     write_serializer_class = RepairRequestWriteSerializer
-    pagination_class = CustomPagination
+    pagination_class = RequestListPagination
 
     ordering = "-request_date"
     include_rebillable = True

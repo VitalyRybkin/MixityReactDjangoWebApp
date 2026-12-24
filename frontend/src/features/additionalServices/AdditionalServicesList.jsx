@@ -9,7 +9,6 @@ import {
     FormControl,
     InputLabel,
     MenuItem,
-    Pagination,
     Select,
     Table,
     TableBody,
@@ -26,6 +25,7 @@ import AppSelectField from '../../components/AppSelectField.jsx'
 import DateRangeFields from '../../components/DateRangeFields.jsx'
 import FilterSummary from '../../components/FilterSummary.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
+import RequestListPagination from '../../components/RequestListPagination.jsx'
 import DescriptionTableRow from '../../components/ui/DescriptionTableRow.jsx'
 import ErrorState from '../../components/ui/ErrorState.jsx'
 import RowTooltipsSwitch from '../../components/ui/RowTooltipsSwitch.jsx'
@@ -44,11 +44,11 @@ import { useAuth } from '../../pages/auth/context/useAuth.js'
 import { filteriSummarySx as sx } from '../../styles/filterSummary.styles.js'
 import { formatDateYear } from '../../utils/DateTimeFormatting.js'
 import { firstError } from '../../utils/apiError.js'
-import { formatFilteringDate } from '../../utils/excelExport.js'
+import { formatExcelDatePeriod } from '../../utils/excelExport.js'
 import { formatRubles } from '../../utils/formatRubles.js'
 import { useGetCustomerContracts, useGetCustomerObjects, useGetCustomers } from '../customers/utils/customers.queries.js'
 
-import { DIRECTIONS, INITIAL_FILTERS, STATUS_OPTIONS, STATUSES } from './utils/additionalServices.constants.js'
+import { DIRECTIONS, INITIAL_FILTERS, localISODate, STATUS_OPTIONS, STATUSES } from './utils/additionalServices.constants.js'
 import {
     useAdditionalServiceProviders,
     useAdditionalServices,
@@ -57,7 +57,6 @@ import {
 } from './utils/additionalServices.queries.js'
 import { exportAdditionalServicesToExcel } from './utils/exportAdditionalServices.js'
 
-const PAGE_SIZE = 10
 const STORAGE_KEY = 'additional_services_filters'
 
 const headerCellSx = {
@@ -73,15 +72,7 @@ const statusCellSx = {
 
 const toOptions = (record) => Object.entries(record).map(([value, label]) => ({ value, label }))
 
-const selectedLabels = (selected, labels) => {
-    if (!Array.isArray(selected) || selected.length === 0) return '-'
-    return selected.map((value) => labels[value] || value).join(', ')
-}
-
-const getSelectedName = (items, id) => {
-    if (!id) return '-'
-    return items.find((item) => String(item.id) === String(id))?.name || '-'
-}
+const getSelectedName = (items, id) => items.find((item) => String(item.id) === String(id))?.name ?? id
 
 const toContractOptions = (contracts) => contracts.map((contract) => ({
     id: contract.id,
@@ -128,6 +119,8 @@ export default function AdditionalServicesList() {
     const canExport = hasPermission('additional_services.export_additionalservicerequest')
 
     const [page, setPage] = useState(1)
+    const [pageSize, setPageSize] = useState(10)
+    const [initialDefaults] = useState(() => ({ ...INITIAL_FILTERS, dateTo: localISODate() }))
     const [filtersOpen, setFiltersOpen] = useState(false)
     const [tooltipsEnabled, setTooltipsEnabled] = useRowTooltipsPreference('additional_services')
     const [deleteTarget, setDeleteTarget] = useState(null)
@@ -138,9 +131,9 @@ export default function AdditionalServicesList() {
     })
 
     const { filters, draftFilters, applyFilters, resetFilters, handleDraftFilterChange, handleDateBlur } = useFilters(
-        INITIAL_FILTERS,
+        initialDefaults,
         STORAGE_KEY,
-        { clampDateRange: true },
+        { clampDateRange: true, refreshDateTo: true },
     )
 
     const fetchExport = useExportAdditionalServices()
@@ -152,12 +145,12 @@ export default function AdditionalServicesList() {
     const { data: appliedContracts = [] } = useGetCustomerContracts(filters.customerId)
     const { data: carriers = [] } = useAdditionalServiceProviders()
 
-    const listing = useAdditionalServices(filters, page)
+    const listing = useAdditionalServices(filters, page, pageSize)
     const deletion = useDeleteAdditionalService()
 
     const rows = listing.error ? [] : (listing.data?.results ?? [])
     const totalCount = listing.data?.count ?? 0
-    const pageCount = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
+    const pageCount = Math.max(1, Math.ceil(totalCount / pageSize))
     const isBusy = listing.isLoading || deletion.isPending
 
     useEffect(() => {
@@ -202,10 +195,12 @@ export default function AdditionalServicesList() {
         handleDateBlur(field)
     }
 
-    const handleApplyFilters = () => {
-        if (deletion.isPending || isExportInProgress()) return
+    const handleApplyFilters = (event) => {
+        event.preventDefault()
+        if (isBusy || isExportInProgress()) return
         setPage(1)
         applyFilters()
+        setFiltersOpen(false)
     }
 
     const handleResetFilters = () => {
@@ -217,7 +212,7 @@ export default function AdditionalServicesList() {
     const handleConfirmDelete = async () => {
         if (!deleteTarget || deletion.isPending || isExportInProgress()) return
 
-        const nextPage = Math.min(page, Math.max(1, Math.ceil((totalCount - 1) / PAGE_SIZE)))
+        const nextPage = Math.min(page, Math.max(1, Math.ceil((totalCount - 1) / pageSize)))
 
         try {
             await deletion.mutateAsync(deleteTarget.id)
@@ -240,49 +235,36 @@ export default function AdditionalServicesList() {
         }
     }
 
-    const fromDate = filters.dateFrom ? formatFilteringDate(filters.dateFrom, false) : ''
-    const toDate = filters.dateTo ? formatFilteringDate(filters.dateTo, true) : ''
-
-    const dateStr =
-        fromDate && toDate
-            ? filters.dateFrom === filters.dateTo
-                ? toDate
-                : `${fromDate}–${toDate}`
-            : fromDate || toDate || 'Все даты'
-
+    const itemName = filters.itemName?.trim()
     const summaryItems = [
-        {
+        filters.customerId && {
             key: 'customer',
             label: 'Контрагент',
             value: getSelectedName(customers, filters.customerId),
         },
-        {
+        filters.objectId && {
             key: 'object',
             label: 'Объект',
             value: getSelectedName(appliedObjects, filters.objectId),
         },
-        {
-            key: 'status',
-            label: 'Статус',
-            value: STATUSES[filters.status] || '-',
-        },
-        {
+        filters.status && { key: 'status', label: 'Статус', value: STATUSES[filters.status] },
+        Array.isArray(filters.directions) && filters.directions.length > 0 && {
             key: 'direction',
             label: 'Направление',
-            value: selectedLabels(filters.directions, DIRECTIONS),
+            value: filters.directions.map((value) => DIRECTIONS[value] || value).join(', '),
         },
-        ...(filters.carrierId
-            ? [{ key: 'carrier', label: 'Перевозчик', value: getSelectedName(carriers, filters.carrierId) }]
-            : []),
-        ...(filters.rentalContractId
-            ? [{
-                  key: 'contract',
-                  label: 'Договор аренды',
-                  value: getSelectedName(toContractOptions(appliedContracts), filters.rentalContractId),
-              }]
-            : []),
-        ...(filters.itemName ? [{ key: 'itemName', label: 'Наименование услуги', value: filters.itemName }] : []),
-    ]
+        filters.carrierId && {
+            key: 'carrier',
+            label: 'Перевозчик',
+            value: getSelectedName(carriers, filters.carrierId),
+        },
+        filters.rentalContractId && {
+            key: 'contract',
+            label: 'Договор аренды',
+            value: getSelectedName(toContractOptions(appliedContracts), filters.rentalContractId),
+        },
+        itemName && { key: 'itemName', label: 'Наименование услуги', value: itemName },
+    ].filter(Boolean)
 
     return (
         <Box sx={sx.page}>
@@ -322,10 +304,12 @@ export default function AdditionalServicesList() {
             <Divider />
 
             <FilterSummary
-                dateStr={dateStr}
+                dateStr={formatExcelDatePeriod(filters) || 'Все даты'}
                 leading={
                     <ExpandAction
                         open={filtersOpen}
+                        aria-expanded={filtersOpen}
+                        aria-controls="additional-service-filters"
                         disabled={isExporting}
                         onClick={() => {
                             if (isExportInProgress()) return
@@ -337,7 +321,7 @@ export default function AdditionalServicesList() {
                 items={summaryItems}
             />
 
-            <Collapse in={filtersOpen} inert={isExporting}>
+            <Collapse component="form" id="additional-service-filters" onSubmit={handleApplyFilters} in={filtersOpen} inert={isExporting}>
                 <Box sx={sx.filters}>
                     <DateRangeFields
                         filters={draftFilters}
@@ -426,7 +410,7 @@ export default function AdditionalServicesList() {
                 </Box>
 
                 <Box sx={sx.actions}>
-                    <ApplyAction onClick={handleApplyFilters} sx={sx.applyButton} disabled={isBusy} loading={isBusy} />
+                    <ApplyAction onClick={(event) => event.currentTarget.form.requestSubmit()} sx={sx.applyButton} disabled={isBusy} loading={isBusy} />
                 </Box>
             </Collapse>
 
@@ -521,17 +505,17 @@ export default function AdditionalServicesList() {
                 </Typography>
             )}
 
-            <Box sx={{ display: 'flex', justifyContent: 'center', mt: 2 }}>
-                <Pagination
-                    page={page}
-                    count={pageCount}
-                    onChange={(_, value) => {
-                        if (isExportInProgress()) return
-                        setPage(value)
-                    }}
-                    disabled={listing.isFetching || deletion.isPending || isExporting}
-                />
-            </Box>
+            <RequestListPagination
+                count={listing.data?.count}
+                page={page}
+                pageSize={pageSize}
+                onChange={(nextPage, nextSize) => {
+                    if (isExportInProgress()) return
+                    setPage(nextPage)
+                    setPageSize(nextSize)
+                }}
+                disabled={listing.isFetching || deletion.isPending || isExporting}
+            />
 
             <ConfirmDialog
                 open={Boolean(deleteTarget)}

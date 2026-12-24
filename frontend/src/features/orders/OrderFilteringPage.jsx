@@ -1,15 +1,18 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
-import { Box, Checkbox, Divider, FormControlLabel } from '@mui/material'
+import { Box, Checkbox, Collapse, Divider, FormControlLabel } from '@mui/material'
 import { DataGrid } from '@mui/x-data-grid'
 
 import AppBreadcrumbs from '../../components/AppBreadcrumbs.jsx'
 import AppSelectField from '../../components/AppSelectField.jsx'
 import DateRangeFields from '../../components/DateRangeFields.jsx'
+import FilterSummary from '../../components/FilterSummary.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
 import ApplyAction from '../../components/ui/buttons/ApplyAction.jsx'
 import DownloadAction from '../../components/ui/buttons/DownloadAction.jsx'
+import ExpandAction from '../../components/ui/buttons/ExpandAction.jsx'
+import ResetAction from '../../components/ui/buttons/ResetAction.jsx'
 import AppSnackbar from '../../components/ui/feedback/AppSnackbar.jsx'
 import { useFileUpload } from '../../hooks/useUploadFile.js'
 import { useAuth } from '../../pages/auth/context/useAuth.js'
@@ -17,6 +20,7 @@ import { PERMISSIONS } from '../../pages/auth/permissions.js'
 import CustomPagination from '../../pages/components/CustomPagination.jsx'
 import { exportOrdersToExcel } from '../../pages/utils/exportOrders.js'
 import { formatDate } from '../../pages/utils/orders.date-filters.js'
+import { formatExcelDatePeriod } from '../../utils/excelExport.js'
 import { localeText } from '../../utils/localeDataGridText.js'
 
 import { orderFilteringPageSx as sx } from './OrderFilteringPage.styles.js'
@@ -27,20 +31,23 @@ import { fetchExportOrders, useGetOrderResources, useGetOrders, useUploadUpd } f
 
 const STORAGE_KEY = 'searching_orders_cache'
 
-const today = formatDate(new Date())
+const createDefaults = () => {
+    const today = formatDate(new Date())
 
-const initialDefaults = {
-    dateFrom: today,
-    dateTo: today,
-    customerId: '',
-    warehouseId: '',
-    samples: false,
-    no_upd: false,
-    productId: '',
-    selectedPreset: null,
+    return {
+        dateFrom: today,
+        dateTo: today,
+        customerId: '',
+        warehouseId: '',
+        samples: false,
+        no_upd: false,
+        productId: '',
+        selectedPreset: null,
+    }
 }
 
 export default function OrderFilteringPage() {
+    const [initialDefaults] = useState(createDefaults)
     const navigate = useNavigate()
     const { hasPermission } = useAuth()
 
@@ -60,10 +67,9 @@ export default function OrderFilteringPage() {
     const products = orderResources?.products ?? []
     const uploadUpd = useUploadUpd()
 
-    const { formattedFilters, draftFilters, applyFilters, handleDraftFilterChange, handleDateBlur } = useOrdersFilters(
-        STORAGE_KEY,
-        initialDefaults,
-    )
+    const [filtersOpen, setFiltersOpen] = useState(false)
+    const { formattedFilters, draftFilters, applyFilters, resetFilters, handleDraftFilterChange, handleDateBlur } =
+        useOrdersFilters(STORAGE_KEY, initialDefaults)
 
     const productValue = products.some((product) => product.id === draftFilters.productId) ? draftFilters.productId : ''
 
@@ -74,6 +80,27 @@ export default function OrderFilteringPage() {
     })
 
     const { data: orders, isPending: loadingOrders } = useGetOrders(formattedFilters)
+    const handleApplyFilters = (event) => {
+        event.preventDefault()
+        if (loadingOrders) return
+        applyFilters()
+        setFiltersOpen(false)
+    }
+
+    const summaryItems = [
+        ['customerId', 'Контрагент', customers],
+        ['warehouseId', 'Склад', warehouses],
+        ['productId', 'Продукция', products],
+    ]
+        .filter(([key]) => formattedFilters[key])
+        .map(([key, label, options]) => ({
+            key,
+            label,
+            value: options.find(({ id }) => id === formattedFilters[key])?.name ?? formattedFilters[key],
+        }))
+    if (formattedFilters.samples) summaryItems.push({ key: 'samples', label: 'Образцы', value: 'Да' })
+    if (formattedFilters.no_upd) summaryItems.push({ key: 'no_upd', label: 'Без УПД', value: 'Да' })
+
     const [isDownloading, setIsDownloading] = useState(false)
     const exportInFlightRef = useRef(false)
 
@@ -147,77 +174,96 @@ export default function OrderFilteringPage() {
 
             <Divider />
 
-            <Box sx={sx.filters}>
-                <DateRangeFields
-                    filters={draftFilters}
-                    onChange={handleDraftFilterChange}
-                    onDateBlur={handleDateBlur}
-                    fromId="orders-date-from"
-                    toId="orders-date-to"
-                />
-
-                <Box sx={sx.filterColumn}>
-                    <AppSelectField
-                        id="orders-customer"
-                        label="Контрагент"
-                        value={draftFilters.customerId}
-                        options={customers}
-                        onChange={(value) => handleDraftFilterChange('customerId', value)}
-                        disabled={!customers.length}
-                        fullWidth
+            <FilterSummary
+                dateStr={formatExcelDatePeriod(formattedFilters) || 'Все даты'}
+                items={summaryItems}
+                leading={
+                    <ExpandAction
+                        open={filtersOpen}
+                        aria-expanded={filtersOpen}
+                        aria-controls="order-filters"
+                        onClick={() => setFiltersOpen((open) => !open)}
+                    />
+                }
+                trailing={<ResetAction onClick={resetFilters} disabled={loadingOrders} />}
+            />
+            <Collapse component="form" id="order-filters" in={filtersOpen} onSubmit={handleApplyFilters}>
+                <Box sx={sx.filters}>
+                    <DateRangeFields
+                        filters={draftFilters}
+                        onChange={handleDraftFilterChange}
+                        onDateBlur={handleDateBlur}
+                        fromId="orders-date-from"
+                        toId="orders-date-to"
                     />
 
-                    <AppSelectField
-                        id="orders-warehouse"
-                        label="Склад"
-                        value={draftFilters.warehouseId}
-                        options={warehouses}
-                        onChange={(value) => handleDraftFilterChange('warehouseId', value)}
-                        fullWidth
-                    />
-                </Box>
-
-                <Box sx={sx.filterColumn}>
-                    <AppSelectField
-                        id="orders-product"
-                        label="Продукция"
-                        value={productValue}
-                        options={products}
-                        onChange={(value) => handleDraftFilterChange('productId', value)}
-                        fullWidth
-                    />
-
-                    <Box sx={sx.checkboxGroup}>
-                        <FormControlLabel
-                            control={
-                                <Checkbox
-                                    size="small"
-                                    checked={draftFilters.samples === true}
-                                    onChange={(event) => handleDraftFilterChange('samples', event.target.checked)}
-                                />
-                            }
-                            label="Образцы"
-                            slotProps={sx.checkboxLabel}
+                    <Box sx={sx.filterColumn}>
+                        <AppSelectField
+                            id="orders-customer"
+                            label="Контрагент"
+                            value={draftFilters.customerId}
+                            options={customers}
+                            onChange={(value) => handleDraftFilterChange('customerId', value)}
+                            disabled={!customers.length}
+                            fullWidth
                         />
 
-                        <FormControlLabel
-                            control={
-                                <Checkbox
-                                    size="small"
-                                    checked={draftFilters.no_upd === true}
-                                    onChange={(event) => handleDraftFilterChange('no_upd', event.target.checked)}
-                                />
-                            }
-                            label="Без УПД"
-                            slotProps={sx.checkboxLabel}
+                        <AppSelectField
+                            id="orders-warehouse"
+                            label="Склад"
+                            value={draftFilters.warehouseId}
+                            options={warehouses}
+                            onChange={(value) => handleDraftFilterChange('warehouseId', value)}
+                            fullWidth
                         />
                     </Box>
-                </Box>
-            </Box>
 
-            <Box sx={sx.actions}>
-                <ApplyAction onClick={applyFilters} loading={loadingOrders} sx={sx.applyButton} />
-            </Box>
+                    <Box sx={sx.filterColumn}>
+                        <AppSelectField
+                            id="orders-product"
+                            label="Продукция"
+                            value={productValue}
+                            options={products}
+                            onChange={(value) => handleDraftFilterChange('productId', value)}
+                            fullWidth
+                        />
+
+                        <Box sx={sx.checkboxGroup}>
+                            <FormControlLabel
+                                control={
+                                    <Checkbox
+                                        size="small"
+                                        checked={draftFilters.samples === true}
+                                        onChange={(event) => handleDraftFilterChange('samples', event.target.checked)}
+                                    />
+                                }
+                                label="Образцы"
+                                slotProps={sx.checkboxLabel}
+                            />
+
+                            <FormControlLabel
+                                control={
+                                    <Checkbox
+                                        size="small"
+                                        checked={draftFilters.no_upd === true}
+                                        onChange={(event) => handleDraftFilterChange('no_upd', event.target.checked)}
+                                    />
+                                }
+                                label="Без УПД"
+                                slotProps={sx.checkboxLabel}
+                            />
+                        </Box>
+                    </Box>
+                </Box>
+
+                <Box sx={sx.actions}>
+                    <ApplyAction
+                        onClick={(event) => event.currentTarget.form.requestSubmit()}
+                        loading={loadingOrders}
+                        sx={sx.applyButton}
+                    />
+                </Box>
+            </Collapse>
 
             <Divider sx={sx.tableDivider} />
 

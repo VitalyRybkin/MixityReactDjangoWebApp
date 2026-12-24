@@ -130,3 +130,25 @@ it('hides cached data after account replacement even after invalidation', async 
     expectEmptyDashboard()
     expect(api.get).not.toHaveBeenCalled()
 })
+
+it('uses the local date on each opening even if the previous period is cached', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+        localStorage.setItem('orders_filters_cache', JSON.stringify({
+            dateFrom: '2026-11-02', dateTo: '2026-11-05', customerId: 8,
+        }))
+        for (const day of [10, 11]) {
+            vi.setSystemTime(new Date(2026, 10, day, 0, 5))
+            await renderAccount(1, [PERMISSIONS.orders.view])
+            expect(api.get).toHaveBeenCalledWith(list, expect.objectContaining({
+                params: expect.objectContaining({
+                    date_from: '2026-11-02', date_to: `2026-11-${day}`, customer_id: 8,
+                }),
+            }))
+            await act(async () => root.render(null))
+            api.get.mockClear()
+        }
+    } finally {
+        vi.useRealTimers()
+    }
+})

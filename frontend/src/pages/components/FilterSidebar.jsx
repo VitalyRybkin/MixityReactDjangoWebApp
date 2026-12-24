@@ -4,6 +4,7 @@ import { Box, Button, Divider, Tooltip, Typography } from '@mui/material'
 import AppSelectField from '../../components/AppSelectField.jsx'
 import DateRangeFields from '../../components/DateRangeFields.jsx'
 import ApplyAction from '../../components/ui/buttons/ApplyAction.jsx'
+import ResetAction from '../../components/ui/buttons/ResetAction.jsx'
 import AppSidebar from '../../layouts/AppSidebar.jsx'
 
 import { filterSidebarSx as sx } from './FilterSidebar.styles.js'
@@ -29,6 +30,7 @@ export default function FilterSidebar({
     handleDraftFilterChange,
     onDateBlur,
     onApply,
+    onReset,
     onPresetClick,
     selectedPreset,
     customers = [],
@@ -137,7 +139,8 @@ export default function FilterSidebar({
 
             <Divider sx={sx.footerDivider} />
 
-            <Box sx={sx.applyContainer}>
+            <Box sx={{ ...sx.applyContainer, display: 'flex', justifyContent: 'space-between' }}>
+                <ResetAction onClick={onReset} />
                 <ApplyAction onClick={onApply} sx={sx.applyButton} />
             </Box>
         </AppSidebar>
