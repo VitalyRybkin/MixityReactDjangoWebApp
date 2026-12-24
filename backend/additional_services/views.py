@@ -7,11 +7,11 @@ from django.db.models import Exists, OuterRef, Q, QuerySet
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter
 from rest_framework import generics, serializers, status
-from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import DjangoModelPermissions, IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 
+from common.pagination import RequestListPagination
 from core.openapi import (
     ERRORS_DETAIL_WRITE,
     ERRORS_FILTERED_DETAIL,
@@ -54,14 +54,6 @@ class ViewModelPermissions(DjangoModelPermissions):
         "PATCH": ["%(app_label)s.change_%(model_name)s"],
         "DELETE": ["%(app_label)s.delete_%(model_name)s"],
     }
-
-
-class AdditionalServicesPagination(PageNumberPagination):
-    """Paginate service requests with a client-adjustable page size."""
-
-    page_size = 10
-    page_size_query_param = "page_size"
-    max_page_size = 100
 
 
 SCHEMA_TAGS = ["Additional Services"]
@@ -125,7 +117,7 @@ class AdditionalServiceListCreateAPIView(
     """List and create additional service requests."""
 
     permission_classes = (IsAuthenticated, ViewModelPermissions)
-    pagination_class = AdditionalServicesPagination
+    pagination_class = RequestListPagination
 
     resource_name = "AdditionalServiceRequest"
     schema_tags = SCHEMA_TAGS
