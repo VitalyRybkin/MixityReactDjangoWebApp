@@ -453,7 +453,7 @@ describe('repair executors and applied filters', () => {
     }
     const expanded = () => container.querySelector('[aria-controls="repair-filters"]').getAttribute('aria-expanded')
     const executor = () => [...container.querySelectorAll('p')]
-        .find((element) => element.textContent === 'Исполнитель:').nextElementSibling.textContent
+        .find((element) => element.textContent === 'Исполнитель:')?.nextElementSibling.textContent
 
     it('formats opening and closing dates independently of status', async () => {
         await renderList(3, { rows: [
@@ -482,14 +482,17 @@ describe('repair executors and applied filters', () => {
         await renderList()
         await goToSecondPage()
         expect(expanded()).toBe('false')
-        expect(executor()).toBe('-')
+        expect(executor()).toBeUndefined()
         await openFilters()
         await chooseCompany('ООО Ремсервис')
         expect(expanded()).toBe('true')
-        expect(executor()).toBe('-')
+        expect(executor()).toBeUndefined()
         await click(button('Применить'))
         expect(expanded()).toBe('false')
         expect(executor()).toBe('ООО Ремсервис')
+        const summary = container.querySelector('[aria-controls="repair-filters"]').parentElement
+        expect([...summary.querySelectorAll('p')].map((p) => p.textContent).filter((text) => text.endsWith(':')))
+            .toEqual(['Период:', 'Исполнитель:'])
         expect(pageCalls()).toEqual([1, 2, 1])
         expect(api.get).toHaveBeenLastCalledWith(LIST_URL, {
             params: expect.objectContaining({ page: 1, repair_company_id: 10 }),
@@ -509,7 +512,7 @@ describe('repair executors and applied filters', () => {
         await openFilters()
         await click(button('Сбросить'))
         expect(expanded()).toBe('true')
-        expect(executor()).toBe('-')
+        expect(executor()).toBeUndefined()
         expect(companyInput().value).toBe('')
     })
 

@@ -67,7 +67,7 @@ export default function OrderFilteringPage() {
     const products = orderResources?.products ?? []
     const uploadUpd = useUploadUpd()
 
-    const [filtersOpen, setFiltersOpen] = useState(true)
+    const [filtersOpen, setFiltersOpen] = useState(false)
     const { formattedFilters, draftFilters, applyFilters, resetFilters, handleDraftFilterChange, handleDateBlur } =
         useOrdersFilters(STORAGE_KEY, initialDefaults)
 

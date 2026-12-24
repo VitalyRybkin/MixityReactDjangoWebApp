@@ -373,3 +373,17 @@ it('collapses only after valid submission and preserves both dates on reset', as
     await click(button('Сбросить'))
     expect(JSON.parse(localStorage.getItem(storageKey))).toMatchObject(period)
 })
+
+it('shows only applied filters in the summary and removes them on reset', async () => {
+    localStorage.setItem(storageKey, JSON.stringify({
+        status: 'open', directions: ['delivery', 'return'], itemName: '   ',
+    }))
+    await renderList(viewPermission)
+    const labels = () => [...filterButton().parentElement.querySelectorAll('p')]
+        .map((element) => element.textContent)
+        .filter((text) => text.endsWith(':'))
+    expect(labels()).toEqual(['Период:', 'Статус:', 'Направление:'])
+    expect(filterButton().parentElement.textContent).toContain('Доставка оборудования, Возврат оборудования')
+    await click(button('Сбросить'))
+    expect(labels()).toEqual(['Период:'])
+})

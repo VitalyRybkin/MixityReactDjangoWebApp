@@ -44,7 +44,7 @@ import { useAuth } from '../../pages/auth/context/useAuth.js'
 import { filteriSummarySx as sx } from '../../styles/filterSummary.styles.js'
 import { formatDateYear } from '../../utils/DateTimeFormatting.js'
 import { firstError } from '../../utils/apiError.js'
-import { formatFilteringDate } from '../../utils/excelExport.js'
+import { formatExcelDatePeriod } from '../../utils/excelExport.js'
 import { formatRubles } from '../../utils/formatRubles.js'
 import { useGetCustomerContracts, useGetCustomerObjects, useGetCustomers } from '../customers/utils/customers.queries.js'
 
@@ -73,15 +73,7 @@ const statusCellSx = {
 
 const toOptions = (record) => Object.entries(record).map(([value, label]) => ({ value, label }))
 
-const selectedLabels = (selected, labels) => {
-    if (!Array.isArray(selected) || selected.length === 0) return '-'
-    return selected.map((value) => labels[value] || value).join(', ')
-}
-
-const getSelectedName = (items, id) => {
-    if (!id) return '-'
-    return items.find((item) => String(item.id) === String(id))?.name || '-'
-}
+const getSelectedName = (items, id) => items.find((item) => String(item.id) === String(id))?.name ?? id
 
 const toContractOptions = (contracts) => contracts.map((contract) => ({
     id: contract.id,
@@ -243,49 +235,36 @@ export default function AdditionalServicesList() {
         }
     }
 
-    const fromDate = filters.dateFrom ? formatFilteringDate(filters.dateFrom, false) : ''
-    const toDate = filters.dateTo ? formatFilteringDate(filters.dateTo, true) : ''
-
-    const dateStr =
-        fromDate && toDate
-            ? filters.dateFrom === filters.dateTo
-                ? toDate
-                : `${fromDate}–${toDate}`
-            : fromDate || toDate || 'Все даты'
-
+    const itemName = filters.itemName?.trim()
     const summaryItems = [
-        {
+        filters.customerId && {
             key: 'customer',
             label: 'Контрагент',
             value: getSelectedName(customers, filters.customerId),
         },
-        {
+        filters.objectId && {
             key: 'object',
             label: 'Объект',
             value: getSelectedName(appliedObjects, filters.objectId),
         },
-        {
-            key: 'status',
-            label: 'Статус',
-            value: STATUSES[filters.status] || '-',
-        },
-        {
+        filters.status && { key: 'status', label: 'Статус', value: STATUSES[filters.status] },
+        Array.isArray(filters.directions) && filters.directions.length > 0 && {
             key: 'direction',
             label: 'Направление',
-            value: selectedLabels(filters.directions, DIRECTIONS),
+            value: filters.directions.map((value) => DIRECTIONS[value] || value).join(', '),
         },
-        ...(filters.carrierId
-            ? [{ key: 'carrier', label: 'Перевозчик', value: getSelectedName(carriers, filters.carrierId) }]
-            : []),
-        ...(filters.rentalContractId
-            ? [{
-                  key: 'contract',
-                  label: 'Договор аренды',
-                  value: getSelectedName(toContractOptions(appliedContracts), filters.rentalContractId),
-              }]
-            : []),
-        ...(filters.itemName ? [{ key: 'itemName', label: 'Наименование услуги', value: filters.itemName }] : []),
-    ]
+        filters.carrierId && {
+            key: 'carrier',
+            label: 'Перевозчик',
+            value: getSelectedName(carriers, filters.carrierId),
+        },
+        filters.rentalContractId && {
+            key: 'contract',
+            label: 'Договор аренды',
+            value: getSelectedName(toContractOptions(appliedContracts), filters.rentalContractId),
+        },
+        itemName && { key: 'itemName', label: 'Наименование услуги', value: itemName },
+    ].filter(Boolean)
 
     return (
         <Box sx={sx.page}>
@@ -325,7 +304,7 @@ export default function AdditionalServicesList() {
             <Divider />
 
             <FilterSummary
-                dateStr={dateStr}
+                dateStr={formatExcelDatePeriod(filters) || 'Все даты'}
                 leading={
                     <ExpandAction
                         open={filtersOpen}

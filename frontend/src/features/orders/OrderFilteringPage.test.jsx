@@ -160,6 +160,9 @@ it('disables only the customer filter when authorized resources have no choices'
 it('keeps invalid filters open and allows reopening after a valid submission', async () => {
     await renderPage()
     const toggle = container.querySelector('[aria-controls="order-filters"]')
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    await act(async () => toggle.click())
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
     const date = container.querySelector('#orders-date-to')
     const submit = container.querySelector('#order-filters button[aria-label="Применить"], #order-filters [aria-label="Применить"] button')
     date.setCustomValidity('Invalid date')
