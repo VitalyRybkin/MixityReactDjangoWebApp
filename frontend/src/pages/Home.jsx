@@ -69,15 +69,17 @@ const ORDER_STATUS_OPTIONS = [
 
 const STORAGE_KEY = 'orders_filters_cache'
 
-const today = formatDate(new Date())
+const createDefaults = () => {
+    const today = formatDate(new Date())
 
-const initialDefaults = {
-    dateFrom: today,
-    dateTo: today,
-    status: '',
-    customerId: '',
-    warehouseId: '',
-    selectedPreset: 'today',
+    return {
+        dateFrom: today,
+        dateTo: today,
+        status: '',
+        customerId: '',
+        warehouseId: '',
+        selectedPreset: 'today',
+    }
 }
 
 // Displays orders in desktop and mobile views and coordinates order actions and exports.
@@ -90,6 +92,7 @@ const Home = () => {
 }
 
 const OrdersDashboard = ({ canViewOrders }) => {
+    const [initialDefaults] = useState(createDefaults)
     const { hasPermission } = useAuth()
     const canAddOrders = hasPermission(PERMISSIONS.orders.add)
     const canCopyOrders = canAddOrders && canViewOrders
@@ -138,6 +141,7 @@ const OrdersDashboard = ({ canViewOrders }) => {
         setDraftFilters,
         selectedPreset,
         applyFilters,
+        resetFilters,
         handlePresetClick,
         handleDraftFilterChange,
         handleDateBlur,
@@ -388,6 +392,7 @@ const OrdersDashboard = ({ canViewOrders }) => {
                 draftFilters={draftFilters}
                 setDraftFilters={setDraftFilters}
                 onApply={applyFilters}
+                onReset={resetFilters}
                 onPresetClick={handlePresetClick}
                 selectedPreset={selectedPreset}
                 handleDraftFilterChange={handleDraftFilterChange}

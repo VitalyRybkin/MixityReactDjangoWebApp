@@ -61,14 +61,18 @@ const clampRange = (filters, field) => {
     }
 }
 
-export function useFilters(initialDefaults, storageKey = null, { clampDateRange = false } = {}) {
+export function useFilters(initialDefaults, storageKey = null, { clampDateRange = false, refreshDateTo = false } = {}) {
     const loadInitialFilters = () => {
         const saved = loadFiltersFromStorage(storageKey, initialDefaults)
+        if (refreshDateTo && saved.dateTo !== initialDefaults.dateTo) {
+            saved.dateTo = initialDefaults.dateTo
+            if ('selectedPreset' in saved) saved.selectedPreset = null
+        }
         return clampDateRange ? clampRange(saved, 'dateFrom') : saved
     }
 
     const [filters, setFilters] = useState(loadInitialFilters)
-    const [draftFilters, setDraftFilters] = useState(loadInitialFilters)
+    const [draftFilters, setDraftFilters] = useState(filters)
     const lastEditedDate = useRef('dateFrom')
 
     const applyFilters = () => {
@@ -97,11 +101,18 @@ export function useFilters(initialDefaults, storageKey = null, { clampDateRange 
 
     const resetFilters = () => {
         const nextFilters = { ...initialDefaults }
+        if (refreshDateTo) {
+            const { dateFrom, dateTo } = clampRange(draftFilters, lastEditedDate.current)
+            Object.assign(nextFilters, { dateFrom, dateTo })
+            if ('selectedPreset' in nextFilters) nextFilters.selectedPreset = null
+        }
 
         setFilters(nextFilters)
         setDraftFilters(nextFilters)
 
-        if (storageKey) {
+        if (refreshDateTo) {
+            saveFiltersToStorage(storageKey, nextFilters)
+        } else if (storageKey) {
             localStorage.removeItem(storageKey)
         }
     }

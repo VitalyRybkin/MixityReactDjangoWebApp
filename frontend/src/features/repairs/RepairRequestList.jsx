@@ -68,17 +68,19 @@ import { viewClosingFile } from './utils/viewClosingFile.js'
 const PAGE_SIZE = 10
 const STORAGE_KEY = 'repair_requests_filters'
 
-const today = formatDate(new Date())
+const createDefaults = () => {
+    const today = formatDate(new Date())
 
-const initialDefaults = {
-    dateFrom: today,
-    dateTo: today,
-    customerId: '',
-    objectId: '',
-    status: '',
-    location: '',
-    logisticsType: '',
-    repairCompanyId: '',
+    return {
+        dateFrom: today,
+        dateTo: today,
+        customerId: '',
+        objectId: '',
+        status: '',
+        location: '',
+        logisticsType: '',
+        repairCompanyId: '',
+    }
 }
 
 const headerCellSx = {
@@ -96,6 +98,7 @@ const statusCellSx = {
 }
 
 export default function RepairRequestListPage() {
+    const [initialDefaults] = useState(createDefaults)
     const navigate = useNavigate()
     const queryClient = useQueryClient()
     const { hasPermission } = useAuth()
@@ -134,7 +137,7 @@ export default function RepairRequestListPage() {
     const { filters, draftFilters, applyFilters, resetFilters, handleDraftFilterChange, handleDateBlur } = useFilters(
         initialDefaults,
         STORAGE_KEY,
-        { clampDateRange: true },
+        { clampDateRange: true, refreshDateTo: true },
     )
 
     const fetchExport = useExportRequests()

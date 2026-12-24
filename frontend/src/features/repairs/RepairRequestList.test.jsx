@@ -207,6 +207,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+    vi.useRealTimers()
     await act(async () => root.unmount())
     client.clear()
     notifyManager.setScheduler(defaultScheduler)
@@ -530,9 +531,11 @@ describe('repair executors and applied filters', () => {
 
 describe('repair request operations in the journal and export', () => {
     it('corrects a reversed date range before requesting repairs', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date(2026, 10, 19, 12))
         localStorage.setItem('repair_requests_filters', JSON.stringify({
             dateFrom: '2026-11-01',
-            dateTo: '2026-11-19',
+            dateTo: '2026-11-16',
         }))
         await renderList(1)
         await openFilters()
@@ -814,7 +817,12 @@ describe('repair request operations in the journal and export', () => {
 
         await click(button('Сбросить'))
         await eventually(() => expect(visibleIds()).toEqual([1, 2, 3, 4, 5]))
-        expect(localStorage.getItem('repair_requests_filters')).toBeNull()
+        expect(JSON.parse(localStorage.getItem('repair_requests_filters'))).toMatchObject({
+            dateFrom: container.querySelector('#repair-date-from').value,
+            dateTo: container.querySelector('#repair-date-to').value,
+            logisticsType: '',
+            location: '',
+        })
         expect(container.querySelector('#repair-logistics').parentElement.querySelector('input').value).toBe('')
     })
 

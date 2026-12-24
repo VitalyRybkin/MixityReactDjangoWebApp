@@ -48,7 +48,7 @@ import { formatFilteringDate } from '../../utils/excelExport.js'
 import { formatRubles } from '../../utils/formatRubles.js'
 import { useGetCustomerContracts, useGetCustomerObjects, useGetCustomers } from '../customers/utils/customers.queries.js'
 
-import { DIRECTIONS, INITIAL_FILTERS, STATUS_OPTIONS, STATUSES } from './utils/additionalServices.constants.js'
+import { DIRECTIONS, INITIAL_FILTERS, localISODate, STATUS_OPTIONS, STATUSES } from './utils/additionalServices.constants.js'
 import {
     useAdditionalServiceProviders,
     useAdditionalServices,
@@ -128,6 +128,7 @@ export default function AdditionalServicesList() {
     const canExport = hasPermission('additional_services.export_additionalservicerequest')
 
     const [page, setPage] = useState(1)
+    const [initialDefaults] = useState(() => ({ ...INITIAL_FILTERS, dateTo: localISODate() }))
     const [filtersOpen, setFiltersOpen] = useState(false)
     const [tooltipsEnabled, setTooltipsEnabled] = useRowTooltipsPreference('additional_services')
     const [deleteTarget, setDeleteTarget] = useState(null)
@@ -138,9 +139,9 @@ export default function AdditionalServicesList() {
     })
 
     const { filters, draftFilters, applyFilters, resetFilters, handleDraftFilterChange, handleDateBlur } = useFilters(
-        INITIAL_FILTERS,
+        initialDefaults,
         STORAGE_KEY,
-        { clampDateRange: true },
+        { clampDateRange: true, refreshDateTo: true },
     )
 
     const fetchExport = useExportAdditionalServices()
@@ -202,10 +203,12 @@ export default function AdditionalServicesList() {
         handleDateBlur(field)
     }
 
-    const handleApplyFilters = () => {
-        if (deletion.isPending || isExportInProgress()) return
+    const handleApplyFilters = (event) => {
+        event.preventDefault()
+        if (isBusy || isExportInProgress()) return
         setPage(1)
         applyFilters()
+        setFiltersOpen(false)
     }
 
     const handleResetFilters = () => {
@@ -326,6 +329,8 @@ export default function AdditionalServicesList() {
                 leading={
                     <ExpandAction
                         open={filtersOpen}
+                        aria-expanded={filtersOpen}
+                        aria-controls="additional-service-filters"
                         disabled={isExporting}
                         onClick={() => {
                             if (isExportInProgress()) return
@@ -337,7 +342,7 @@ export default function AdditionalServicesList() {
                 items={summaryItems}
             />
 
-            <Collapse in={filtersOpen} inert={isExporting}>
+            <Collapse component="form" id="additional-service-filters" onSubmit={handleApplyFilters} in={filtersOpen} inert={isExporting}>
                 <Box sx={sx.filters}>
                     <DateRangeFields
                         filters={draftFilters}
@@ -426,7 +431,7 @@ export default function AdditionalServicesList() {
                 </Box>
 
                 <Box sx={sx.actions}>
-                    <ApplyAction onClick={handleApplyFilters} sx={sx.applyButton} disabled={isBusy} loading={isBusy} />
+                    <ApplyAction onClick={(event) => event.currentTarget.form.requestSubmit()} sx={sx.applyButton} disabled={isBusy} loading={isBusy} />
                 </Box>
             </Collapse>
 

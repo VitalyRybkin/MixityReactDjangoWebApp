@@ -51,9 +51,7 @@ vi.mock('../../components/AppSelectField.jsx', () => ({
         </label>
     ),
 }))
-vi.mock('../../components/DateRangeFields.jsx', () => ({ default: () => null }))
 vi.mock('../../components/PageHeader.jsx', () => ({ default: () => null }))
-vi.mock('../../components/ui/buttons/ApplyAction.jsx', () => ({ default: () => null }))
 vi.mock('../../components/ui/buttons/DownloadAction.jsx', () => ({ default: () => null }))
 vi.mock('../../components/ui/feedback/AppSnackbar.jsx', () => ({ default: () => null }))
 vi.mock('../../hooks/useUploadFile.js', () => ({ useFileUpload: () => () => {} }))
@@ -157,4 +155,19 @@ it('disables only the customer filter when authorized resources have no choices'
     expect(container.querySelector('#orders-customer').disabled).toBe(true)
     expect(container.querySelector('#orders-warehouse').disabled).toBe(false)
     expect(container.querySelector('[data-testid="order-list"]')?.textContent).toContain('Заявка №42')
+})
+
+it('keeps invalid filters open and allows reopening after a valid submission', async () => {
+    await renderPage()
+    const toggle = container.querySelector('[aria-controls="order-filters"]')
+    const date = container.querySelector('#orders-date-to')
+    const submit = container.querySelector('#order-filters button[aria-label="Применить"], #order-filters [aria-label="Применить"] button')
+    date.setCustomValidity('Invalid date')
+    await act(async () => submit.click())
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    date.setCustomValidity('')
+    await act(async () => submit.click())
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    await act(async () => toggle.click())
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
 })

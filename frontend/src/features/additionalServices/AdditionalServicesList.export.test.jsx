@@ -101,6 +101,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+    vi.useRealTimers()
     await act(async () => root.unmount())
     client.clear()
     container.remove()
@@ -231,6 +232,8 @@ describe('Additional Services list export', () => {
     })
 
     it('exports once using applied filters from any page and blocks conflicting actions until saving finishes', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date(2026, 11, 1, 12))
         const savedFilters = {
             dateFrom: '2026-11-01',
             dateTo: '2026-11-30',
@@ -275,7 +278,7 @@ describe('Additional Services list export', () => {
 
         expect(fetchExport).toHaveBeenCalledExactlyOnceWith({
             date_from: '2026-11-01',
-            date_to: '2026-11-30',
+            date_to: '2026-12-01',
             status: 'open',
             customer_id: 7,
             object_id: 3,
@@ -303,7 +306,7 @@ describe('Additional Services list export', () => {
             exportedRows,
             {
                 dateFrom: savedFilters.dateFrom,
-                dateTo: savedFilters.dateTo,
+                dateTo: '2026-12-01',
                 status: savedFilters.status,
                 customerId: savedFilters.customerId,
                 objectId: savedFilters.objectId,
@@ -346,4 +349,27 @@ describe('Additional Services list export', () => {
         expect(fetchExport).toHaveBeenCalledTimes(2)
         expect(exportAdditionalServicesToExcel).toHaveBeenCalledTimes(1)
     })
+})
+
+it('collapses only after valid submission and preserves both dates on reset', async () => {
+    await renderList(viewPermission)
+    await click(filterButton())
+    const date = container.querySelector('input[name="dateTo"]')
+    date.setCustomValidity('Invalid date')
+    await click(button('Применить'))
+    expect(filterButton().getAttribute('aria-expanded')).toBe('true')
+    date.setCustomValidity('')
+    const period = { dateFrom: '2026-01-03', dateTo: '2026-01-12' }
+    for (const [field, value] of Object.entries(period)) {
+        const input = container.querySelector(`input[name="${field}"]`)
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value)
+            input.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+    }
+    await click(button('Применить'))
+    expect(filterButton().getAttribute('aria-expanded')).toBe('false')
+    await waitForRender(() => expect(button('Сбросить').disabled).toBe(false))
+    await click(button('Сбросить'))
+    expect(JSON.parse(localStorage.getItem(storageKey))).toMatchObject(period)
 })
