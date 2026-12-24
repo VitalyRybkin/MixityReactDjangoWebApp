@@ -14,8 +14,8 @@ export const unwrapList = (data) => {
     throw new Error('Invalid additional services export response: expected an unpaginated array')
 }
 
-export const getAdditionalServices = async (filters, page, signal) => {
-    const { data } = await api.get(additionalServicePaths.list, { params: makeParams(filters, page), signal })
+export const getAdditionalServices = async (filters, page, signal, pageSize = 10) => {
+    const { data } = await api.get(additionalServicePaths.list, { params: makeParams(filters, page, pageSize), signal })
     return data
 }
 

@@ -40,9 +40,9 @@ export const makeFilterParams = (filters = {}) => {
     )
 }
 
-export const makeParams = (filters, page = 1) => ({
+export const makeParams = (filters, page = 1, pageSize = 10) => ({
     page,
-    page_size: 10,
+    page_size: pageSize,
     ...makeFilterParams(filters),
 })
 

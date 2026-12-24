@@ -5,7 +5,6 @@ import {
     Box,
     Collapse,
     Divider,
-    Pagination,
     Table,
     TableBody,
     TableCell,
@@ -21,6 +20,7 @@ import AppSelectField from '../../components/AppSelectField.jsx'
 import DateRangeFields from '../../components/DateRangeFields.jsx'
 import FilterSummary from '../../components/FilterSummary.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
+import RequestListPagination from '../../components/RequestListPagination.jsx'
 import DescriptionTableRow from '../../components/ui/DescriptionTableRow.jsx'
 import ErrorState from '../../components/ui/ErrorState.jsx'
 import RowTooltipsSwitch from '../../components/ui/RowTooltipsSwitch.jsx'
@@ -37,7 +37,7 @@ import { useFilters } from '../../hooks/useFilters.js'
 import { useRowTooltipsPreference } from '../../hooks/useRowTooltipsPreference.js'
 import { useAuth } from '../../pages/auth/context/useAuth.js'
 import { PERMISSIONS } from '../../pages/auth/permissions.js'
-import { formatFilteringDate } from '../../utils/excelExport.js'
+import { formatExcelDatePeriod } from '../../utils/excelExport.js'
 import { formatDate } from '../../pages/utils/orders.date-filters.js'
 import { filteriSummarySx as sx } from '../../styles/filterSummary.styles.js'
 import { formatDateYear } from '../../utils/DateTimeFormatting.js'
@@ -65,20 +65,21 @@ import {
 import { locationOptions, statusOptions } from './utils/request.form.constants.js'
 import { viewClosingFile } from './utils/viewClosingFile.js'
 
-const PAGE_SIZE = 10
 const STORAGE_KEY = 'repair_requests_filters'
 
-const today = formatDate(new Date())
+const createDefaults = () => {
+    const today = formatDate(new Date())
 
-const initialDefaults = {
-    dateFrom: today,
-    dateTo: today,
-    customerId: '',
-    objectId: '',
-    status: '',
-    location: '',
-    logisticsType: '',
-    repairCompanyId: '',
+    return {
+        dateFrom: today,
+        dateTo: today,
+        customerId: '',
+        objectId: '',
+        status: '',
+        location: '',
+        logisticsType: '',
+        repairCompanyId: '',
+    }
 }
 
 const headerCellSx = {
@@ -96,6 +97,7 @@ const statusCellSx = {
 }
 
 export default function RepairRequestListPage() {
+    const [initialDefaults] = useState(createDefaults)
     const navigate = useNavigate()
     const queryClient = useQueryClient()
     const { hasPermission } = useAuth()
@@ -106,6 +108,7 @@ export default function RepairRequestListPage() {
     const location = useLocation()
     const entity = location.state?.entity
     const [page, setPage] = useState(1)
+    const [pageSize, setPageSize] = useState(10)
     const [filtersOpen, setFiltersOpen] = useState(false)
     const [tooltipsEnabled, setTooltipsEnabled] = useRowTooltipsPreference('repairs')
     const [deleteTarget, setDeleteTarget] = useState(null)
@@ -134,7 +137,7 @@ export default function RepairRequestListPage() {
     const { filters, draftFilters, applyFilters, resetFilters, handleDraftFilterChange, handleDateBlur } = useFilters(
         initialDefaults,
         STORAGE_KEY,
-        { clampDateRange: true },
+        { clampDateRange: true, refreshDateTo: true },
     )
 
     const fetchExport = useExportRequests()
@@ -142,6 +145,7 @@ export default function RepairRequestListPage() {
     const [isExporting, setIsExporting] = useState(false)
 
     const { data: customerObjects = [] } = useGetCustomerObjects(draftFilters.customerId)
+    const { data: appliedObjects = [] } = useGetCustomerObjects(filters.customerId)
     const {
         data: repairRequests,
         isLoading: loadingRepairRequests,
@@ -150,12 +154,13 @@ export default function RepairRequestListPage() {
     } = useGetRepairRequests({
         ...filters,
         page,
+        pageSize,
     })
 
     const rows = requestsError ? [] : (repairRequests?.results ?? [])
     const totalCount = repairRequests?.count ?? 0
 
-    const pageCount = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
+    const pageCount = Math.max(1, Math.ceil(totalCount / pageSize))
 
     useEffect(() => {
         if (page <= 1) return
@@ -220,7 +225,7 @@ export default function RepairRequestListPage() {
             return
         }
 
-        const nextPage = Math.min(page, Math.max(1, Math.ceil((totalCount - 1) / PAGE_SIZE)))
+        const nextPage = Math.min(page, Math.max(1, Math.ceil((totalCount - 1) / pageSize)))
 
         try {
             await deleteRepairRequest.mutateAsync(deleteTarget.id)
@@ -281,22 +286,30 @@ export default function RepairRequestListPage() {
             setLoadingAgreementId(null)
         }
     }
-    const startPeriod = formatFilteringDate(filters.dateFrom, false)
-    const endPeriod = formatFilteringDate(filters.dateTo, true)
-
-    const dateStr = filters.dateFrom === filters.dateTo ? endPeriod : `${startPeriod}-${endPeriod}`
-
-    const executorName = repairCompanies.find((company) => company.id === filters.repairCompanyId)?.name
-    const customerInputValue = Array.isArray(customers)
-        ? customers.find((customer) => customer.id === filters.customerId)?.name || '-'
-        : '-'
-
-    const objectInputValue = Array.isArray(customerObjects)
-        ? customerObjects.find((object) => object.id === filters.objectId)?.name || '-'
-        : '-'
-    const locationInputValue = locationOptions[filters.location] || '-'
-    const logisticsInputValue = repairLogisticsFilterOptions[filters.logisticsType] || '-'
-    const statusInputValue = statusOptions[filters.status] || '-'
+    const summaryItems = [
+        filters.repairCompanyId && {
+            key: 'executor',
+            label: 'Исполнитель',
+            value: repairCompanies.find((company) => company.id === filters.repairCompanyId)?.name ?? filters.repairCompanyId,
+        },
+        filters.customerId && {
+            key: 'customer',
+            label: 'Контрагент',
+            value: customers.find((customer) => customer.id === filters.customerId)?.name ?? filters.customerId,
+        },
+        filters.objectId && {
+            key: 'object',
+            label: 'Объект',
+            value: appliedObjects.find((object) => object.id === filters.objectId)?.name ?? filters.objectId,
+        },
+        filters.status && { key: 'status', label: 'Статус', value: statusOptions[filters.status] },
+        filters.location && { key: 'location', label: 'Место', value: locationOptions[filters.location] },
+        filters.logisticsType && {
+            key: 'logistics',
+            label: 'Операция',
+            value: repairLogisticsFilterOptions[filters.logisticsType],
+        },
+    ].filter(Boolean)
 
     const handleExport = async () => {
         if (!canExport || exportInProgress.current) return
@@ -366,7 +379,7 @@ export default function RepairRequestListPage() {
 
             <Divider />
             <FilterSummary
-                dateStr={dateStr}
+                dateStr={formatExcelDatePeriod(filters) || 'Все даты'}
                 leading={
                     <ExpandAction
                         open={filtersOpen}
@@ -386,38 +399,7 @@ export default function RepairRequestListPage() {
                         loading={loadingRepairRequests}
                     />
                 }
-                items={[
-                    {
-                        key: 'executor',
-                        label: 'Исполнитель',
-                        value: executorName,
-                    },
-                    {
-                        key: 'customer',
-                        label: 'Контрагент',
-                        value: customerInputValue,
-                    },
-                    {
-                        key: 'object',
-                        label: 'Объект',
-                        value: objectInputValue,
-                    },
-                    {
-                        key: 'status',
-                        label: 'Статус',
-                        value: statusInputValue,
-                    },
-                    {
-                        key: 'location',
-                        label: 'Место',
-                        value: locationInputValue,
-                    },
-                    {
-                        key: 'logistics',
-                        label: 'Операция',
-                        value: logisticsInputValue,
-                    },
-                ]}
+                items={summaryItems}
             />
 
             <Collapse
@@ -638,23 +620,17 @@ export default function RepairRequestListPage() {
                 </Table>
             </TableContainer>
 
-            <Box
-                sx={{
-                    display: 'flex',
-                    justifyContent: 'center',
-                    mt: 2,
+            <RequestListPagination
+                count={repairRequests?.count}
+                page={page}
+                pageSize={pageSize}
+                onChange={(nextPage, nextSize) => {
+                    if (exportInProgress.current) return
+                    setPage(nextPage)
+                    setPageSize(nextSize)
                 }}
-            >
-                <Pagination
-                    page={page}
-                    count={pageCount}
-                    onChange={(_, value) => {
-                        if (exportInProgress.current) return
-                        setPage(value)
-                    }}
-                    disabled={loadingRepairRequests || deleteRepairRequest.isPending || isExporting}
-                />
-            </Box>
+                disabled={loadingRepairRequests || deleteRepairRequest.isPending || isExporting}
+            />
 
             {canPrint && agreementRequest && (
                 <RepairAgreementPrintDialog

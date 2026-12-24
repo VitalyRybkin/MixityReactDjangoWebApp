@@ -97,3 +97,20 @@ it('clamps the most recently edited date when applying the range before blur', a
     expect(filters.formattedFilters).toEqual({ dateFrom: '2026-11-01', dateTo: '2026-11-01', selectedPreset: null })
     expect(filters.draftFilters).toEqual(filters.formattedFilters)
 })
+
+it('refreshes only the end date on opening and keeps the edited period on reset', async () => {
+    localStorage.setItem(storageKey, JSON.stringify({
+        dateFrom: '2026-10-01', dateTo: '2026-10-31', selectedPreset: 'lastMonth',
+    }))
+    await act(async () => root.render(<FilterHarness />))
+    expect(filters.formattedFilters).toEqual({ dateFrom: '2026-10-01', dateTo: '2026-11-19', selectedPreset: null })
+    expect(filters.draftFilters).toEqual(filters.formattedFilters)
+
+    await changeDate(container.querySelector('#date-from'), '2026-10-12')
+    await changeDate(container.querySelector('#date-to'), '2026-10-20')
+    await act(async () => filters.handleDraftFilterChange('customerId', 7))
+    await act(async () => filters.resetFilters())
+    expect(filters.formattedFilters).toEqual({ dateFrom: '2026-10-12', dateTo: '2026-10-20', selectedPreset: null })
+    expect(filters.draftFilters).toEqual(filters.formattedFilters)
+    expect(JSON.parse(localStorage.getItem(storageKey))).toEqual(filters.formattedFilters)
+})

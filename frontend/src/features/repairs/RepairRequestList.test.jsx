@@ -86,19 +86,19 @@ let respondToDetail
 let respondToClients
 let respondToExport
 
-const pageData = (page, { logistics_type, location } = {}) => {
+const pageData = (page, { logistics_type, location, page_size = 10 } = {}) => {
     const filteredRows = serverRows.filter((row) =>
         (!logistics_type || String(row.logistics_type) === logistics_type) &&
         (!location || row.location === location)
     )
     return {
         count: filteredRows.length,
-        results: filteredRows.slice((page - 1) * 10, page * 10),
+        results: filteredRows.slice((page - 1) * page_size, page * page_size),
     }
 }
 const visibleIds = () => [...container.querySelectorAll('tbody tr')]
     .map((row) => Number(row.querySelector('td')?.textContent))
-const selectedPage = () => Number(container.querySelector('[aria-current="page"]')?.textContent)
+const selectedPage = () => Number(container.querySelector('[aria-label^="Страница "]')?.getAttribute('aria-label').split(' ')[1])
 const pageCalls = () => vi.mocked(api.get).mock.calls
     .filter(([url]) => url === LIST_URL)
     .map(([, config]) => Number(config.params.page || 1))
@@ -137,7 +137,7 @@ const renderList = async (count = 11, { rebillable = false, rows, theme } = {}) 
     await eventually(() => expect(visibleIds()).toEqual(serverRows.slice(0, 10).map((row) => row.id)))
 }
 const goToSecondPage = async () => {
-    await click(button('Go to page 2'))
+    await click(button('Следующая страница'))
     await eventually(() => {
         expect(selectedPage()).toBe(2)
         expect(visibleIds()).toEqual(serverRows.slice(10, 20).map((row) => row.id))
@@ -207,6 +207,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+    vi.useRealTimers()
     await act(async () => root.unmount())
     client.clear()
     notifyManager.setScheduler(defaultScheduler)
@@ -298,8 +299,8 @@ describe('repair request deletion on a paginated list', () => {
         await confirmDelete()
         const callsBefore = pageCalls().length
 
-        await eventually(() => expect(button('Go to page 1').disabled).toBe(true))
-        await click(button('Go to page 1'))
+        await eventually(() => expect(button('Предыдущая страница').disabled).toBe(true))
+        await click(button('Предыдущая страница'))
         await click(button('Сбросить'))
         await click(button('Применить'))
         expect(selectedPage()).toBe(2)
@@ -452,7 +453,7 @@ describe('repair executors and applied filters', () => {
     }
     const expanded = () => container.querySelector('[aria-controls="repair-filters"]').getAttribute('aria-expanded')
     const executor = () => [...container.querySelectorAll('p')]
-        .find((element) => element.textContent === 'Исполнитель:').nextElementSibling.textContent
+        .find((element) => element.textContent === 'Исполнитель:')?.nextElementSibling.textContent
 
     it('formats opening and closing dates independently of status', async () => {
         await renderList(3, { rows: [
@@ -481,14 +482,17 @@ describe('repair executors and applied filters', () => {
         await renderList()
         await goToSecondPage()
         expect(expanded()).toBe('false')
-        expect(executor()).toBe('-')
+        expect(executor()).toBeUndefined()
         await openFilters()
         await chooseCompany('ООО Ремсервис')
         expect(expanded()).toBe('true')
-        expect(executor()).toBe('-')
+        expect(executor()).toBeUndefined()
         await click(button('Применить'))
         expect(expanded()).toBe('false')
         expect(executor()).toBe('ООО Ремсервис')
+        const summary = container.querySelector('[aria-controls="repair-filters"]').parentElement
+        expect([...summary.querySelectorAll('p')].map((p) => p.textContent).filter((text) => text.endsWith(':')))
+            .toEqual(['Период:', 'Исполнитель:'])
         expect(pageCalls()).toEqual([1, 2, 1])
         expect(api.get).toHaveBeenLastCalledWith(LIST_URL, {
             params: expect.objectContaining({ page: 1, repair_company_id: 10 }),
@@ -508,7 +512,7 @@ describe('repair executors and applied filters', () => {
         await openFilters()
         await click(button('Сбросить'))
         expect(expanded()).toBe('true')
-        expect(executor()).toBe('-')
+        expect(executor()).toBeUndefined()
         expect(companyInput().value).toBe('')
     })
 
@@ -530,9 +534,11 @@ describe('repair executors and applied filters', () => {
 
 describe('repair request operations in the journal and export', () => {
     it('corrects a reversed date range before requesting repairs', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date(2026, 10, 19, 12))
         localStorage.setItem('repair_requests_filters', JSON.stringify({
             dateFrom: '2026-11-01',
-            dateTo: '2026-11-19',
+            dateTo: '2026-11-16',
         }))
         await renderList(1)
         await openFilters()
@@ -814,7 +820,12 @@ describe('repair request operations in the journal and export', () => {
 
         await click(button('Сбросить'))
         await eventually(() => expect(visibleIds()).toEqual([1, 2, 3, 4, 5]))
-        expect(localStorage.getItem('repair_requests_filters')).toBeNull()
+        expect(JSON.parse(localStorage.getItem('repair_requests_filters'))).toMatchObject({
+            dateFrom: container.querySelector('#repair-date-from').value,
+            dateTo: container.querySelector('#repair-date-to').value,
+            logisticsType: '',
+            location: '',
+        })
         expect(container.querySelector('#repair-logistics').parentElement.querySelector('input').value).toBe('')
     })
 
@@ -1189,4 +1200,34 @@ describe('repair agreement printing from the request list', () => {
         expect(dialogButton('Скачать PDF').disabled).toBe(true)
         expect(api.post).not.toHaveBeenCalled()
     })
+})
+
+it('starts at page one after resizing and uses the new size after deleting the last row', async () => {
+    await renderList(26)
+    expect(container.textContent).toContain('1–10 из 26')
+    await goToSecondPage()
+    const size = container.querySelector('.MuiTablePagination-root [role="combobox"]')
+    await act(async () => size.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })))
+    const options = [...document.querySelectorAll('[role="option"]')]
+    expect(options.map((option) => option.textContent)).toEqual(['10', '25', '50'])
+    await click(options[1])
+    await eventually(() => {
+        expect(visibleIds()).toHaveLength(25)
+        expect(container.textContent).toContain('1–25 из 26')
+    })
+    await click(button('Следующая страница'))
+    await eventually(() => expect(visibleIds()).toEqual([26]))
+    expect(container.textContent).toContain('26–26 из 26')
+    await openDelete(26)
+    await confirmDelete()
+    await eventually(() => expect(container.textContent).toContain('1–25 из 25'))
+    expect(pageCalls()).toEqual([1, 2, 1, 2, 1])
+    expect(button('Следующая страница').disabled).toBe(true)
+})
+
+it('shows the empty range with both navigation buttons disabled', async () => {
+    await renderList(0)
+    await eventually(() => expect(container.textContent).toContain('0–0 из 0'))
+    expect(button('Предыдущая страница').disabled).toBe(true)
+    expect(button('Следующая страница').disabled).toBe(true)
 })

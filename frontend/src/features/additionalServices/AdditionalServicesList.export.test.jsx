@@ -46,7 +46,7 @@ const button = (label) => {
 }
 const filterButton = () => [...container.querySelectorAll('button')]
     .find((element) => element.textContent.trim() === 'Фильтры')
-const selectedPage = () => container.querySelector('[aria-current="page"]')?.textContent
+const selectedPage = () => container.querySelector('[aria-label^="Страница "]')?.getAttribute('aria-label').split(' ')[1]
 const downloadButton = () => button('Экспорт в Excel')
 const itemNameInput = () => {
     const label = [...container.querySelectorAll('label')]
@@ -101,6 +101,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+    vi.useRealTimers()
     await act(async () => root.unmount())
     client.clear()
     container.remove()
@@ -231,6 +232,8 @@ describe('Additional Services list export', () => {
     })
 
     it('exports once using applied filters from any page and blocks conflicting actions until saving finishes', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date(2026, 11, 1, 12))
         const savedFilters = {
             dateFrom: '2026-11-01',
             dateTo: '2026-11-30',
@@ -248,10 +251,10 @@ describe('Additional Services list export', () => {
         }
         localStorage.setItem(storageKey, JSON.stringify(savedFilters))
         await renderList(viewPermission, exportPermission, addPermission, deletePermission)
-        await click(button('Go to page 2'))
+        await click(button('Следующая страница'))
         await waitForRender(() => {
             expect(selectedPage()).toBe('2')
-            expect(button('Go to page 1').disabled).toBe(false)
+            expect(button('Предыдущая страница').disabled).toBe(false)
         })
 
         await click(filterButton())
@@ -275,7 +278,7 @@ describe('Additional Services list export', () => {
 
         expect(fetchExport).toHaveBeenCalledExactlyOnceWith({
             date_from: '2026-11-01',
-            date_to: '2026-11-30',
+            date_to: '2026-12-01',
             status: 'open',
             customer_id: 7,
             object_id: 3,
@@ -286,7 +289,7 @@ describe('Additional Services list export', () => {
         })
         expect(container.querySelector('[role="progressbar"]')).not.toBeNull()
         expect(filterButton().disabled).toBe(true)
-        for (const label of ['Добавить', 'Удалить', 'Сбросить', 'Go to page 1']) {
+        for (const label of ['Добавить', 'Удалить', 'Сбросить', 'Предыдущая страница']) {
             const control = button(label)
             expect(control?.disabled, label).toBe(true)
             await click(control)
@@ -303,7 +306,7 @@ describe('Additional Services list export', () => {
             exportedRows,
             {
                 dateFrom: savedFilters.dateFrom,
-                dateTo: savedFilters.dateTo,
+                dateTo: '2026-12-01',
                 status: savedFilters.status,
                 customerId: savedFilters.customerId,
                 objectId: savedFilters.objectId,
@@ -313,12 +316,12 @@ describe('Additional Services list export', () => {
                 itemName: savedFilters.itemName,
             },
         )
-        expect(button('Go to page 1').disabled).toBe(true)
+        expect(button('Предыдущая страница').disabled).toBe(true)
 
         await act(async () => save.resolve())
         await waitForRender(() => {
             expect(alert()?.textContent).toContain('Экспортировано заявок: 2')
-            expect(button('Go to page 1').disabled).toBe(false)
+            expect(button('Предыдущая страница').disabled).toBe(false)
             expect(filterButton().disabled).toBe(false)
         })
         await click(container.querySelector('tbody tr'))
@@ -346,4 +349,58 @@ describe('Additional Services list export', () => {
         expect(fetchExport).toHaveBeenCalledTimes(2)
         expect(exportAdditionalServicesToExcel).toHaveBeenCalledTimes(1)
     })
+})
+
+it('collapses only after valid submission and preserves both dates on reset', async () => {
+    await renderList(viewPermission)
+    await click(filterButton())
+    const date = container.querySelector('input[name="dateTo"]')
+    date.setCustomValidity('Invalid date')
+    await click(button('Применить'))
+    expect(filterButton().getAttribute('aria-expanded')).toBe('true')
+    date.setCustomValidity('')
+    const period = { dateFrom: '2026-01-03', dateTo: '2026-01-12' }
+    for (const [field, value] of Object.entries(period)) {
+        const input = container.querySelector(`input[name="${field}"]`)
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value)
+            input.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+    }
+    await click(button('Применить'))
+    expect(filterButton().getAttribute('aria-expanded')).toBe('false')
+    await waitForRender(() => expect(button('Сбросить').disabled).toBe(false))
+    await click(button('Сбросить'))
+    expect(JSON.parse(localStorage.getItem(storageKey))).toMatchObject(period)
+})
+
+it('shows only applied filters in the summary and removes them on reset', async () => {
+    localStorage.setItem(storageKey, JSON.stringify({
+        status: 'open', directions: ['delivery', 'return'], itemName: '   ',
+    }))
+    await renderList(viewPermission)
+    const labels = () => [...filterButton().parentElement.querySelectorAll('p')]
+        .map((element) => element.textContent)
+        .filter((text) => text.endsWith(':'))
+    expect(labels()).toEqual(['Период:', 'Статус:', 'Направление:'])
+    expect(filterButton().parentElement.textContent).toContain('Доставка оборудования, Возврат оборудования')
+    await click(button('Сбросить'))
+    expect(labels()).toEqual(['Период:'])
+})
+
+it('requests the selected page size from page one without changing filters', async () => {
+    localStorage.setItem(storageKey, JSON.stringify({ status: 'open' }))
+    await renderList(viewPermission)
+    expect(container.textContent).toContain('1–10 из 11')
+    await click(button('Следующая страница'))
+    await waitForRender(() => expect(container.textContent).toContain('11–11 из 11'))
+    const size = container.querySelector('.MuiTablePagination-root [role="combobox"]')
+    vi.spyOn(size.parentElement, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 80, 32))
+    await act(async () => size.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })))
+    await click([...document.querySelectorAll('[role="option"]')].find((item) => item.textContent === '50'))
+    await waitForRender(() => expect(container.textContent).toContain('1–11 из 11'))
+    const calls = api.get.mock.calls.filter(([url]) => url === additionalServicePaths.list)
+    expect(calls.map(([, { params }]) => [params.page, params.page_size, params.status]))
+        .toEqual([[1, 10, 'open'], [2, 10, 'open'], [1, 50, 'open']])
+    expect(button('Следующая страница').disabled).toBe(true)
 })
