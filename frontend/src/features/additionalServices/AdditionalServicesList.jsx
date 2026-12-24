@@ -9,7 +9,6 @@ import {
     FormControl,
     InputLabel,
     MenuItem,
-    Pagination,
     Select,
     Table,
     TableBody,
@@ -26,6 +25,7 @@ import AppSelectField from '../../components/AppSelectField.jsx'
 import DateRangeFields from '../../components/DateRangeFields.jsx'
 import FilterSummary from '../../components/FilterSummary.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
+import RequestListPagination from '../../components/RequestListPagination.jsx'
 import DescriptionTableRow from '../../components/ui/DescriptionTableRow.jsx'
 import ErrorState from '../../components/ui/ErrorState.jsx'
 import RowTooltipsSwitch from '../../components/ui/RowTooltipsSwitch.jsx'
@@ -57,7 +57,6 @@ import {
 } from './utils/additionalServices.queries.js'
 import { exportAdditionalServicesToExcel } from './utils/exportAdditionalServices.js'
 
-const PAGE_SIZE = 10
 const STORAGE_KEY = 'additional_services_filters'
 
 const headerCellSx = {
@@ -120,6 +119,7 @@ export default function AdditionalServicesList() {
     const canExport = hasPermission('additional_services.export_additionalservicerequest')
 
     const [page, setPage] = useState(1)
+    const [pageSize, setPageSize] = useState(10)
     const [initialDefaults] = useState(() => ({ ...INITIAL_FILTERS, dateTo: localISODate() }))
     const [filtersOpen, setFiltersOpen] = useState(false)
     const [tooltipsEnabled, setTooltipsEnabled] = useRowTooltipsPreference('additional_services')
@@ -145,12 +145,12 @@ export default function AdditionalServicesList() {
     const { data: appliedContracts = [] } = useGetCustomerContracts(filters.customerId)
     const { data: carriers = [] } = useAdditionalServiceProviders()
 
-    const listing = useAdditionalServices(filters, page)
+    const listing = useAdditionalServices(filters, page, pageSize)
     const deletion = useDeleteAdditionalService()
 
     const rows = listing.error ? [] : (listing.data?.results ?? [])
     const totalCount = listing.data?.count ?? 0
-    const pageCount = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
+    const pageCount = Math.max(1, Math.ceil(totalCount / pageSize))
     const isBusy = listing.isLoading || deletion.isPending
 
     useEffect(() => {
@@ -212,7 +212,7 @@ export default function AdditionalServicesList() {
     const handleConfirmDelete = async () => {
         if (!deleteTarget || deletion.isPending || isExportInProgress()) return
 
-        const nextPage = Math.min(page, Math.max(1, Math.ceil((totalCount - 1) / PAGE_SIZE)))
+        const nextPage = Math.min(page, Math.max(1, Math.ceil((totalCount - 1) / pageSize)))
 
         try {
             await deletion.mutateAsync(deleteTarget.id)
@@ -505,17 +505,17 @@ export default function AdditionalServicesList() {
                 </Typography>
             )}
 
-            <Box sx={{ display: 'flex', justifyContent: 'center', mt: 2 }}>
-                <Pagination
-                    page={page}
-                    count={pageCount}
-                    onChange={(_, value) => {
-                        if (isExportInProgress()) return
-                        setPage(value)
-                    }}
-                    disabled={listing.isFetching || deletion.isPending || isExporting}
-                />
-            </Box>
+            <RequestListPagination
+                count={listing.data?.count}
+                page={page}
+                pageSize={pageSize}
+                onChange={(nextPage, nextSize) => {
+                    if (isExportInProgress()) return
+                    setPage(nextPage)
+                    setPageSize(nextSize)
+                }}
+                disabled={listing.isFetching || deletion.isPending || isExporting}
+            />
 
             <ConfirmDialog
                 open={Boolean(deleteTarget)}

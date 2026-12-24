@@ -46,7 +46,7 @@ const button = (label) => {
 }
 const filterButton = () => [...container.querySelectorAll('button')]
     .find((element) => element.textContent.trim() === 'Фильтры')
-const selectedPage = () => container.querySelector('[aria-current="page"]')?.textContent
+const selectedPage = () => container.querySelector('[aria-label^="Страница "]')?.getAttribute('aria-label').split(' ')[1]
 const downloadButton = () => button('Экспорт в Excel')
 const itemNameInput = () => {
     const label = [...container.querySelectorAll('label')]
@@ -251,10 +251,10 @@ describe('Additional Services list export', () => {
         }
         localStorage.setItem(storageKey, JSON.stringify(savedFilters))
         await renderList(viewPermission, exportPermission, addPermission, deletePermission)
-        await click(button('Go to page 2'))
+        await click(button('Следующая страница'))
         await waitForRender(() => {
             expect(selectedPage()).toBe('2')
-            expect(button('Go to page 1').disabled).toBe(false)
+            expect(button('Предыдущая страница').disabled).toBe(false)
         })
 
         await click(filterButton())
@@ -289,7 +289,7 @@ describe('Additional Services list export', () => {
         })
         expect(container.querySelector('[role="progressbar"]')).not.toBeNull()
         expect(filterButton().disabled).toBe(true)
-        for (const label of ['Добавить', 'Удалить', 'Сбросить', 'Go to page 1']) {
+        for (const label of ['Добавить', 'Удалить', 'Сбросить', 'Предыдущая страница']) {
             const control = button(label)
             expect(control?.disabled, label).toBe(true)
             await click(control)
@@ -316,12 +316,12 @@ describe('Additional Services list export', () => {
                 itemName: savedFilters.itemName,
             },
         )
-        expect(button('Go to page 1').disabled).toBe(true)
+        expect(button('Предыдущая страница').disabled).toBe(true)
 
         await act(async () => save.resolve())
         await waitForRender(() => {
             expect(alert()?.textContent).toContain('Экспортировано заявок: 2')
-            expect(button('Go to page 1').disabled).toBe(false)
+            expect(button('Предыдущая страница').disabled).toBe(false)
             expect(filterButton().disabled).toBe(false)
         })
         await click(container.querySelector('tbody tr'))
@@ -386,4 +386,21 @@ it('shows only applied filters in the summary and removes them on reset', async 
     expect(filterButton().parentElement.textContent).toContain('Доставка оборудования, Возврат оборудования')
     await click(button('Сбросить'))
     expect(labels()).toEqual(['Период:'])
+})
+
+it('requests the selected page size from page one without changing filters', async () => {
+    localStorage.setItem(storageKey, JSON.stringify({ status: 'open' }))
+    await renderList(viewPermission)
+    expect(container.textContent).toContain('1–10 из 11')
+    await click(button('Следующая страница'))
+    await waitForRender(() => expect(container.textContent).toContain('11–11 из 11'))
+    const size = container.querySelector('.MuiTablePagination-root [role="combobox"]')
+    vi.spyOn(size.parentElement, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 80, 32))
+    await act(async () => size.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })))
+    await click([...document.querySelectorAll('[role="option"]')].find((item) => item.textContent === '50'))
+    await waitForRender(() => expect(container.textContent).toContain('1–11 из 11'))
+    const calls = api.get.mock.calls.filter(([url]) => url === additionalServicePaths.list)
+    expect(calls.map(([, { params }]) => [params.page, params.page_size, params.status]))
+        .toEqual([[1, 10, 'open'], [2, 10, 'open'], [1, 50, 'open']])
+    expect(button('Следующая страница').disabled).toBe(true)
 })

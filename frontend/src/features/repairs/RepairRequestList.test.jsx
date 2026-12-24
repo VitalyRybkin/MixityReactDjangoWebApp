@@ -86,19 +86,19 @@ let respondToDetail
 let respondToClients
 let respondToExport
 
-const pageData = (page, { logistics_type, location } = {}) => {
+const pageData = (page, { logistics_type, location, page_size = 10 } = {}) => {
     const filteredRows = serverRows.filter((row) =>
         (!logistics_type || String(row.logistics_type) === logistics_type) &&
         (!location || row.location === location)
     )
     return {
         count: filteredRows.length,
-        results: filteredRows.slice((page - 1) * 10, page * 10),
+        results: filteredRows.slice((page - 1) * page_size, page * page_size),
     }
 }
 const visibleIds = () => [...container.querySelectorAll('tbody tr')]
     .map((row) => Number(row.querySelector('td')?.textContent))
-const selectedPage = () => Number(container.querySelector('[aria-current="page"]')?.textContent)
+const selectedPage = () => Number(container.querySelector('[aria-label^="Страница "]')?.getAttribute('aria-label').split(' ')[1])
 const pageCalls = () => vi.mocked(api.get).mock.calls
     .filter(([url]) => url === LIST_URL)
     .map(([, config]) => Number(config.params.page || 1))
@@ -137,7 +137,7 @@ const renderList = async (count = 11, { rebillable = false, rows, theme } = {}) 
     await eventually(() => expect(visibleIds()).toEqual(serverRows.slice(0, 10).map((row) => row.id)))
 }
 const goToSecondPage = async () => {
-    await click(button('Go to page 2'))
+    await click(button('Следующая страница'))
     await eventually(() => {
         expect(selectedPage()).toBe(2)
         expect(visibleIds()).toEqual(serverRows.slice(10, 20).map((row) => row.id))
@@ -299,8 +299,8 @@ describe('repair request deletion on a paginated list', () => {
         await confirmDelete()
         const callsBefore = pageCalls().length
 
-        await eventually(() => expect(button('Go to page 1').disabled).toBe(true))
-        await click(button('Go to page 1'))
+        await eventually(() => expect(button('Предыдущая страница').disabled).toBe(true))
+        await click(button('Предыдущая страница'))
         await click(button('Сбросить'))
         await click(button('Применить'))
         expect(selectedPage()).toBe(2)
@@ -1200,4 +1200,34 @@ describe('repair agreement printing from the request list', () => {
         expect(dialogButton('Скачать PDF').disabled).toBe(true)
         expect(api.post).not.toHaveBeenCalled()
     })
+})
+
+it('starts at page one after resizing and uses the new size after deleting the last row', async () => {
+    await renderList(26)
+    expect(container.textContent).toContain('1–10 из 26')
+    await goToSecondPage()
+    const size = container.querySelector('.MuiTablePagination-root [role="combobox"]')
+    await act(async () => size.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })))
+    const options = [...document.querySelectorAll('[role="option"]')]
+    expect(options.map((option) => option.textContent)).toEqual(['10', '25', '50'])
+    await click(options[1])
+    await eventually(() => {
+        expect(visibleIds()).toHaveLength(25)
+        expect(container.textContent).toContain('1–25 из 26')
+    })
+    await click(button('Следующая страница'))
+    await eventually(() => expect(visibleIds()).toEqual([26]))
+    expect(container.textContent).toContain('26–26 из 26')
+    await openDelete(26)
+    await confirmDelete()
+    await eventually(() => expect(container.textContent).toContain('1–25 из 25'))
+    expect(pageCalls()).toEqual([1, 2, 1, 2, 1])
+    expect(button('Следующая страница').disabled).toBe(true)
+})
+
+it('shows the empty range with both navigation buttons disabled', async () => {
+    await renderList(0)
+    await eventually(() => expect(container.textContent).toContain('0–0 из 0'))
+    expect(button('Предыдущая страница').disabled).toBe(true)
+    expect(button('Следующая страница').disabled).toBe(true)
 })

@@ -20,16 +20,16 @@ const filterKey = (filters) =>
 export const additionalServiceKeys = {
     all,
     lists: () => [...all, 'list'],
-    list: (filters, page) => [...additionalServiceKeys.lists(), filterKey(filters), page],
+    list: (filters, page, pageSize = 10) => [...additionalServiceKeys.lists(), filterKey(filters), page, pageSize],
     detail: (id) => [...all, 'detail', String(id)],
     carriers: () => [...all, 'carriers'],
     services_export: (filters) => [...all, 'services_export', filterKey(filters)],
 }
 
-export const useAdditionalServices = (filters, page) =>
+export const useAdditionalServices = (filters, page, pageSize = 10) =>
     useQuery({
-        queryKey: additionalServiceKeys.list(filters, page),
-        queryFn: ({ signal }) => getAdditionalServices(filters, page, signal),
+        queryKey: additionalServiceKeys.list(filters, page, pageSize),
+        queryFn: ({ signal }) => getAdditionalServices(filters, page, signal, pageSize),
     })
 
 export const useAdditionalService = (id) =>

@@ -5,7 +5,6 @@ import {
     Box,
     Collapse,
     Divider,
-    Pagination,
     Table,
     TableBody,
     TableCell,
@@ -21,6 +20,7 @@ import AppSelectField from '../../components/AppSelectField.jsx'
 import DateRangeFields from '../../components/DateRangeFields.jsx'
 import FilterSummary from '../../components/FilterSummary.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
+import RequestListPagination from '../../components/RequestListPagination.jsx'
 import DescriptionTableRow from '../../components/ui/DescriptionTableRow.jsx'
 import ErrorState from '../../components/ui/ErrorState.jsx'
 import RowTooltipsSwitch from '../../components/ui/RowTooltipsSwitch.jsx'
@@ -65,7 +65,6 @@ import {
 import { locationOptions, statusOptions } from './utils/request.form.constants.js'
 import { viewClosingFile } from './utils/viewClosingFile.js'
 
-const PAGE_SIZE = 10
 const STORAGE_KEY = 'repair_requests_filters'
 
 const createDefaults = () => {
@@ -109,6 +108,7 @@ export default function RepairRequestListPage() {
     const location = useLocation()
     const entity = location.state?.entity
     const [page, setPage] = useState(1)
+    const [pageSize, setPageSize] = useState(10)
     const [filtersOpen, setFiltersOpen] = useState(false)
     const [tooltipsEnabled, setTooltipsEnabled] = useRowTooltipsPreference('repairs')
     const [deleteTarget, setDeleteTarget] = useState(null)
@@ -154,12 +154,13 @@ export default function RepairRequestListPage() {
     } = useGetRepairRequests({
         ...filters,
         page,
+        pageSize,
     })
 
     const rows = requestsError ? [] : (repairRequests?.results ?? [])
     const totalCount = repairRequests?.count ?? 0
 
-    const pageCount = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
+    const pageCount = Math.max(1, Math.ceil(totalCount / pageSize))
 
     useEffect(() => {
         if (page <= 1) return
@@ -224,7 +225,7 @@ export default function RepairRequestListPage() {
             return
         }
 
-        const nextPage = Math.min(page, Math.max(1, Math.ceil((totalCount - 1) / PAGE_SIZE)))
+        const nextPage = Math.min(page, Math.max(1, Math.ceil((totalCount - 1) / pageSize)))
 
         try {
             await deleteRepairRequest.mutateAsync(deleteTarget.id)
@@ -619,23 +620,17 @@ export default function RepairRequestListPage() {
                 </Table>
             </TableContainer>
 
-            <Box
-                sx={{
-                    display: 'flex',
-                    justifyContent: 'center',
-                    mt: 2,
+            <RequestListPagination
+                count={repairRequests?.count}
+                page={page}
+                pageSize={pageSize}
+                onChange={(nextPage, nextSize) => {
+                    if (exportInProgress.current) return
+                    setPage(nextPage)
+                    setPageSize(nextSize)
                 }}
-            >
-                <Pagination
-                    page={page}
-                    count={pageCount}
-                    onChange={(_, value) => {
-                        if (exportInProgress.current) return
-                        setPage(value)
-                    }}
-                    disabled={loadingRepairRequests || deleteRepairRequest.isPending || isExporting}
-                />
-            </Box>
+                disabled={loadingRepairRequests || deleteRepairRequest.isPending || isExporting}
+            />
 
             {canPrint && agreementRequest && (
                 <RepairAgreementPrintDialog
