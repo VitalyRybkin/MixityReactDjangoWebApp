@@ -21,6 +21,10 @@ it('prints the new manager and seal for the exported order', async () => {
     await act(() => preparePowerOfAttorneyFile({ id: 27 }))
     expect(loadDocumentSeal).toHaveBeenCalledWith('powers-of-attorney', 27)
     const [[page]] = worker.from.mock.calls
-    expect(page.querySelector('.poa-manager-block').textContent).toContain('Мишенькин Е.А.')
+    for (const label of ['Покупатель', 'Организация', 'Плательщик']) {
+        expect(page.textContent).toContain(`${label}: ООО "А.С.П. ОСНОВА"`)
+    }
+    expect(page.textContent).toContain('195213, г. Санкт-Петербург, пр. Шаумяна, д.46, пом. 61')
+    expect(page.querySelector('.poa-manager-block').textContent).toContain('Мишенькин Е. А.')
     expect(page.querySelector('.poa-stamp img').getAttribute('src')).toBe(src)
 })

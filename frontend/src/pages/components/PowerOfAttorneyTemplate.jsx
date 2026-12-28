@@ -36,6 +36,7 @@ function formatDate(date, addDays = 0) {
 
 // Builds the printable authorization form for an order and its products.
 export default function PowerOfAttorney({ order, sealSrc }) {
+    const organization = 'ООО "А.С.П. ОСНОВА"'
     const products = order.order_products ?? []
 
     return (
@@ -45,7 +46,7 @@ export default function PowerOfAttorney({ order, sealSrc }) {
                     <div>Доверенность № {order.id}</div>
                     <div>Дата: {order.delivery_date}</div>
                     <div>Поставщик: {getName(order.supplier)}</div>
-                    <div>Покупатель: ООО "Авангард"</div>
+                    <div>Покупатель: {organization}</div>
                 </div>
 
                 <h2>ДОВЕРЕННОСТЬ № {order.id}</h2>
@@ -62,15 +63,15 @@ export default function PowerOfAttorney({ order, sealSrc }) {
                 </div>
 
                 <div className="poa-line">
-                    <b>Организация:</b> ООО "Авангард"
+                    <b>Организация:</b> {organization}
                 </div>
 
                 <div className="poa-line">
-                    <b>Плательщик:</b> ООО "Авангард"
+                    <b>Плательщик:</b> {organization}
                 </div>
 
                 <div className="poa-line">
-                    <b>Адрес:</b> 194021, г. Санкт-Петербург, пр. 2-й Муринский, д.38, литер «А», пом. 305
+                    <b>Адрес:</b> 195213, г. Санкт-Петербург, пр. Шаумяна, д.46, пом. 61
                 </div>
 
                 <div className="poa-line">
@@ -121,7 +122,7 @@ export default function PowerOfAttorney({ order, sealSrc }) {
                         <div className="poa-signature-line-wrap">
                             <span>Руководитель</span>
                             <div className="poa-signature-line"></div>
-                            <div className="poa-signature-name">(Мишенькин Е.А.)</div>
+                            <div className="poa-signature-name">(Мишенькин Е. А.)</div>
                         </div>
                     </div>
 
