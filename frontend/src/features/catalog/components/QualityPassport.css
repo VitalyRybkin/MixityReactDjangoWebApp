@@ -1,3 +1,5 @@
+@import '../../../styles/documentSeal.css';
+
 /* Печатная форма; внешний вид не зависит от темы MUI. */
 .qp-page,
 .qp-page * {
@@ -155,19 +157,12 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-top: 1mm;
+    margin-top: 9.86mm;
     font-size: 10.3pt;
 }
 
 .qp-signature span {
-    padding-top: 22mm;
-}
-
-/* Same 40 mm outer ring as the repair agreement. */
-.qp-seal {
-    width: 58.25mm;
-    height: 58.25mm;
-    object-fit: contain;
+    padding-top: 16mm;
 }
 
 @media print {

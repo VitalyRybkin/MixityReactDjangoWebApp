@@ -1,3 +1,5 @@
+@import '../../styles/documentSeal.css';
+
 /* Styles the printable power-of-attorney page, product table, signatures, and stamp. */
 
 .poa-page {
@@ -118,12 +120,7 @@
 
 .poa-stamp {
     position: absolute;
-    left: 25mm;
-    top: 0;
-}
-
-.poa-stamp img {
-    width: 58.25mm;
-    height: 58.25mm;
-    object-fit: contain;
+    left: 24.5mm;
+    /* Compensate for the shorter box and lower its centre another 3 mm. */
+    top: 8.86mm;
 }

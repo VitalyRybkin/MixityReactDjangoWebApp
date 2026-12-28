@@ -1,0 +1,11 @@
+/* Match the agreement PDF. The visible ring spans 519 x 584 units
+   in a 604 x 604 box including the signature and transparent edges. */
+.qp-signature .qp-seal,
+.poa-stamp img {
+    display: block;
+    width: calc(45mm * 604 / 519);
+    height: calc(45mm * 604 / 584);
+    max-width: none;
+    flex-shrink: 0;
+    object-fit: fill;
+}
