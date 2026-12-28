@@ -112,14 +112,18 @@
 
 .poa-manager-block {
     position: relative;
+    break-inside: avoid;
+    padding: 14mm 0 7mm;
 }
 
 .poa-stamp {
     position: absolute;
-    left: 120px;
-    top: -45px;
+    left: 25mm;
+    top: 0;
 }
 
 .poa-stamp img {
-    width: 250px;
+    width: 58.25mm;
+    height: 58.25mm;
+    object-fit: contain;
 }

@@ -35,7 +35,7 @@ function formatDate(date, addDays = 0) {
 }
 
 // Builds the printable authorization form for an order and its products.
-export default function PowerOfAttorney({ order }) {
+export default function PowerOfAttorney({ order, sealSrc }) {
     const products = order.order_products ?? []
 
     return (
@@ -121,12 +121,12 @@ export default function PowerOfAttorney({ order }) {
                         <div className="poa-signature-line-wrap">
                             <span>Руководитель</span>
                             <div className="poa-signature-line"></div>
-                            <div className="poa-signature-name">(Рыбкин В.Л.)</div>
+                            <div className="poa-signature-name">(Мишенькин Е.А.)</div>
                         </div>
                     </div>
 
                     <div className="poa-stamp">
-                        <img src="/images/facsimile.png" alt="" />
+                        <img src={sealSrc} alt="" />
                     </div>
                 </div>
 

@@ -38,7 +38,7 @@ function splitDesignation(value) {
     return { description: formattedDescription, standard }
 }
 
-export default function QualityPassportTemplate({ passport }) {
+export default function QualityPassportTemplate({ passport, sealSrc }) {
     const specifications = passport.specifications ?? []
     const designation = splitDesignation(findSpec(specifications, 'Условное обозначение'))
     const technicalConditions = findSpec(specifications, 'ТУ')
@@ -111,6 +111,7 @@ export default function QualityPassportTemplate({ passport }) {
 
             <footer className="qp-signature">
                 <span>Главный технолог</span>
+                <img className="qp-seal" src={sealSrc} alt="" />
                 <span>Мишенькин Е. А.</span>
             </footer>
         </article>

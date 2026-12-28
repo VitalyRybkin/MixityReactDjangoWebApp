@@ -154,8 +154,20 @@
 .qp-signature {
     display: flex;
     justify-content: space-between;
-    margin-top: 9mm;
+    align-items: center;
+    margin-top: 1mm;
     font-size: 10.3pt;
+}
+
+.qp-signature span {
+    padding-top: 22mm;
+}
+
+/* Same 40 mm outer ring as the repair agreement. */
+.qp-seal {
+    width: 58.25mm;
+    height: 58.25mm;
+    object-fit: contain;
 }
 
 @media print {
