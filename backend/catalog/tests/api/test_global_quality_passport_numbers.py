@@ -118,20 +118,38 @@ class GlobalPassportNumberTests(TestLoggerMixin, APITestCase):
             self.assertIsNone(state["passport"])
         previous_passport(self.ep, MAX_PASSPORT_NUMBER - 1, "12.433", 4)
         self.assertEqual(
-            self.state(self.sg, "catalog")["suggested_next_passport_number"],
+            self.state(self.ep, "catalog")["suggested_next_passport_number"],
             MAX_PASSPORT_NUMBER,
         )
         previous_passport(self.ep, MAX_PASSPORT_NUMBER, "12.435", 3)
         for source in ("catalog", "order"):
             self.assertIsNone(
-                self.state(self.sg, source)["suggested_next_passport_number"]
+                self.state(self.ep, source)["suggested_next_passport_number"]
+            )
+            self.assertEqual(
+                self.state(self.sg, source)["suggested_next_passport_number"], 1
             )
         self._logger_success(
             "Number suggestion",
             "Empty sequence starts at 1 and stops at the integer limit",
         )
 
-    def test_both_issuance_paths_share_the_global_maximum(self) -> None:
+    def test_suggestions_follow_the_latest_issue_for_each_product(self) -> None:
+        previous_passport(self.sg, 610355, "2.036", 6)
+        previous_passport(self.ep, 490000, "21.117", 5)
+        previous_passport(self.ep, 481151, "21.118", 4)
+        winter = bulk_product()
+        previous_passport(winter, 45089, "29.089", 3)
+        for source in ("catalog", "order"):
+            for product, expected in (
+                (self.ep, 481152),
+                (winter, 45090),
+                (self.sg, 610356),
+            ):
+                state = self.state(product, source)
+                self.assertEqual(state["suggested_next_passport_number"], expected)
+
+    def test_both_issuance_paths_skip_taken_numbers(self) -> None:
         self._logger_header(
             "GLOBAL QUALITY PASSPORT NUMBERS: ISSUE THROUGH CATALOG AND ORDERS"
         )
@@ -183,8 +201,8 @@ class GlobalPassportNumberTests(TestLoggerMixin, APITestCase):
         self.assertEqual(state["suggested_next_passport_number"], 547)
         self.assertEqual(state["passport"]["batch_number"], "12.433")
         self._logger_success(
-            "Shared numbering",
-            "Both paths advance the same sequence and report conflicts",
+            "Unique numbers",
+            "Both paths skip occupied numbers and report conflicts",
         )
 
     def test_manual_duplicate_has_number_field_error(self) -> None:
@@ -215,7 +233,7 @@ class GlobalPassportNumberTests(TestLoggerMixin, APITestCase):
         response = self.catalog_issue(sg, issue_payload(sg, 545, "12.433"))
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(
-            self.state(self.sg, "catalog")["suggested_next_passport_number"], 551
+            self.state(self.sg, "catalog")["suggested_next_passport_number"], 546
         )
         self._logger_success(
             "HTTP 201",
