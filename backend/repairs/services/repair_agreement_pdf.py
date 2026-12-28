@@ -277,15 +277,14 @@ class _SealedSignature(Flowable):
         # Keep the right edge of the ring inside the printed signature line.
         self.seal_x = line_width - self.seal.drawWidth * 541 / 604 - 3
         self.underline_depth = signature.style.fontSize + 1.5
-        # Place the ring centre 10.4 mm above the line, 3 mm lower than before.
-        height_above_underline = self.seal.drawHeight / 2 + 10.4 * mm
-        self.height_below_underline = self.seal.drawHeight - height_above_underline
-        self.top_padding = max(0, height_above_underline - self.underline_depth)
+        # Centre the outer ring on the printed signature line.
+        self.half_seal_height = self.seal.drawHeight / 2
+        self.top_padding = max(0, self.half_seal_height - self.underline_depth)
 
     def wrap(self, availWidth: float, availHeight: float) -> tuple[float, float]:
         self.width, signature_height = self.signature.wrap(availWidth, availHeight)
         self.bottom_padding = max(
-            0, self.underline_depth + self.height_below_underline - signature_height
+            0, self.underline_depth + self.half_seal_height - signature_height
         )
         self.height = signature_height + self.bottom_padding
         return self.width, self.height
@@ -294,7 +293,7 @@ class _SealedSignature(Flowable):
         self.signature.drawOn(self.canv, 0, self.bottom_padding)
         underline_y = self.height - self.underline_depth
         self.seal.drawOn(
-            self.canv, self.seal_x, underline_y - self.height_below_underline
+            self.canv, self.seal_x, underline_y - self.half_seal_height
         )
 
 
@@ -330,15 +329,8 @@ def _signature_table(
         sealed_signature = _SealedSignature(claimant_paragraph, seal)
         claimant_signature = sealed_signature
         seal_padding = sealed_signature.top_padding
-        if has_positions:
-            signature_padding = max(0, seal_padding - 2 * body.leading) * (2 / 3)
-            # Keep the seal clear of the requisites as it overlaps the title row.
-            position_padding = max(
-                position_padding,
-                seal_padding - position_style.leading - signature_padding + 6,
-            )
-        else:
-            signature_padding += seal_padding
+        # Leave space for the upper half of the seal below the signer's title.
+        signature_padding += seal_padding + (2 * mm if has_positions else 0)
     return Table(
         [
             [
