@@ -46,7 +46,9 @@ class DocumentSealTests(APITestCase):
         self.assertEqual(self.client.get(self.poa_url).content, self.path.read_bytes())
         self.assertEqual(self.client.get(self.passport_url).status_code, 404)
         OrderItemFactory.create(
-            order=self.order, product=self.passport.product, quality_passport=self.passport
+            order=self.order,
+            product=self.passport.product,
+            quality_passport=self.passport,
         )
         self.assertEqual(self.client.get(self.passport_url).status_code, 200)
         Order.objects.filter(pk=self.order.pk).update(status=Order.Status.DRAFT)
@@ -60,6 +62,12 @@ class DocumentSealTests(APITestCase):
         self.assertEqual(self.client.get(self.poa_url).status_code, 400)
 
     def test_client_seal_flag_depends_on_signer(self) -> None:
-        for name, eligible in (("МИШЕНЬКИН Е.А.", True), ("Мишенькина", False), ("", False)):
+        for name, eligible in (
+            ("МИШЕНЬКИН Е.А.", True),
+            ("Мишенькина", False),
+            ("", False),
+        ):
             client = Client(signer_name=name)
-            self.assertEqual(ClientListSerializer().get_has_agreement_seal(client), eligible)
+            self.assertEqual(
+                ClientListSerializer().get_has_agreement_seal(client), eligible
+            )

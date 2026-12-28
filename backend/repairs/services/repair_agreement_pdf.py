@@ -292,9 +292,7 @@ class _SealedSignature(Flowable):
     def draw(self) -> None:
         self.signature.drawOn(self.canv, 0, self.bottom_padding)
         underline_y = self.height - self.underline_depth
-        self.seal.drawOn(
-            self.canv, self.seal_x, underline_y - self.half_seal_height
-        )
+        self.seal.drawOn(self.canv, self.seal_x, underline_y - self.half_seal_height)
 
 
 def _signature_table(
