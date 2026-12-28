@@ -152,13 +152,13 @@ doctor:
 #   make test app=repairs
 #   make test app=order/tests/test_order_upd.py
 test:
-	uv run pytest --ds=backend.settings -rs $(if $(app),$(app),)
+	$(UV) -m pytest --ds=backend.settings -rs $(if $(app),$(app),)
 
 # Use a disposable PostgreSQL instance. The Redis tests start private servers.
 test-notifications-integration:
 	redis-server --version
 	docker compose version
-	MIXITY_TEST_REDIS=1 uv run python -m pytest --ds=repairs.tests.postgres_settings \
+	MIXITY_TEST_REDIS=1 $(UV) -m pytest --ds=repairs.tests.postgres_settings \
 		-p notifications.tests.integration -rs notifications
 
 # Coverage for the whole backend or one app.
@@ -166,7 +166,7 @@ test-notifications-integration:
 #   make test-cov
 #   make test-cov app=repairs
 test-cov:
-	uv run pytest --ds=backend.settings -rs \
+	$(UV) -m pytest --ds=backend.settings -rs \
 		$(if $(app),$(app),) \
 		--cov=$(if $(app),$(app),.) \
 		--cov-report=term-missing

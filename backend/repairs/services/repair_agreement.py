@@ -1,16 +1,13 @@
-import re
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from io import BytesIO
-from pathlib import Path
 from typing import Literal, overload
 
 from django.db import transaction
 from django.shortcuts import get_object_or_404
-from PIL import Image
 from rest_framework.exceptions import ValidationError
 
+from common.services.seals import has_mishenkin_seal, read_mishenkin_seal
 from order.models import Client, ConstructionObject, Customer, RentalContract
 from repairs.models.repair_request import RepairRequest
 from repairs.services.agreement_numbering import reserve_agreement_number
@@ -18,23 +15,14 @@ from repairs.services.repair_agreement_pdf import render_agreement_pdf
 from repairs.services.repair_request_context import repair_context_errors
 
 KOPECK = Decimal("0.01")
-COMPANY_SEAL_PATH = Path(__file__).resolve().parents[1] / "seals" / "mishenkin.png"
 
 
 def _company_seal(signer_name: str) -> bytes:
-    if not re.search(r"\bМишенькин\b", signer_name, re.IGNORECASE):
+    if not has_mishenkin_seal(signer_name):
         raise ValidationError(
             {"with_seal": "Печать доступна только для подписанта Мишенькина."}
         )
-    try:
-        seal = COMPANY_SEAL_PATH.read_bytes()
-        with Image.open(BytesIO(seal), formats=["PNG"]) as image:
-            image.load()
-    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
-        raise ValidationError(
-            {"with_seal": "Файл печати mishenkin.png отсутствует или повреждён."}
-        ) from exc
-    return seal
+    return read_mishenkin_seal()
 
 
 @dataclass(frozen=True)

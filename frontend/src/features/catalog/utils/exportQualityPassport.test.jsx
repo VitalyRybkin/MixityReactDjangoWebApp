@@ -2,9 +2,11 @@ import { act } from 'react'
 
 import { expect, it, vi } from 'vitest'
 
+import { loadDocumentSeal } from '../../../utils/documentSeal.js'
 import { exportQualityPassport } from './exportQualityPassport.jsx'
 
 const { html2pdf } = vi.hoisted(() => ({ html2pdf: vi.fn() }))
+vi.mock('../../../utils/documentSeal.js', () => ({ loadDocumentSeal: vi.fn(async () => 'data:image/png;base64,AA==') }))
 vi.mock('html2pdf.js', () => ({ default: html2pdf }))
 
 it.each(['28.345', '28.340', '29.000'])(
@@ -34,6 +36,8 @@ it.each(['28.345', '28.340', '29.000'])(
         ))
 
         const [[page]] = worker.from.mock.calls
+        expect(loadDocumentSeal).toHaveBeenCalledWith('quality-passports', 42)
+        expect(page.querySelector('.qp-seal').getAttribute('src')).toBe('data:image/png;base64,AA==')
         expect(page.querySelector('h1').textContent).toBe('ПАСПОРТ КАЧЕСТВА № 54672')
         expect([...page.querySelectorAll('dd')].map((value) => value.textContent)).toContain(batch)
         expect(worker.set).toHaveBeenCalledWith(expect.objectContaining({ filename }))

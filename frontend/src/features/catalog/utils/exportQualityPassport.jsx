@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client'
 
 import html2pdf from 'html2pdf.js'
 
+import { loadDocumentSeal } from '../../../utils/documentSeal.js'
+
 import QualityPassportTemplate from '../components/QualityPassportTemplate.jsx'
 
 // Имя файла строим по данным паспорта, а не по названию в шапке.
@@ -78,8 +80,9 @@ export async function exportQualityPassport(
     let completed = false
 
     try {
+        const sealSrc = await loadDocumentSeal('quality-passports', passport.id)
         flushSync(() => {
-            root.render(<QualityPassportTemplate passport={passport} />)
+            root.render(<QualityPassportTemplate passport={passport} sealSrc={sealSrc} />)
         })
 
         if (document.fonts?.ready) {

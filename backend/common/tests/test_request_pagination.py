@@ -15,7 +15,10 @@ class TestRequestListPagination(SimpleTestCase):
                     APIRequestFactory().get("/", {"page": 2, "page_size": size})
                 )
                 paginator = RequestListPagination()
-                rows = paginator.paginate_queryset(range(101), request)
+                # Django accepts sequences, but DRF stubs require a QuerySet.
+                rows = paginator.paginate_queryset(
+                    range(101), request  # type: ignore[arg-type]
+                )
                 self.assertEqual(rows, list(range(size, size * 2)))
                 response = paginator.get_paginated_response(rows)
                 self.assertEqual(response.data["count"], 101)
@@ -30,4 +33,6 @@ class TestRequestListPagination(SimpleTestCase):
         ):
             with self.subTest(params=params):
                 request = Request(APIRequestFactory().get("/", params))
-                self.assertEqual(RequestListPagination().get_page_size(request), expected)
+                self.assertEqual(
+                    RequestListPagination().get_page_size(request), expected
+                )

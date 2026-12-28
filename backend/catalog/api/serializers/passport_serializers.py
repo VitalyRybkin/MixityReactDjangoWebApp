@@ -140,7 +140,10 @@ class QualityPassportStateSerializer(serializers.Serializer):
         min_value=1,
         max_value=MAX_PASSPORT_NUMBER,
         allow_null=True,
-        help_text="Global maximum passport number plus one, or null when the integer range is exhausted.",
+        help_text=(
+            "First free number after this product's latest passport, starting "
+            "at 1 for a new product. Null if the integer range is exhausted."
+        ),
     )
     passport = QualityPassportSummarySerializer(allow_null=True)
     latest_passport_id = serializers.IntegerField(allow_null=True)

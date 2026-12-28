@@ -140,7 +140,7 @@ def credentials():
     required = [
         ".env.docker",
         "credentials/seed_users.json",
-        "repairs/seals/mishenkin.png",
+        "credentials/seals/mishenkin.png",
         "credentials/notifications/app.env",
         "credentials/notifications/redis_password",
     ]
