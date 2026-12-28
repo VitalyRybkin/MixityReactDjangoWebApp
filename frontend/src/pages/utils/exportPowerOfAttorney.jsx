@@ -5,6 +5,8 @@ import { createRoot } from 'react-dom/client'
 
 import html2pdf from 'html2pdf.js'
 
+import { loadDocumentSeal } from '../../utils/documentSeal.js'
+
 import PowerOfAttorneyTemplate from '../components/PowerOfAttorneyTemplate'
 
 // Reads an assigned driver's name and ignores empty placeholder values.
@@ -45,15 +47,12 @@ export async function preparePowerOfAttorneyFile(order) {
     document.body.appendChild(container)
     const root = createRoot(container)
     try {
+        const sealSrc = await loadDocumentSeal('powers-of-attorney', order.id)
         flushSync(
             // Mounts the template synchronously before PDF capture.
-            () => root.render(<PowerOfAttorneyTemplate order={order} />),
+            () => root.render(<PowerOfAttorneyTemplate order={order} sealSrc={sealSrc} />),
         )
         if (document.fonts?.ready) await document.fonts.ready
-        await new Promise(
-            // Allows the rendered template to settle before capture.
-            (resolve) => setTimeout(resolve, 300),
-        )
 
         const poaPage = container.querySelector('.poa-page')
         if (!poaPage) throw new Error(`Не найден шаблон доверенности заявки № ${order.id}`)

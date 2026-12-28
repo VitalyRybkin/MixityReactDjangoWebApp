@@ -25,6 +25,7 @@ from catalog.api.serializers.prodcut_specification_serializer import (
     ProductSpecificationReadSerializer,
 )
 from catalog.models import Product, ProductSpecification, QualityPassport
+from catalog.services.passport_access import readable_passports
 from catalog.services.quality_passport_delete import QualityPassportDeleteService
 from catalog.services.quality_passport_issue import QualityPassportIssueService
 from catalog.services.quality_passport_state import QualityPassportStateService
@@ -33,7 +34,7 @@ from core.openapi.base_views import (
     BaseCreateAPIView,
     BaseRetrieveAPIView,
 )
-from order.models import Order, OrderItem
+from order.models import Order
 
 
 class QualityPassportStateAPIView(generics.GenericAPIView):
@@ -146,18 +147,7 @@ class QualityPassportRetrieveAPIView(BaseRetrieveAPIView):
 
     def get_queryset(self) -> QuerySet[QualityPassport]:
         queryset = super().get_queryset()
-        user = self.request.user
-
-        if user.has_perm("catalog.view_qualitypassport"):
-            return queryset
-
-        if user.has_perm("order.export_order"):
-            exported_passports = OrderItem.objects.filter(
-                order__status=Order.Status.CREATED,
-            ).values("quality_passport_id")
-            return queryset.filter(pk__in=exported_passports)
-
-        raise PermissionDenied()
+        return readable_passports(queryset, self.request.user)
 
     @extend_schema(
         operation_id="deleteQualityPassport",

@@ -262,30 +262,29 @@ class _SealedSignature(Flowable):
     def __init__(self, signature: Paragraph, seal: bytes) -> None:
         super().__init__()
         self.signature = signature
-        # The outer ring of mishenkin.png spans 103 of the 150 image pixels.
-        image_width = 40 * mm * 150 / 103
+        # On the current PNG the outer ring spans 519 x 584 units in a
+        # 604 x 604 print box. Match the two browser templates at 45 mm.
+        diameter = 45 * mm
         self.seal = Image(
-            BytesIO(seal), width=image_width, height=image_width, kind="bound"
+            BytesIO(seal),
+            width=diameter * 604 / 519,
+            height=diameter * 604 / 584,
+            kind="direct",
         )
         line_width = pdfmetrics.stringWidth(
             SIGNATURE_LINE, signature.style.fontName, signature.style.fontSize
         )
         # Keep the right edge of the ring inside the printed signature line.
-        self.seal_x = line_width - self.seal.drawWidth * 124 / 150 - 3
+        self.seal_x = line_width - self.seal.drawWidth * 541 / 604 - 3
         self.underline_depth = signature.style.fontSize + 1.5
-        # The handwritten signature ends near 73% of the way down this PNG.
-        height_above_underline = self.seal.drawHeight * 0.73
-        self.height_below_underline = self.seal.drawHeight - height_above_underline
-        # The PNG's blank top margin can extend into the padding below the title.
-        self.top_padding = max(
-            0,
-            height_above_underline - self.underline_depth - self.seal.drawHeight * 0.14,
-        )
+        # Centre the outer ring on the printed signature line.
+        self.half_seal_height = self.seal.drawHeight / 2
+        self.top_padding = max(0, self.half_seal_height - self.underline_depth)
 
     def wrap(self, availWidth: float, availHeight: float) -> tuple[float, float]:
         self.width, signature_height = self.signature.wrap(availWidth, availHeight)
         self.bottom_padding = max(
-            0, self.underline_depth + self.height_below_underline - signature_height
+            0, self.underline_depth + self.half_seal_height - signature_height
         )
         self.height = signature_height + self.bottom_padding
         return self.width, self.height
@@ -293,9 +292,7 @@ class _SealedSignature(Flowable):
     def draw(self) -> None:
         self.signature.drawOn(self.canv, 0, self.bottom_padding)
         underline_y = self.height - self.underline_depth
-        self.seal.drawOn(
-            self.canv, self.seal_x, underline_y - self.height_below_underline
-        )
+        self.seal.drawOn(self.canv, self.seal_x, underline_y - self.half_seal_height)
 
 
 def _signature_table(
@@ -330,15 +327,8 @@ def _signature_table(
         sealed_signature = _SealedSignature(claimant_paragraph, seal)
         claimant_signature = sealed_signature
         seal_padding = sealed_signature.top_padding
-        if has_positions:
-            signature_padding = max(0, seal_padding - 2 * body.leading) * (2 / 3)
-            # Keep the seal clear of the requisites as it overlaps the title row.
-            position_padding = max(
-                position_padding,
-                seal_padding - position_style.leading - signature_padding + 6,
-            )
-        else:
-            signature_padding += seal_padding
+        # Leave space for the upper half of the seal below the signer's title.
+        signature_padding += seal_padding + (2 * mm if has_positions else 0)
     return Table(
         [
             [

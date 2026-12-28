@@ -38,7 +38,7 @@ function splitDesignation(value) {
     return { description: formattedDescription, standard }
 }
 
-export default function QualityPassportTemplate({ passport }) {
+export default function QualityPassportTemplate({ passport, sealSrc }) {
     const specifications = passport.specifications ?? []
     const designation = splitDesignation(findSpec(specifications, 'Условное обозначение'))
     const technicalConditions = findSpec(specifications, 'ТУ')
@@ -52,9 +52,9 @@ export default function QualityPassportTemplate({ passport }) {
     return (
         <article className="qp-page">
             <header className="qp-company">
-                <div className="qp-company-name">ООО «Авангард»</div>
-                <div>пр. 2-й Муринский, д. 38 • Санкт-Петербург, Россия, 194021</div>
-                <div>Электронная почта: rybkin@mixity.ru</div>
+                <div className="qp-company-name">ООО «A.С.П. Основа»</div>
+                <div>195213, г. Санкт-Петербург, пр. Шаумяна, д.46, пом. 61</div>
+                <div>Электронная почта: info@biznesstroy.net</div>
                 <div>Веб-адрес: www.mixity.ru</div>
             </header>
 
@@ -111,7 +111,8 @@ export default function QualityPassportTemplate({ passport }) {
 
             <footer className="qp-signature">
                 <span>Главный технолог</span>
-                <span>Рыбкин В. Л.</span>
+                <img className="qp-seal" src={sealSrc} alt="" />
+                <span>Мишенькин Е. А.</span>
             </footer>
         </article>
     )

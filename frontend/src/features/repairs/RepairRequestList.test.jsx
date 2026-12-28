@@ -185,7 +185,7 @@ beforeEach(() => {
     })
     respondToClients = () => [
         { id: 12, name: 'Активный клиент', isActive: true },
-        { id: 13, name: 'Другой активный клиент', isActive: true },
+        { id: 13, name: 'Другой активный клиент', isActive: true, has_agreement_seal: true },
         { id: 40, name: 'Чужой архивный клиент', isActive: false },
     ]
     vi.mocked(api.get).mockImplementation(async (url, config) => {
@@ -1041,6 +1041,23 @@ describe('repair agreement printing from the request list', () => {
         )
     })
 
+    it('allows opting out of a saved signer seal and resets on claimant changes', async () => {
+        enablePrinting()
+        respondToDetail = () => savedAgreement(13, 'Другой активный клиент')
+        await renderList(1, { rebillable: true })
+        await openPrint()
+        await waitForClaimants()
+        const seal = () => dialog().querySelector('input[type="checkbox"]')
+        expect(seal().checked).toBe(true)
+        await click(seal())
+        expect(seal().checked).toBe(false)
+        await pickClaimant('Активный клиент')
+        expect(seal().checked).toBe(false)
+        expect(seal().disabled).toBe(true)
+        await pickClaimant('Другой активный клиент')
+        expect(seal().checked).toBe(true)
+    })
+
     it('downloads one PDF, locks all close paths while pending, then refreshes list and detail', async () => {
         enablePrinting()
         respondToDetail = () => savedAgreement()
@@ -1051,7 +1068,7 @@ describe('repair agreement printing from the request list', () => {
         await waitForClaimants()
         await changeAgreementDate('2026-12-03')
         await pickClaimant('Другой активный клиент')
-        await click(dialog().querySelector('input[type="checkbox"]'))
+        expect(dialog().querySelector('input[type="checkbox"]').checked).toBe(true)
         const callsBefore = pageCalls().length
         const form = dialog().querySelector('form')
         await act(async () => {

@@ -12,6 +12,7 @@ from core.openapi.base_views import (
 )
 from order.models import Client
 from order.serializers.client_serializers import (
+    ClientListSerializer,
     ClientRequisitesSerializer,
     ClientSerializer,
 )
@@ -24,12 +25,12 @@ class ClientListCreateAPIView(BaseListCreateAPIView):
 
     resource_name = "Client"
     schema_tags = ["Client"]
-    read_serializer_class = ClientSerializer
+    read_serializer_class = ClientListSerializer
     write_serializer_class = ClientRequisitesSerializer
     create_response_serializer_class = ClientRequisitesSerializer
     queryset = Client.objects.active()
 
-    serializer_class = ClientSerializer
+    serializer_class = ClientListSerializer
 
     def get_serializer_class(self) -> type[ClientSerializer]:
         if self.request.method == "POST":
