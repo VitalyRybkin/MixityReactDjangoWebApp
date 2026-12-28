@@ -3,9 +3,9 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from io import BytesIO
-from pathlib import Path
 from typing import Literal, overload
 
+from django.conf import settings
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from PIL import Image
@@ -18,7 +18,6 @@ from repairs.services.repair_agreement_pdf import render_agreement_pdf
 from repairs.services.repair_request_context import repair_context_errors
 
 KOPECK = Decimal("0.01")
-COMPANY_SEAL_PATH = Path(__file__).resolve().parents[1] / "seals" / "mishenkin.png"
 
 
 def _company_seal(signer_name: str) -> bytes:
@@ -27,7 +26,7 @@ def _company_seal(signer_name: str) -> bytes:
             {"with_seal": "Печать доступна только для подписанта Мишенькина."}
         )
     try:
-        seal = COMPANY_SEAL_PATH.read_bytes()
+        seal = (settings.SEALS_DIR / "mishenkin.png").read_bytes()
         with Image.open(BytesIO(seal), formats=["PNG"]) as image:
             image.load()
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:

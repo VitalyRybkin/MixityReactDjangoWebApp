@@ -146,7 +146,7 @@ class TestRepairAgreementAPI(TestLoggerMixin, APITestCase):
             path = Path(directory) / "mishenkin.png"
             Image.new("RGBA", (30, 20), (0, 0, 255, 128)).save(path)
             with (
-                patch("repairs.services.repair_agreement.COMPANY_SEAL_PATH", path),
+                self.settings(SEALS_DIR=path.parent),
                 patch(
                     "repairs.services.repair_agreement.reserve_agreement_number",
                     return_value=(self.repair, 42),
@@ -203,7 +203,7 @@ class TestRepairAgreementAPI(TestLoggerMixin, APITestCase):
     def test_requested_seal_rejects_other_signers_and_unavailable_png(self) -> None:
         with TemporaryDirectory() as directory:
             path = Path(directory) / "mishenkin.png"
-            with patch("repairs.services.repair_agreement.COMPANY_SEAL_PATH", path):
+            with self.settings(SEALS_DIR=path.parent):
                 payload = {**self.payload, "with_seal": True}
                 Image.new("RGB", (10, 10)).save(path)
                 response = self.client.post(self.url, payload, format="json")
