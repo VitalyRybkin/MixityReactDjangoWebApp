@@ -69,7 +69,7 @@ class DeploymentTests(unittest.TestCase):
         for name in (
             ".env.docker",
             "credentials/seed_users.json",
-            "repairs/seals/mishenkin.png",
+            "credentials/seals/mishenkin.png",
             "credentials/notifications/app.env",
             "credentials/notifications/redis_password",
         ):
@@ -1168,6 +1168,14 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(next(Path.cwd().glob("*/database.dump")).read_bytes(), self.dump)
         self.assertTrue(any(a[-2:] == ("migrate", "--check") for a in self.calls))
         self.assertEqual([call.args for call in self.health.call_args_list], [(False,), (True,)])
+
+    def test_legacy_seal_alone_does_not_pass_preflight(self):
+        seal = Path("backend/credentials/seals/mishenkin.png")
+        legacy = Path("backend/repairs/seals/mishenkin.png")
+        legacy.parent.mkdir(parents=True, exist_ok=True)
+        seal.rename(legacy)
+        with self.assertRaisesRegex(release.ReleaseError, "credentials/seals/mishenkin"):
+            release.credentials()
 
     def test_preflight_stops_before_checkout(self):
         with self.assertRaises(release.ReleaseError):

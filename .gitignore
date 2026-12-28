@@ -24,6 +24,7 @@ backend/.coverage
 backend/htmlcov/
 backend/.cache/
 backend/local_settings.py
+/.junie/
 
 
 # ---- uv ----

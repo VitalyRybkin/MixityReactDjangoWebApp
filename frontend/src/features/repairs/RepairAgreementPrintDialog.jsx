@@ -36,7 +36,7 @@ function RegularRepairAgreementDialog({ request, onClose, onPrinted }) {
     const savedClaimantId = request.agreement_claimant == null ? '' : String(request.agreement_claimant)
     const [agreementDate, setAgreementDate] = useState(() => request.agreement_date || formatDate(new Date()))
     const [claimantId, setClaimantId] = useState(savedClaimantId)
-    const [withSeal, setWithSeal] = useState(false)
+    const [sealOverride, setSealOverride] = useState(null)
     const [error, setError] = useState('')
     const [claimantError, setClaimantError] = useState('')
     const submitting = useRef(false)
@@ -45,6 +45,10 @@ function RegularRepairAgreementDialog({ request, onClose, onPrinted }) {
 
     const clients = useGetClients({ refetchOnMount: 'always', retry: false })
     const loadingClients = clients.isPending || (clients.isFetching && !clients.isFetchedAfterMount)
+    const selectedClient = clients.data?.find((client) => String(client.id) === claimantId)
+    const hasSeal = selectedClient?.has_agreement_seal
+        ?? (claimantId === savedClaimantId && request.agreement_claimant_has_seal === true)
+    const withSeal = hasSeal && (sealOverride ?? true)
     const activeClients = (loadingClients || clients.isError ? [] : (clients.data ?? []))
         .filter((client) => client.isActive !== false)
         .map((client) => ({ id: String(client.id), name: client.name }))
@@ -64,6 +68,7 @@ function RegularRepairAgreementDialog({ request, onClose, onPrinted }) {
         options.some((client) => client.id === claimantId)
 
     const handleClaimantChange = (nextValue) => {
+        if (nextValue !== claimantId) setSealOverride(null)
         setClaimantId(nextValue)
         setClaimantError('')
     }
@@ -172,11 +177,11 @@ function RegularRepairAgreementDialog({ request, onClose, onPrinted }) {
                     </Stack>
                     <FormControlLabel
                         label="С печатью"
-                        disabled={pending}
+                        disabled={pending || loadingClients || !hasSeal}
                         control={
                             <Checkbox
                                 checked={withSeal}
-                                onChange={(event) => setWithSeal(event.target.checked)}
+                                onChange={(event) => setSealOverride(event.target.checked)}
                             />
                         }
                     />

@@ -3,6 +3,7 @@ from decimal import Decimal, localcontext
 from django.db import transaction
 from rest_framework import serializers
 
+from common.services.seals import has_mishenkin_seal
 from notifications.services.business_events import notify_request_created
 from order.models import ConstructionObject
 from order.models.rental_contract import RentalContract
@@ -137,6 +138,15 @@ class RepairRequestReadSerializer(RepairRequestFinancialSerializer):
     request_files = RepairRequestFileReadSerializer(many=True, read_only=True)
     closing_files = RepairClosingFileReadSerializer(many=True, read_only=True)
     specifications = RepairSpecificationReadSerializer(many=True, read_only=True)
+    agreement_claimant_has_seal = serializers.SerializerMethodField()
+
+    def get_agreement_claimant_has_seal(self, obj: RepairRequest) -> bool:
+        # A previously selected claimant may no longer be in the active list.
+        return bool(
+            obj.agreement_claimant
+            and has_mishenkin_seal(obj.agreement_claimant.signer_name)
+        )
+
     agreement_claimant_name = serializers.CharField(
         source="agreement_claimant.name",
         read_only=True,
@@ -153,6 +163,7 @@ class RepairRequestReadSerializer(RepairRequestFinancialSerializer):
             "specifications",
             *AGREEMENT_METADATA_FIELDS,
             "agreement_claimant_name",
+            "agreement_claimant_has_seal",
         ]
         read_only_fields = AGREEMENT_METADATA_FIELDS
 

@@ -2,7 +2,6 @@
 
 from decimal import Decimal
 
-from django.db.models import Max
 from rest_framework.exceptions import ValidationError
 
 from catalog.models import Product, ProductUnit, QualityPassport
@@ -13,6 +12,24 @@ from order.models import Order, OrderItem
 
 class QualityPassportStateService:
     """Calculate passport state without changing orders or passport assignments."""
+
+    @staticmethod
+    def _suggest_number(latest: QualityPassport | None) -> int | None:
+        """Start after this product's latest issue and skip globally taken numbers."""
+        candidate = latest.number + 1 if latest is not None else 1
+        if candidate > MAX_PASSPORT_NUMBER:
+            return None
+
+        taken = (
+            QualityPassport.objects.filter(number__gte=candidate)
+            .order_by("number")
+            .values_list("number", flat=True)
+        )
+        for number in taken.iterator(chunk_size=64):
+            if number != candidate:
+                break
+            candidate += 1
+        return candidate if candidate <= MAX_PASSPORT_NUMBER else None
 
     @staticmethod
     def quantity_tons(product: Product, quantity: Decimal) -> Decimal:
@@ -91,12 +108,7 @@ class QualityPassportStateService:
             else latest
         )
 
-        maximum_number = (
-            QualityPassport.objects.aggregate(maximum=Max("number"))["maximum"] or 0
-        )
-        suggestion = (
-            maximum_number + 1 if maximum_number < MAX_PASSPORT_NUMBER else None
-        )
+        suggestion = cls._suggest_number(latest)
 
         if passport is None:
             return {

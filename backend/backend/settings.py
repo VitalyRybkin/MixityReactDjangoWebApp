@@ -20,6 +20,7 @@ from backend.middleware import RetryOnceOnDbEofMiddleware
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+SEALS_DIR = BASE_DIR / "credentials" / "seals"
 
 IS_TESTING = (
 "test" in sys.argv

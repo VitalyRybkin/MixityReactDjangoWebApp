@@ -1,5 +1,6 @@
 from django.urls import path
 
+from .document_seals import PassportSealView, PowerOfAttorneySealView
 from .routes import DocumentationRoutes
 from .views import (
     DocumentationBulkDownloadView,
@@ -13,6 +14,16 @@ from .views import (
 app_name = "common"
 
 urlpatterns = [
+    path(
+        "quality-passports/<int:pk>/seal/",
+        PassportSealView.as_view(),
+        name="passport-seal",
+    ),
+    path(
+        "powers-of-attorney/<int:pk>/seal/",
+        PowerOfAttorneySealView.as_view(),
+        name="power-of-attorney-seal",
+    ),
     path(
         DocumentationRoutes.SHARE_LINKS.path,
         DocumentationShareLinksView.as_view(),
