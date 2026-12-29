@@ -12,11 +12,12 @@ class ProductSpecification(models.Model):
     Attributes:
         product: The product for which the specification applies.
         name: The name of the specification.
-        value: The value associated with the specification.
+        value: The normative specification value.
+        passport_value: The actual result for the quality passport.
         unit: The unit of measurement for the specification value, if applicable.
 
     Meta:
-        constraints: Enforces uniqueness of the combination of product and group.
+        constraints: Enforces uniqueness of the combination of product, name and date.
     """
 
     product = models.ForeignKey(
@@ -30,6 +31,13 @@ class ProductSpecification(models.Model):
         related_name="spec_names",
     )
     value = models.CharField(max_length=128)
+    passport_value = models.CharField(
+        max_length=128,
+        blank=True,
+        default="",
+        verbose_name="Фактическое значение",
+        help_text="Используется только в паспорте качества.",
+    )
     unit = models.ForeignKey(
         "catalog.AppUnit",
         null=True,

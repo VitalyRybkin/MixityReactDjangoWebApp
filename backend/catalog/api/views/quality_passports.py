@@ -3,7 +3,7 @@
 from typing import Any
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import OuterRef, Prefetch, QuerySet, Subquery
+from django.db.models import Prefetch, QuerySet
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -24,11 +24,12 @@ from catalog.api.serializers.passport_serializers import (
 from catalog.api.serializers.prodcut_specification_serializer import (
     ProductSpecificationReadSerializer,
 )
-from catalog.models import Product, ProductSpecification, QualityPassport
+from catalog.models import Product, QualityPassport
 from catalog.services.passport_access import readable_passports
 from catalog.services.quality_passport_delete import QualityPassportDeleteService
 from catalog.services.quality_passport_issue import QualityPassportIssueService
 from catalog.services.quality_passport_state import QualityPassportStateService
+from catalog.services.specifications import web_specifications
 from core.openapi import ERRORS_DETAIL, ERRORS_READ, ERRORS_WRITE
 from core.openapi.base_views import (
     BaseCreateAPIView,
@@ -133,6 +134,12 @@ class QualityPassportRetrieveAPIView(BaseRetrieveAPIView):
 
     resource_name = "quality_passport"
     schema_tags = ["QualityPassport"]
+    schema_summary = "Retrieve a quality passport"
+    schema_description = (
+        "Each visible specification uses the latest version effective on the issue "
+        "date for both its normative and actual values. An empty passport_value "
+        "means no result has been recorded."
+    )
 
     read_serializer_class = QualityPassportReadSerializer
     serializer_class = QualityPassportReadSerializer
@@ -228,6 +235,13 @@ class ProductSpecificationDetailAPIView(BaseRetrieveAPIView):
 
     resource_name = "product_specification"
     schema_tags = ["Product"]
+    schema_summary = "Retrieve website and technical description specifications"
+    schema_description = (
+        "Returns the latest web-visible normative values as of the requested date "
+        "(today by default) in a flat array. Group consecutive rows by group.id "
+        "and use group.title for the heading. Mark technical rows "
+        "with web_footnote and display specification_footnote once when present."
+    )
 
     read_serializer_class = ProductSpecificationReadSerializer
     serializer_class = ProductSpecificationReadSerializer
@@ -245,21 +259,6 @@ class ProductSpecificationDetailAPIView(BaseRetrieveAPIView):
             else timezone.localdate()
         )
 
-        latest = (
-            ProductSpecification.objects.filter(
-                product_id=OuterRef("product_id"),
-                name_id=OuterRef("name_id"),
-                effective_from__lte=as_of,
-            )
-            .order_by("-effective_from", "-pk")
-            .values("pk")[:1]
-        )
-
         return Product.objects.prefetch_related(
-            Prefetch(
-                "specs",
-                queryset=ProductSpecification.objects.filter(
-                    pk=Subquery(latest),
-                ).select_related("unit", "name"),
-            )
+            Prefetch("specs", queryset=web_specifications(as_of), to_attr="web_specs")
         )

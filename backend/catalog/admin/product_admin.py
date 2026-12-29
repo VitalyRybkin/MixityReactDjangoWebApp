@@ -1,3 +1,4 @@
+from typing import Any
 from urllib.parse import urlencode
 
 from django import forms
@@ -45,6 +46,9 @@ class ProductSpecNameAdmin(BaseAdmin):
         "order",
         "to_web",
         "to_passport",
+        "web_footnote",
+        "passport_footnote",
+        "passport_full_width",
     )
 
     list_display_links = ("title",)
@@ -54,12 +58,18 @@ class ProductSpecNameAdmin(BaseAdmin):
         "order",
         "to_web",
         "to_passport",
+        "web_footnote",
+        "passport_footnote",
+        "passport_full_width",
     )
 
     list_filter = (
         "group",
         "to_web",
         "to_passport",
+        "web_footnote",
+        "passport_footnote",
+        "passport_full_width",
     )
 
     search_fields = ("title",)
@@ -69,6 +79,16 @@ class ProductSpecNameAdmin(BaseAdmin):
         "order",
     )
 
+    def get_changelist_formset(
+        self, request: HttpRequest, **kwargs: Any
+    ) -> type[forms.BaseModelFormSet]:
+        formset = super().get_changelist_formset(request, **kwargs)
+        # Reuse the group options across rows of this request only.
+        group = formset.form.base_fields["group"]
+        if isinstance(group, forms.ModelChoiceField):
+            group.choices = [choice for choice in group.iterator(group)]
+        return formset
+
 
 @admin.register(ProductSpecification)
 class ProductSpecificationAdmin(BaseAdmin):
@@ -76,6 +96,7 @@ class ProductSpecificationAdmin(BaseAdmin):
         "product",
         "name",
         "value",
+        "passport_value",
         "unit",
         "effective_from",
     )
@@ -106,6 +127,7 @@ class ProductSpecificationInline(admin.TabularInline):
     fields = (
         "name",
         "value",
+        "passport_value",
         "unit",
         "effective_from",
         "new_version",

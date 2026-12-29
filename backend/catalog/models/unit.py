@@ -19,6 +19,12 @@ class AppUnit(models.Model):
         TitleChoices.KG_PER_M3,
         TitleChoices.KG_PER_M2,
         TitleChoices.BK_KG,
+        TitleChoices.MINUTE,
+        TitleChoices.HOUR,
+        TitleChoices.MONTH,
+        TitleChoices.MM_PER_M,
+        TitleChoices.CAPILLARY_ABSORPTION,
+        TitleChoices.CYCLE,
     }
 
     title = models.CharField(max_length=20, choices=TitleChoices, unique=True)
