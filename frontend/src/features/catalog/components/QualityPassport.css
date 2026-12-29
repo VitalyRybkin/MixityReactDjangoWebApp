@@ -120,7 +120,7 @@
     border: 1px solid #333;
     padding: 1.15mm 1.7mm;
     vertical-align: middle;
-    overflow-wrap: break-word;
+    overflow-wrap: anywhere;
 }
 
 .qp-specs thead th {
@@ -131,16 +131,41 @@
     background: #fff;
 }
 
+.qp-number {
+    width: 6%;
+}
+
+.qp-parameter {
+    width: 54%;
+}
+
+.qp-result {
+    width: 20%;
+}
+
 .qp-specs th:first-child,
 .qp-specs td:first-child {
-    width: 12mm;
+    padding-inline: 0.5mm;
     text-align: center;
 }
 
-.qp-specs th:last-child,
-.qp-specs td:last-child {
-    width: 52mm;
+.qp-specs td:nth-child(n + 3) {
     text-align: center;
+}
+
+.qp-unit {
+    white-space: nowrap;
+}
+
+.qp-continuation {
+    break-before: page;
+    padding: 8mm 0 2mm;
+    font-size: 10pt;
+}
+
+.qp-footnote {
+    margin: 1.5mm 0 0;
+    font-size: 9pt;
 }
 
 .qp-header-break {
@@ -163,6 +188,36 @@
 
 .qp-signature span {
     padding-top: 16mm;
+}
+
+/* Use tighter spacing only for documents that exceed the A4 page height. */
+.qp-page.qp-compact {
+    padding: 6mm 15mm;
+}
+
+.qp-compact .qp-company {
+    min-height: 18mm;
+}
+
+.qp-compact .qp-heading,
+.qp-compact .qp-details {
+    margin-bottom: 3mm;
+}
+
+.qp-compact .qp-details {
+    row-gap: 0.6mm;
+}
+
+.qp-compact .qp-specs {
+    font-size: 9pt;
+}
+
+.qp-compact .qp-specs td {
+    padding-block: 0.55mm;
+}
+
+.qp-compact .qp-signature {
+    margin-top: 3mm;
 }
 
 @media print {

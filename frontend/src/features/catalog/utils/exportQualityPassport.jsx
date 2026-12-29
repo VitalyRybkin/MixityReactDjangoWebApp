@@ -45,6 +45,23 @@ export function qualityPassportPdfFilename(passport) {
     return `Паспорт_качества_${number}_${productName}_${date}.pdf`
 }
 
+// Measure in the final fonts. Keep whole rows with the note and signature
+// on a continuation page if compact spacing still exceeds A4.
+function continuationIndex(page) {
+    const { width, height } = page.getBoundingClientRect()
+    const pageHeight = (width * 297) / 210 - 2 // leave room for canvas rounding
+    if (!width || height <= pageHeight) return
+
+    page.classList.add('qp-compact')
+    const overflow = page.getBoundingClientRect().height - pageHeight
+    if (overflow <= 0) return
+
+    const table = page.querySelector('.qp-specs')
+    const limit = table.getBoundingClientRect().bottom - overflow
+    const index = [...table.tBodies[0].rows].findIndex((row) => row.getBoundingClientRect().bottom > limit)
+    if (index > 0) return index
+}
+
 /**
  * Generate the quality passport from the JSON returned by
  * GET /api/catalog/quality-passports/{id}/ (the existing detail endpoint).
@@ -81,9 +98,12 @@ export async function exportQualityPassport(
 
     try {
         const sealSrc = await loadDocumentSeal('quality-passports', passport.id)
-        flushSync(() => {
-            root.render(<QualityPassportTemplate passport={passport} sealSrc={sealSrc} />)
-        })
+        const render = (splitAt) => {
+            flushSync(() => {
+                root.render(<QualityPassportTemplate passport={passport} sealSrc={sealSrc} splitAt={splitAt} />)
+            })
+        }
+        render()
 
         if (document.fonts?.ready) {
             await document.fonts.ready
@@ -91,6 +111,9 @@ export async function exportQualityPassport(
 
         const page = container.querySelector('.qp-page')
         if (!page) throw new Error('QUALITY_PASSPORT_TEMPLATE_NOT_FOUND')
+
+        const splitAt = continuationIndex(page)
+        if (splitAt != null) render(splitAt)
 
         const filename = qualityPassportPdfFilename(passport)
         const options = {
