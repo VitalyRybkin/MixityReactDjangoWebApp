@@ -3,6 +3,7 @@ from typing import Any
 
 from django.db.models import OuterRef, Subquery
 from django.utils import timezone
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from catalog.api.serializers.prodcut_specification_serializer import (
@@ -12,9 +13,31 @@ from catalog.api.serializers.product_serializers import (
     ProductSerializer,
     ProductUnitSerializer,
 )
+from catalog.constants.footnotes import (
+    PASSPORT_SPECIFICATION_FOOTNOTE,
+    SPECIFICATION_HEADER_NAMES,
+)
 from catalog.models import Product, ProductSpecification, QualityPassport
 from catalog.models.quality_passport import MAX_PASSPORT_NUMBER
 from order.models import Order
+
+
+class PassportSpecificationItemSerializer(ProductSpecificationItemSerializer):
+    passport_footnote = serializers.BooleanField(
+        source="name.passport_footnote", read_only=True
+    )
+    passport_full_width = serializers.BooleanField(
+        source="name.passport_full_width", read_only=True
+    )
+
+    class Meta(ProductSpecificationItemSerializer.Meta):
+        fields = [
+            *ProductSpecificationItemSerializer.Meta.fields,
+            "passport_value",
+            "passport_footnote",
+            "passport_full_width",
+        ]
+        read_only_fields = ["passport_value"]
 
 
 class QualityPassportReadSerializer(serializers.ModelSerializer):
@@ -28,6 +51,7 @@ class QualityPassportReadSerializer(serializers.ModelSerializer):
 
     product = ProductSerializer(read_only=True)
     specifications = serializers.SerializerMethodField()
+    specification_footnote = serializers.CharField(read_only=True, allow_null=True)
     number = serializers.IntegerField(
         min_value=1, max_value=MAX_PASSPORT_NUMBER, read_only=True
     )
@@ -50,8 +74,20 @@ class QualityPassportReadSerializer(serializers.ModelSerializer):
             "production_date",
             "quantity",
             "specifications",
+            "specification_footnote",
         ]
 
+    def to_representation(self, instance: QualityPassport) -> dict[str, Any]:
+        data = super().to_representation(instance)
+        if any(
+            row["passport_footnote"]
+            and row["name"].strip() not in SPECIFICATION_HEADER_NAMES
+            for row in data.get("specifications", ())
+        ):
+            data["specification_footnote"] = PASSPORT_SPECIFICATION_FOOTNOTE
+        return data
+
+    @extend_schema_field(PassportSpecificationItemSerializer(many=True))
     def get_specifications(self, obj: QualityPassport) -> Any:
         latest = (
             ProductSpecification.objects.filter(
@@ -71,14 +107,10 @@ class QualityPassportReadSerializer(serializers.ModelSerializer):
                 pk=Subquery(latest),
             )
             .select_related("name", "unit")
-            .order_by(
-                # "name__group__order",
-                "name__order",
-                "pk",
-            )
+            .order_by("name__order", "pk")
         )
 
-        return ProductSpecificationItemSerializer(
+        return PassportSpecificationItemSerializer(
             specifications,
             many=True,
         ).data
