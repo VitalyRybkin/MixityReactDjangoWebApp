@@ -1,5 +1,7 @@
 from typing import Any, Dict
 
+import pytest
+
 from catalog.api.routes import UnitRoutes
 from catalog.api.serializers.unit_serializers import UnitSerializer
 from catalog.models import AppUnit
@@ -7,6 +9,14 @@ from catalog.tests.api.factories import UnitFactory
 from catalog.utils.unit_choices import TitleChoices
 from core.tests.base_test_case import BaseAPIMixin
 from core.tests.utils import FieldSpec
+
+SPECIFICATION_UNITS = ("minute", "hour", "month", "mm/m", "kg/m2/min0.5", "cycle")
+
+
+@pytest.fixture(autouse=True)
+def empty_unit_catalog(db: None) -> None:
+    # CRUD contracts create their own first row and iterate over all unique titles.
+    AppUnit.objects.filter(title__in=SPECIFICATION_UNITS).delete()
 
 
 class UnitBaseTest:
@@ -222,6 +232,16 @@ class TestUnitFiledValidation(UnitBaseTest, BaseAPIMixin):
             ({**kg_per_m3_ok, "toKgFactor": 10}, 400, "to_kg_factor"),
             (kg_per_m3_ok, 201, None),
         ]
+
+        for title in SPECIFICATION_UNITS:
+            payload = {"title": title, "isWeightBased": False, "toKgFactor": 1}
+            cases.extend(
+                [
+                    ({**payload, "isWeightBased": True}, 400, "is_weight_based"),
+                    ({**payload, "toKgFactor": 10}, 400, "to_kg_factor"),
+                    (payload, 201, None),
+                ]
+            )
 
         self._test_field_validation(cases)
         self._logger_success("fields_validation", "Verify fields validation")

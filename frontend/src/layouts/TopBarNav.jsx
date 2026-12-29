@@ -42,13 +42,13 @@ const REFERENCE_PERMISSIONS = REFERENCE_ITEMS.map(({ permission }) => permission
 
 const NAV_ITEMS = [
     {
-        label: 'Документация',
-        to: '/documentation',
-    },
-    {
         label: 'Поиск',
         to: '/filtering',
         permission: PERMISSIONS.orders.view,
+    },
+    {
+        label: 'Документация',
+        to: '/documentation',
     },
 ]
 
@@ -157,14 +157,6 @@ const TopBarNav = () => {
                     </Button>
                 </Can>
 
-                {NAV_ITEMS.map(({ label, to, permission }) => (
-                    <Can key={to} permission={permission}>
-                        <Button component={NavLink} to={to} color="inherit" sx={sx.navButton}>
-                            {label}
-                        </Button>
-                    </Can>
-                ))}
-
                 <Can any={SERVICE_PERMISSIONS}>
                     <Button
                         color="inherit"
@@ -184,6 +176,14 @@ const TopBarNav = () => {
                         Каталог
                     </Button>
                 </Can>
+
+                {NAV_ITEMS.map(({ label, to, permission }) => (
+                    <Can key={to} permission={permission}>
+                        <Button component={NavLink} to={to} color="inherit" sx={sx.navButton}>
+                            {label}
+                        </Button>
+                    </Can>
+                ))}
             </Stack>
 
             <Menu
@@ -232,12 +232,7 @@ const TopBarNav = () => {
                 </IconButton>
             </Tooltip>
 
-            <Menu
-                id="top-bar-menu"
-                anchorEl={mobileMenuAnchorEl}
-                open={mobileMenuOpen}
-                onClose={handleCloseMobileMenu}
-            >
+            <Menu id="top-bar-menu" anchorEl={mobileMenuAnchorEl} open={mobileMenuOpen} onClose={handleCloseMobileMenu}>
                 {mobileReferencesOpen || mobileServicesOpen ? (
                     <MenuItem
                         onClick={() => {
@@ -261,24 +256,27 @@ const TopBarNav = () => {
                     <Can any={SERVICE_PERMISSIONS}>
                         <MenuItems items={SERVICE_ITEMS} onClick={handleCloseMobileMenu} />
                     </Can>
-                ) : [
-                    <Can key="references" any={REFERENCE_PERMISSIONS}>
-                        <MenuItem onClick={() => setMobileReferencesOpen(true)}>
-                            Справочники
-                        </MenuItem>
-                    </Can>,
-                    <Can key="services" any={SERVICE_PERMISSIONS}>
-                        <MenuItem onClick={() => setMobileServicesOpen(true)}>
-                            Услуги
-                        </MenuItem>
-                    </Can>,
-                    <MenuItems key="navigation" items={NAV_ITEMS} onClick={handleCloseMobileMenu} />,
-                    <Can key="catalog" permission={PERMISSIONS.catalog.view}>
-                        <MenuItem component={NavLink} to="/catalog" onClick={handleCloseMobileMenu} sx={sx.menuItem}>
-                            Каталог
-                        </MenuItem>
-                    </Can>,
-                ]}
+                ) : (
+                    [
+                        <Can key="references" any={REFERENCE_PERMISSIONS}>
+                            <MenuItem onClick={() => setMobileReferencesOpen(true)}>Справочники</MenuItem>
+                        </Can>,
+                        <Can key="services" any={SERVICE_PERMISSIONS}>
+                            <MenuItem onClick={() => setMobileServicesOpen(true)}>Услуги</MenuItem>
+                        </Can>,
+                        <MenuItems key="navigation" items={NAV_ITEMS} onClick={handleCloseMobileMenu} />,
+                        <Can key="catalog" permission={PERMISSIONS.catalog.view}>
+                            <MenuItem
+                                component={NavLink}
+                                to="/catalog"
+                                onClick={handleCloseMobileMenu}
+                                sx={sx.menuItem}
+                            >
+                                Каталог
+                            </MenuItem>
+                        </Can>,
+                    ]
+                )}
             </Menu>
         </>
     )

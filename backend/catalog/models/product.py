@@ -220,7 +220,7 @@ class Product(models.Model):
                     )
                 return qty * self._pallet_kg(require_warehouse())
 
-            if unit.is_weight_based:
+            if unit.is_weight_based and unit.title not in AppUnit.NON_WEIGHT_UNITS:
                 return qty * Decimal(unit.to_kg_factor)
 
             raise ValidationError(f"Unsupported unit: {unit.title}")
@@ -249,7 +249,7 @@ class Product(models.Model):
                 pallets = kg / self._pallet_kg(require_warehouse())
                 return ceil_to_int(pallets)
 
-            if unit.is_weight_based:
+            if unit.is_weight_based and unit.title not in AppUnit.NON_WEIGHT_UNITS:
                 return kg / Decimal(unit.to_kg_factor)
 
             raise ValidationError(f"Unsupported unit: {unit.title}")

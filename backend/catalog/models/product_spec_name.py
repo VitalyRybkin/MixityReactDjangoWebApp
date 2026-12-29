@@ -16,6 +16,19 @@ class ProductSpecName(models.Model):
         default=False,
     )
 
+    web_footnote = models.BooleanField(
+        default=False,
+        verbose_name="Сноска для сайта и описания",
+    )
+    passport_footnote = models.BooleanField(
+        default=False,
+        verbose_name="Сноска для паспорта качества",
+    )
+    passport_full_width = models.BooleanField(
+        default=False,
+        verbose_name="Объединённая строка в паспорте",
+    )
+
     class Meta:
         ordering = (
             "group__order",

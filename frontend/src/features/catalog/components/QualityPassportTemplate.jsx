@@ -1,4 +1,5 @@
 import { formatBatchNumber } from '../../../utils/qualityPassportNumbers.js'
+
 import './QualityPassport.css'
 
 const HEADER_SPEC_NAMES = new Set(['Условное обозначение', 'ТУ'])
@@ -23,6 +24,39 @@ function findSpec(specifications, name) {
     return specifications.find((spec) => spec.name?.trim() === name)?.value ?? ''
 }
 
+function actualValue(value) {
+    return String(value ?? '').trim() ? value : null
+}
+
+function fullWidthText(spec) {
+    const unit = spec.unit_display?.trim()
+    // Some legacy rows already include the unit in the name or the norm.
+    function withoutUnit(text) {
+        const part = String(text ?? '').trim()
+        if (!unit || !part.endsWith(unit)) return part
+        const base = part.slice(0, -unit.length)
+        return /[\s,\d]$/.test(base) ? base.replace(/,?\s*$/, '') : part
+    }
+
+    const name = withoutUnit(spec.name)
+    const value = withoutUnit(spec.value)
+    let text = name
+    if (value && name !== value && !name.endsWith(` ${value}`)) {
+        if (!name || value.startsWith(`${name} `)) {
+            text = value
+        } else if (/[—–:,-]$/.test(name)) {
+            text = name + ' ' + value.replace(/^[—–:,-]\s+/, '')
+        } else {
+            const separator = /^[—–:,а-яё]/.test(value) ? ' ' : ' — '
+            text = name + separator + value
+        }
+    }
+    if (unit) text += ' ' + unit
+
+    const actual = actualValue(spec.passport_value)
+    return text + (spec.passport_footnote ? '*' : '') + (actual == null ? '' : ` (фактически: ${actual})`)
+}
+
 function splitDesignation(value) {
     const text = String(value ?? '').trim()
     const index = text.toLocaleUpperCase('ru-RU').indexOf('ГОСТ')
@@ -38,13 +72,63 @@ function splitDesignation(value) {
     return { description: formattedDescription, standard }
 }
 
-export default function QualityPassportTemplate({ passport, sealSrc }) {
+function SpecificationTable({ rows, offset = 0 }) {
+    return (
+        <table className="qp-specs">
+            <colgroup>
+                <col className="qp-number" />
+                <col className="qp-parameter" />
+                <col className="qp-result" />
+                <col className="qp-result" />
+            </colgroup>
+            <thead>
+                <tr>
+                    <th>
+                        № <span className="qp-header-break">п/п</span>
+                    </th>
+                    <th>Параметры</th>
+                    <th>Норма</th>
+                    <th>Фактические значения</th>
+                </tr>
+            </thead>
+            <tbody>
+                {rows.map((spec, index) => (
+                    <tr key={spec.id ?? `${spec.name}-${index}`}>
+                        <td>{offset + index + 1}</td>
+                        {spec.passport_full_width === true ? (
+                            <td colSpan={3}>{fullWidthText(spec)}</td>
+                        ) : (
+                            <>
+                                <td>
+                                    {spec.name}
+                                    {spec.unit_display && (
+                                        <>
+                                            {', '}
+                                            <span className="qp-unit">{spec.unit_display}</span>
+                                        </>
+                                    )}
+                                    {spec.passport_footnote ? '*' : ''}
+                                </td>
+                                <td>{spec.value}</td>
+                                <td>{actualValue(spec.passport_value) ?? '—'}</td>
+                            </>
+                        )}
+                    </tr>
+                ))}
+            </tbody>
+        </table>
+    )
+}
+
+export default function QualityPassportTemplate({ passport, sealSrc, splitAt }) {
     const specifications = passport.specifications ?? []
     const designation = splitDesignation(findSpec(specifications, 'Условное обозначение'))
     const technicalConditions = findSpec(specifications, 'ТУ')
     const technicalSpecs = specifications.filter(
         (spec) => spec.to_passport !== false && !HEADER_SPEC_NAMES.has(spec.name?.trim()),
     )
+
+    const footnote = technicalSpecs.some((spec) => spec.passport_footnote) && passport.specification_footnote
 
     const productUnit = passport.product?.product_unit
     const packageWeight = passport.product?.is_piece_based ? productUnit?.value : null
@@ -85,29 +169,16 @@ export default function QualityPassportTemplate({ passport, sealSrc }) {
             </dl>
 
             <h3 className="qp-section-heading">Технические показатели</h3>
-            <table className="qp-specs">
-                <thead>
-                    <tr>
-                        <th>
-                            №<span className="qp-header-break">п/п</span>
-                        </th>
-                        <th>Параметры</th>
-                        <th>Норма</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {technicalSpecs.map((spec, index) => (
-                        <tr key={spec.id ?? `${spec.name}-${index}`}>
-                            <td>{index + 1}</td>
-                            <td>
-                                {spec.name}
-                                {spec.unit ? `, ${spec.unit_display}` : ''}
-                            </td>
-                            <td>{spec.value}</td>
-                        </tr>
-                    ))}
-                </tbody>
-            </table>
+            <SpecificationTable rows={technicalSpecs.slice(0, splitAt)} />
+            {splitAt != null && (
+                <>
+                    <h3 className="qp-section-heading qp-continuation">
+                        Паспорт качества № {passport.number} (продолжение)
+                    </h3>
+                    <SpecificationTable rows={technicalSpecs.slice(splitAt)} offset={splitAt} />
+                </>
+            )}
+            {footnote && <p className="qp-footnote">* {footnote}</p>}
 
             <footer className="qp-signature">
                 <span>Главный технолог</span>
