@@ -40,6 +40,7 @@ export function useRepairRequestFormData({
             id: repairRequest.id,
             request_date: repairRequest.request_date ?? '',
             closing_date: repairRequest.closing_date ?? '',
+            request_number: repairRequest.request_number ?? '',
             status: repairRequest.status ?? 'open',
             location: repairRequest.location ?? 'site',
             logistics_type: repairRequest.location === 'site' ? repairRequest.logistics_type ?? null : null,

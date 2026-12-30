@@ -204,6 +204,18 @@ afterEach(async () => {
     vi.restoreAllMocks()
 })
 
+it('loads the repair request number, limits its length and saves a cleared value as null', async () => {
+    request.request_number = '001-А/7'
+    await renderForm()
+    const [number] = fields('З/Н №')
+    expect(number.value).toBe('001-А/7')
+    expect(number.maxLength).toBe(20)
+
+    await setInput(number, '')
+    await submit()
+    expect(updatePayload().request_number).toBeNull()
+})
+
 describe('repair edits with historical company and object relations', () => {
     it('shows saved historical labels alongside active choices, including a missing customer', async () => {
         customers = []

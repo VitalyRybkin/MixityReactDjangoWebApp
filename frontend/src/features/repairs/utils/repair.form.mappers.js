@@ -69,6 +69,7 @@ export const toRepairRequestPayload = (form, specifications, originalRequest = n
     const payload = {
         request_date: form.request_date,
         closing_date: form.closing_date || null,
+        request_number: form.request_number?.trim() || null,
         status: form.status,
         location: form.location,
         logistics_type: form.location === 'site' ? form.logistics_type || null : null,

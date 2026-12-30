@@ -14,6 +14,7 @@ const FORM = {
     customerId: 11,
     request_date: '2026-11-16',
     closing_date: '',
+    request_number: '',
     status: 'open',
     location: 'site',
     repair_company: 21,
@@ -68,6 +69,7 @@ describe('repair request write payloads', () => {
         expect(payload).toEqual({
             request_date: FORM.request_date,
             closing_date: null,
+            request_number: null,
             status: FORM.status,
             location: FORM.location,
             logistics_type: null,
@@ -126,11 +128,18 @@ describe('repair request write payloads', () => {
     })
 
     it('includes normalized relation IDs on create and preserves all write fields', () => {
-        const form = { ...FORM, repair_company: COMPANY, construction_object: { id: '31' }, closing_date: '2026-11-17' }
+        const form = {
+            ...FORM,
+            repair_company: COMPANY,
+            construction_object: { id: '31' },
+            closing_date: '2026-11-17',
+            request_number: ' 001-А/7 ',
+        }
 
         expect(toRepairRequestPayload(form, SPECIFICATIONS)).toEqual({
             request_date: '2026-11-16',
             closing_date: '2026-11-17',
+            request_number: '001-А/7',
             status: 'open',
             location: 'site',
             logistics_type: null,

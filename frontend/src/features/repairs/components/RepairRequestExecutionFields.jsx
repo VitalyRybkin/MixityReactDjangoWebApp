@@ -47,6 +47,16 @@ export default function RepairRequestExecutionFields({
                     sx={sx.field}
                 />
 
+                <TextField
+                    label="З/Н №"
+                    size="small"
+                    value={form.request_number ?? ''}
+                    onChange={onChange('request_number')}
+                    disabled={disabled}
+                    slotProps={{ htmlInput: { maxLength: 20 } }}
+                    sx={[sx.field, { mt: 2 }]}
+                />
+
                 <AppSelectField
                     id="repair-status"
                     label="Статус"

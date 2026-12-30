@@ -457,22 +457,23 @@ describe('repair executors and applied filters', () => {
 
     it('formats opening and closing dates independently of status', async () => {
         await renderList(3, { rows: [
-            { ...request(1), closing_date: '2026-12-03' },
-            { ...request(2), status: 'closed', closing_date: null },
+            { ...request(1), closing_date: '2026-12-03', request_number: '001-А/7' },
+            { ...request(2), status: 'closed', closing_date: null, request_number: null },
             request(3),
         ] })
         const rows = [...container.querySelectorAll('tbody tr')]
         expect(rows.map((row) => row.cells[1].textContent)).toEqual(['16.11.26', '16.11.26', '16.11.26'])
         expect(rows.map((row) => row.cells[2].textContent)).toEqual(['03.12.26', '—', '—'])
+        expect(rows.map((row) => row.cells[3].textContent)).toEqual(['001-А/7', '—', '—'])
     })
 
     it('shows the executor after the object and navigates from its cell', async () => {
         await renderList(2, { rows: [request(1), { ...request(2), repair_company_name: null }] })
         expect([...container.querySelectorAll('thead th')].map((cell) => cell.textContent)).toEqual([
-            '№', 'Открыта', 'Закрыта', 'Контрагент', 'Объект', 'Исполнитель', 'Статус', 'Вид заявки',
+            '№', 'Открыта', 'Закрыта', 'З/Н №', 'Контрагент', 'Объект', 'Исполнитель', 'Статус', 'Вид заявки',
             'Сумма', 'Перевыставлено', 'Действия',
         ])
-        const cells = container.querySelectorAll('tbody td:nth-child(6)')
+        const cells = container.querySelectorAll('tbody td:nth-child(7)')
         expect([...cells].map((cell) => cell.textContent)).toEqual(['ООО Ремсервис', '—'])
         await click(cells[0])
         expect(container.querySelector('output').textContent).toBe('/repair/requests/1')
@@ -760,7 +761,7 @@ describe('repair request operations in the journal and export', () => {
         await renderList(scenarios.length, { rows: scenarios })
 
         const rows = [...container.querySelectorAll('tbody tr')]
-        expect(rows.map((row) => row.cells[7].textContent)).toEqual([
+        expect(rows.map((row) => row.cells[8].textContent)).toEqual([
             'Доставка', 'Вывоз', 'Ремонт на объекте', 'Ремонт в мастерской', 'Замена',
         ])
         expect(rows.map((row) => button('Печать соглашения', row)?.disabled)).toEqual([
