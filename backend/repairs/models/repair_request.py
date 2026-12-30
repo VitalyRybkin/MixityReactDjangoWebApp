@@ -58,6 +58,12 @@ class RepairRequest(models.Model):
         blank=True,
         verbose_name="Дата выполнения",
     )
+    request_number = models.CharField(
+        max_length=20,
+        null=True,
+        blank=True,
+        verbose_name="Номер заказ-наряда",
+    )
     agreement_number = models.PositiveIntegerField(
         unique=True,
         null=True,

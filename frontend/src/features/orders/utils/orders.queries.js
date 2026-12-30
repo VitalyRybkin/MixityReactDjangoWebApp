@@ -34,6 +34,7 @@ export const orderKeys = {
             dateTo: filters.dateTo || '',
             status: filters.status || '',
             customerId: filters.customerId || '',
+            constructionObjectId: filters.constructionObjectId || '',
             warehouseId: filters.warehouseId || '',
             productId: filters.productId || '',
             samples: filters.samples ?? '',
@@ -53,6 +54,7 @@ export const orderKeys = {
             dateTo: filters.dateTo || '',
             status: filters.status || '',
             customerId: filters.customerId || '',
+            constructionObjectId: filters.constructionObjectId || '',
             warehouseId: filters.warehouseId || '',
             productId: filters.productId || '',
             samples: filters.samples === true,
@@ -68,54 +70,12 @@ export const fetchOrderResources = async () => {
     return res.data
 }
 
-export async function fetchOrders(filters = {}, signal) {
-    const params = {}
-
-    if (filters.dateFrom) {
-        params.date_from = filters.dateFrom
-    }
-
-    if (filters.dateTo) {
-        params.date_to = filters.dateTo
-    }
-
-    if (filters.status) {
-        params.status = filters.status
-    }
-
-    if (filters.customerId) {
-        params.customer_id = filters.customerId
-    }
-
-    if (filters.warehouseId) {
-        params.warehouse_id = filters.warehouseId
-    }
-
-    if (filters.productId) {
-        params.product_id = filters.productId
-    }
-
-    if (filters.samples === true) {
-        params.samples = true
-    }
-
-    if (filters.no_upd === true) {
-        params.no_upd = true
-    }
-
-    const res = await api.get(orderApiPaths.listCreate(), {
-        params,
-        signal,
-    })
-
-    return res.data
-}
-
-export const fetchExportOrders = async ({
+const getOrderParams = ({
     dateFrom,
     dateTo,
     status,
     customerId,
+    constructionObjectId,
     warehouseId,
     productId,
     samples,
@@ -127,12 +87,26 @@ export const fetchExportOrders = async ({
     if (dateTo) params.date_to = dateTo
     if (status) params.status = status
     if (customerId) params.customer_id = customerId
+    if (constructionObjectId) params.construction_object_id = constructionObjectId
     if (warehouseId) params.warehouse_id = warehouseId
     if (productId) params.product_id = productId
     if (samples === true) params.samples = true
     if (no_upd === true) params.no_upd = true
 
-    const res = await api.get(orderApiPaths.download(), { params })
+    return params
+}
+
+export async function fetchOrders(filters = {}, signal) {
+    const res = await api.get(orderApiPaths.listCreate(), {
+        params: getOrderParams(filters),
+        signal,
+    })
+
+    return res.data
+}
+
+export const fetchExportOrders = async (filters = {}) => {
+    const res = await api.get(orderApiPaths.download(), { params: getOrderParams(filters) })
     return unwrapList(res.data)
 }
 
@@ -208,17 +182,7 @@ export function useGetOrders(filters = {}, { enabled = true } = {}) {
 export function useExportOrders(filters = {}) {
     return useQuery({
         queryKey: orderKeys.download(filters),
-        queryFn: () =>
-            fetchExportOrders({
-                dateFrom: filters.dateFrom || '',
-                dateTo: filters.dateTo || '',
-                status: filters.status || '',
-                customerId: filters.customerId || '',
-                warehouseId: filters.warehouseId || '',
-                productId: filters.productId || '',
-                samples: filters.samples === true,
-                no_upd: filters.no_upd === true,
-            }),
+        queryFn: () => fetchExportOrders(filters),
         enabled: false,
     })
 }
