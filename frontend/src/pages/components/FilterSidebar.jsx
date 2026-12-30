@@ -79,6 +79,7 @@ export default function FilterSidebar({
                 label="Контрагент"
                 value={draftFilters.customerId}
                 options={customers}
+                searchable
                 onChange={
                     // Updates the draft customer filter.
                     (value) => handleDraftFilterChange('customerId', value)
@@ -91,6 +92,7 @@ export default function FilterSidebar({
                 label="Склад"
                 value={draftFilters.warehouseId}
                 options={warehouses}
+                searchable
                 onChange={
                     // Updates the draft warehouse filter.
                     (value) => handleDraftFilterChange('warehouseId', value)

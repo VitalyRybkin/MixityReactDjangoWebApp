@@ -147,6 +147,9 @@ class OrderListCreateAPIView(BaseListCreateAPIView):
         OpenApiParameter("date_to", OpenApiTypes.DATE, OpenApiParameter.QUERY),
         OpenApiParameter("status", OpenApiTypes.STR, OpenApiParameter.QUERY),
         OpenApiParameter("customer_id", OpenApiTypes.INT, OpenApiParameter.QUERY),
+        OpenApiParameter(
+            "construction_object_id", OpenApiTypes.INT, OpenApiParameter.QUERY
+        ),
         OpenApiParameter("warehouse_id", OpenApiTypes.INT, OpenApiParameter.QUERY),
         OpenApiParameter("no_upd", OpenApiTypes.BOOL, OpenApiParameter.QUERY),
         OpenApiParameter("product_id", OpenApiTypes.INT, OpenApiParameter.QUERY),
@@ -267,6 +270,9 @@ class OrdersExportAPIView(BaseListAPIView):
         OpenApiParameter("date_to", OpenApiTypes.DATE, OpenApiParameter.QUERY),
         OpenApiParameter("status", OpenApiTypes.STR, OpenApiParameter.QUERY),
         OpenApiParameter("customer_id", OpenApiTypes.INT, OpenApiParameter.QUERY),
+        OpenApiParameter(
+            "construction_object_id", OpenApiTypes.INT, OpenApiParameter.QUERY
+        ),
         OpenApiParameter("warehouse_id", OpenApiTypes.INT, OpenApiParameter.QUERY),
     ]
 

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import api, { startAuthSession } from '../../../api.js'
 import { useCreateCustomer, useDeleteCustomer, useUpdateCustomer } from '../../customers/utils/customers.queries.js'
 
-import { fetchOrders, orderKeys, useGetOrderResources } from './orders.queries.js'
+import { fetchExportOrders, fetchOrders, orderKeys, useGetOrderResources } from './orders.queries.js'
 
 let container
 let root
@@ -103,6 +103,21 @@ it('does not fall back to a cached customer list when the next session is denied
 it('uses the selected customer ID in the order list request', async () => {
     await fetchOrders({ customerId: 14 })
     expect(api.get).toHaveBeenCalledWith('/api/orders/', expect.objectContaining({ params: { customer_id: 14 } }))
+})
+
+it.each([
+    [fetchOrders, orderKeys.list, '/api/orders/'],
+    [fetchExportOrders, orderKeys.download, '/api/orders/export/'],
+])('includes the construction object in requests and cache keys for %s', async (fetch, key, url) => {
+    const filters = { customerId: 14, constructionObjectId: 15 }
+    await fetch(filters)
+    expect(api.get).toHaveBeenCalledWith(
+        url,
+        expect.objectContaining({
+            params: { customer_id: 14, construction_object_id: 15 },
+        }),
+    )
+    expect(key(filters)).not.toEqual(key({ ...filters, constructionObjectId: 16 }))
 })
 
 it.each([

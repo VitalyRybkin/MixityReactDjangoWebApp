@@ -30,6 +30,7 @@ import { getFilterGridOrderColumns } from './utils/filtering_order.columns.jsx'
 import { fetchExportOrders, useGetOrderResources, useGetOrders, useUploadUpd } from './utils/orders.queries.js'
 
 const STORAGE_KEY = 'searching_orders_cache'
+const EMPTY_CUSTOMERS = []
 
 const createDefaults = () => {
     const today = formatDate(new Date())
@@ -38,6 +39,7 @@ const createDefaults = () => {
         dateFrom: today,
         dateTo: today,
         customerId: '',
+        constructionObjectId: '',
         warehouseId: '',
         samples: false,
         no_upd: false,
@@ -60,9 +62,18 @@ export default function OrderFilteringPage() {
     const entity = location.state?.entity
 
     const { data: orderResources } = useGetOrderResources()
-    const customers = Array.isArray(orderResources?.customers)
-        ? orderResources.customers.map(({ id, name }) => ({ id, name }))
-        : []
+    const customers = Array.isArray(orderResources?.customers) ? orderResources.customers : EMPTY_CUSTOMERS
+    const constructionObjects = useMemo(
+        () =>
+            customers.flatMap((customer) =>
+                (customer.customer_objects ?? []).map(({ id, name, address }) => ({
+                    id,
+                    customerId: customer.id,
+                    name: address ? `${name} [ ${address} ]` : name,
+                })),
+            ),
+        [customers],
+    )
     const warehouses = orderResources?.warehouses ?? []
     const products = orderResources?.products ?? []
     const uploadUpd = useUploadUpd()
@@ -71,7 +82,17 @@ export default function OrderFilteringPage() {
     const { formattedFilters, draftFilters, applyFilters, resetFilters, handleDraftFilterChange, handleDateBlur } =
         useOrdersFilters(STORAGE_KEY, initialDefaults)
 
-    const productValue = products.some((product) => product.id === draftFilters.productId) ? draftFilters.productId : ''
+    const objectOptions = draftFilters.customerId
+        ? constructionObjects.filter((object) => object.customerId === draftFilters.customerId)
+        : constructionObjects
+
+    const handleCustomerChange = (customerId) => {
+        handleDraftFilterChange('customerId', customerId)
+        const selected = constructionObjects.find((object) => object.id === draftFilters.constructionObjectId)
+        if (customerId && selected?.customerId !== customerId) {
+            handleDraftFilterChange('constructionObjectId', '')
+        }
+    }
 
     const [snackbar, setSnackbar] = useState({
         open: false,
@@ -89,6 +110,7 @@ export default function OrderFilteringPage() {
 
     const summaryItems = [
         ['customerId', 'Контрагент', customers],
+        ['constructionObjectId', 'Объект', constructionObjects],
         ['warehouseId', 'Склад', warehouses],
         ['productId', 'Продукция', products],
     ]
@@ -203,60 +225,73 @@ export default function OrderFilteringPage() {
                             label="Контрагент"
                             value={draftFilters.customerId}
                             options={customers}
-                            onChange={(value) => handleDraftFilterChange('customerId', value)}
+                            onChange={handleCustomerChange}
                             disabled={!customers.length}
+                            searchable
                             fullWidth
                         />
 
                         <AppSelectField
-                            id="orders-warehouse"
-                            label="Склад"
-                            value={draftFilters.warehouseId}
-                            options={warehouses}
-                            onChange={(value) => handleDraftFilterChange('warehouseId', value)}
+                            id="orders-construction-object"
+                            label="Объект / Адрес"
+                            value={draftFilters.constructionObjectId}
+                            options={objectOptions}
+                            onChange={(value) => handleDraftFilterChange('constructionObjectId', value)}
+                            disabled={!objectOptions.length}
+                            searchable
                             fullWidth
                         />
                     </Box>
 
                     <Box sx={sx.filterColumn}>
                         <AppSelectField
-                            id="orders-product"
-                            label="Продукция"
-                            value={productValue}
-                            options={products}
-                            onChange={(value) => handleDraftFilterChange('productId', value)}
+                            id="orders-warehouse"
+                            label="Склад"
+                            value={draftFilters.warehouseId}
+                            options={warehouses}
+                            onChange={(value) => handleDraftFilterChange('warehouseId', value)}
+                            searchable
                             fullWidth
                         />
 
-                        <Box sx={sx.checkboxGroup}>
-                            <FormControlLabel
-                                control={
-                                    <Checkbox
-                                        size="small"
-                                        checked={draftFilters.samples === true}
-                                        onChange={(event) => handleDraftFilterChange('samples', event.target.checked)}
-                                    />
-                                }
-                                label="Образцы"
-                                slotProps={sx.checkboxLabel}
-                            />
-
-                            <FormControlLabel
-                                control={
-                                    <Checkbox
-                                        size="small"
-                                        checked={draftFilters.no_upd === true}
-                                        onChange={(event) => handleDraftFilterChange('no_upd', event.target.checked)}
-                                    />
-                                }
-                                label="Без УПД"
-                                slotProps={sx.checkboxLabel}
-                            />
-                        </Box>
+                        <AppSelectField
+                            id="orders-product"
+                            label="Продукция"
+                            value={draftFilters.productId}
+                            options={products}
+                            onChange={(value) => handleDraftFilterChange('productId', value)}
+                            searchable
+                            fullWidth
+                        />
                     </Box>
                 </Box>
 
                 <Box sx={sx.actions}>
+                    <Box sx={sx.checkboxGroup}>
+                        <FormControlLabel
+                            control={
+                                <Checkbox
+                                    size="small"
+                                    checked={draftFilters.samples === true}
+                                    onChange={(event) => handleDraftFilterChange('samples', event.target.checked)}
+                                />
+                            }
+                            label="Образцы"
+                            slotProps={sx.checkboxLabel}
+                        />
+
+                        <FormControlLabel
+                            control={
+                                <Checkbox
+                                    size="small"
+                                    checked={draftFilters.no_upd === true}
+                                    onChange={(event) => handleDraftFilterChange('no_upd', event.target.checked)}
+                                />
+                            }
+                            label="Без УПД"
+                            slotProps={sx.checkboxLabel}
+                        />
+                    </Box>
                     <ApplyAction
                         onClick={(event) => event.currentTarget.form.requestSubmit()}
                         loading={loadingOrders}

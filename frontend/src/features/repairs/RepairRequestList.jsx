@@ -518,6 +518,7 @@ export default function RepairRequestListPage() {
                             <TableCell sx={headerCellSx}>№</TableCell>
                             <TableCell sx={dateHeaderSx}>Открыта</TableCell>
                             <TableCell sx={dateHeaderSx}>Закрыта</TableCell>
+                            <TableCell sx={headerCellSx}>З/Н №</TableCell>
                             <TableCell sx={headerCellSx}>Контрагент</TableCell>
                             <TableCell sx={headerCellSx}>Объект</TableCell>
                             <TableCell sx={headerCellSx}>Исполнитель</TableCell>
@@ -553,6 +554,7 @@ export default function RepairRequestListPage() {
 
                                 <TableCell>{formatDateYear(request.request_date)}</TableCell>
                                 <TableCell>{formatDateYear(request.closing_date)}</TableCell>
+                                <TableCell>{request.request_number || '—'}</TableCell>
 
                                 <TableCell>{request.construction_object?.customer_name ?? '—'}</TableCell>
 

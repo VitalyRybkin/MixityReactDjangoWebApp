@@ -10,6 +10,7 @@ const localISODate = () => {
 export const createEmptyRequestForm = () => ({
     request_date: localISODate(),
     closing_date: '',
+    request_number: '',
     status: 'open',
     location: 'site',
     logistics_type: null,

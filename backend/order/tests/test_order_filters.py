@@ -4,7 +4,11 @@ from datetime import date, timedelta
 from core.tests.base_test_case import BaseAPIMixin
 from order.models import Order
 from order.routes import OrderRoutes
-from order.tests.factories import CustomerFactory, OrderFactory
+from order.tests.factories import (
+    ConstructionObjectFactory,
+    CustomerFactory,
+    OrderFactory,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,6 +33,24 @@ class TestOrderFilteredAPIListCreate(BaseAPIMixin):
     factory = OrderFactory
 
     permission_model = Order
+
+    def test_filter_by_construction_object(self) -> None:
+        site = ConstructionObjectFactory.create()
+        other_site = ConstructionObjectFactory.create(customer=site.customer)
+        for obj in (site, other_site, None):
+            self.factory.create(customer=site.customer, customer_object=obj)
+
+        self._assert_filtered_count(
+            expected_count=1,
+            params={"construction_object_id": site.pk},
+        )
+        self._assert_filtered_count(
+            expected_count=0,
+            params={
+                "construction_object_id": site.pk,
+                "customer_id": CustomerFactory.create().pk,
+            },
+        )
 
     def test_filter_by_params(self) -> None:
         Order.objects.all().delete()
