@@ -2,9 +2,11 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
-import { useQueryClient } from '@tanstack/react-query'
+import VisibilityIcon from '@mui/icons-material/Visibility'
+import VisibilityOffIcon from '@mui/icons-material/VisibilityOff'
+import { Alert, Box, Button, Container, IconButton, InputAdornment, Paper, TextField, Typography } from '@mui/material'
 
-import { Alert, Box, Button, Container, Paper, TextField, Typography } from '@mui/material'
+import { useQueryClient } from '@tanstack/react-query'
 
 import api, { startAuthSession } from '../api.js'
 import ThemeToggle from '../components/ThemeToggle.jsx'
@@ -23,6 +25,7 @@ const Login = () => {
     const queryClient = useQueryClient()
     const [username, setUsername] = useState('')
     const [password, setPassword] = useState('')
+    const [showPassword, setShowPassword] = useState(false)
     const [error, setError] = useState('')
     const [loading, setLoading] = useState(false)
 
@@ -92,13 +95,30 @@ const Login = () => {
 
                         <TextField
                             label="Пароль"
-                            type="password"
+                            type={showPassword ? 'text' : 'password'}
                             value={password}
                             onChange={
                                 // Keeps the password state in sync with the input.
                                 (e) => setPassword(e.target.value)
                             }
                             autoComplete="current-password"
+                            slotProps={{
+                                input: {
+                                    endAdornment: (
+                                        <InputAdornment position="end">
+                                            <IconButton
+                                                type="button"
+                                                edge="end"
+                                                aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
+                                                onMouseDown={(event) => event.preventDefault()}
+                                                onClick={() => setShowPassword((visible) => !visible)}
+                                            >
+                                                {showPassword ? <VisibilityOffIcon /> : <VisibilityIcon />}
+                                            </IconButton>
+                                        </InputAdornment>
+                                    ),
+                                },
+                            }}
                             fullWidth
                             required
                         />
