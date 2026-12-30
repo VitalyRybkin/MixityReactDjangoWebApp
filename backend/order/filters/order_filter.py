@@ -26,6 +26,10 @@ class OrderFilter(django_filters.FilterSet):
         field_name="customer_id",
     )
 
+    construction_object_id = django_filters.NumberFilter(
+        field_name="customer_object_id",
+    )
+
     warehouse_id = django_filters.NumberFilter(
         field_name="warehouse_id",
     )
