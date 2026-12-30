@@ -21,6 +21,7 @@ ORDER_FILTERS = {
     "date_to",
     "status",
     "customer_id",
+    "construction_object_id",
     "warehouse_id",
     "no_upd",
     "product_id",

@@ -55,6 +55,33 @@ class TestRepairLogistics(TestCase, TestLoggerMixin):
             field.removesuffix("_id"): value for field, value in self.context.items()
         }
 
+    def test_request_number_round_trip_and_length_limit(self) -> None:
+        number = "00-А/" + "1" * 15
+        response = self.api.post(
+            self.list_url, {**self.payload, "request_number": number}, format="json"
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        detail_url = f"{self.list_url}{response.data['id']}/"
+        self.assertEqual(self.api.get(detail_url).data["request_number"], number)
+        journal = self.api.get(self.list_url).data["results"]
+        self.assertEqual(journal[0]["request_number"], number)
+
+        response = self.api.patch(
+            detail_url, {"request_number": number + "1"}, format="json"
+        )
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertEqual(
+            response.data["errors"]["request_number"][0].code, "max_length"
+        )
+
+        for empty in ("", None):
+            with self.subTest(empty=empty):
+                response = self.api.patch(
+                    detail_url, {"request_number": empty}, format="json"
+                )
+                self.assertEqual(response.status_code, 200, response.data)
+                self.assertEqual(self.api.get(detail_url).data["request_number"], empty)
+
     def test_journal_returns_company_names_without_per_row_queries(self) -> None:
         for company in (self.company, self.inactive_company, None):
             RepairRequest.objects.create(repair_company=company)
