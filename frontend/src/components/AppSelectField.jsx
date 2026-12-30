@@ -18,12 +18,13 @@ export default function AppSelectField({
 
         return (
             <Autocomplete
+                id={id}
                 options={options}
                 value={selectedOption}
                 getOptionLabel={(option) => option[labelKey] ?? ''}
                 isOptionEqualToValue={(option, selected) => option[valueKey] === selected[valueKey]}
                 onChange={(_, option) => onChange(option ? option[valueKey] : '')}
-                renderInput={(params) => <TextField {...params} id={id} label={label} size="small" sx={{ mt: 2 }} />}
+                renderInput={(params) => <TextField {...params} label={label} size="small" sx={{ mt: 2 }} />}
                 {...props}
             />
         )
